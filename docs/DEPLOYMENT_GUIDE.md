@@ -29,6 +29,7 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Bootstrap__AdminEmail`, `Bootstrap__AdminPassword`, `Bootstrap__AdminName` | first start | first administrator account; remove the password from the environment after the first login |
 | `Cors__Origins__0..n` | yes | public origin(s) of the web app |
 | `Storage__RootPath`, `Storage__MaxUploadMb` | – | file storage folder (a volume / shared disk) and upload limit (keep nginx `client_max_body_size` in line) |
+| `Storage__ClamAv__Host`, `Storage__ClamAv__Port` | compose: `clamav` | ClamAV daemon that scans every upload (default port 3310). docker-compose runs the `clamav` service and sets it; set `CLAMAV_HOST=` (empty) in `.env` only to disable scanning. Without scanning files are stored as `SKIPPED` and **cannot be shared with customers** (project documents require a `CLEAN` scan); infected files are refused. On IIS/Windows point it at a ClamAV server (clamd) reachable on the network. The first start downloads signatures (several minutes, outbound `database.clamav.net`); uploads in that window get scan status `ERROR` |
 | `Workers__Enabled` | – | background workers (outbox dispatcher, automation, website sync, lead discovery scheduler). Exactly **one** instance must run them |
 | `Swagger__Enabled` | – | `false` in production |
 | `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
@@ -276,6 +277,7 @@ server {
 - [ ] First start done → `Database__CreateIfMissing=false`, `Bootstrap__AdminPassword` removed, admin password changed, 2FA enabled for admins
 - [ ] HTTPS with valid certificate, HTTP → HTTPS redirect, HSTS; only the web container reachable from outside
 - [ ] `Cors__Origins__*` = the real public origin(s) only
+- [ ] ClamAV reachable (`Storage__ClamAv__Host`): upload a test file and check its scan status is `CLEAN`
 - [ ] `Workers__Enabled=true` on exactly one instance; `Storage__RootPath` on a persistent (shared) volume
 - [ ] Full / differential / log backups scheduled, copied off-site, restore tested; storage folder and encryption key backed up
 - [ ] Monitoring: `/health` uptime check, log shipping, alerts listed in section 8
