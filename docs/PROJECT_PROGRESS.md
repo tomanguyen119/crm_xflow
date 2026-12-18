@@ -39,13 +39,16 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
    - Một lượt trả lời chạy đồng bộ trong request, chưa có streaming.
    - Kiểm tra "số liệu không có nguồn" mới chỉ cảnh báo, chưa chặn.
    - Ngân sách token mới tính theo người dùng/ngày, chưa có ngân sách toàn tổ chức.
-4. **Marketing:**
-   - Tracking mở/click yêu cầu template có placeholder `{{link.*}}` và `{{openPixelUrl}}`.
-   - Giới hạn số lượt workflow/ngày đang tính theo chiến dịch; với workflow phản ứng theo click cần tăng `maxRunsPerEntityPerDay`.
+4. **Marketing:** đã xử lý — email chiến dịch tự động theo dõi click/mở (mọi link http(s) tuyệt đối được ghi lại thành link có chữ ký, pixel tự chèn;
+   migration `0610`), giới hạn `maxRunsPerEntityPerDay` của workflow theo sự kiện chiến dịch tính theo từng người nhận (lead/liên hệ; migration `0510`).
+   Còn lại: link nằm trong comment HTML (nút VML cho Outlook) và link tương đối không được theo dõi (có cảnh báo `trackingWarnings`).
 5. **Giao diện:**
    - Form SLA và CR nhập ID hợp đồng/báo giá dạng số, chưa có ô chọn.
-   - Bộ lọc agent trong hộp hành động AI chỉ lọc trang hiện tại.
+   - Hộp hành động AI: API `GET /api/v1/ai/actions` đã lọc `agentType`/`conversationId` và phân trang phía server; giao diện cần chuyển sang dùng tham số này.
 6. **Dự án:** PM của dự án tạo tự động do trưởng bộ phận triển khai gán; hệ thống chưa tự đề xuất.
+7. **Phân trang API:** các endpoint danh sách khai báo `[FromQuery] PageRequest page` không nhận tham số `page` (luôn trả trang 1) và bỏ qua
+   `pageSize` khi có `page` trong query, vì MVC dùng tên tham số `page` làm tiền tố khi bind. `GET /api/v1/ai/actions` đã được sửa
+   (đổi tên tham số); các endpoint khác cần sửa tương tự hoặc sửa một lần bằng quy ước bind chung.
 
 ## Nhật ký mốc chính
 
