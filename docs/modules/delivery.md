@@ -46,6 +46,15 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Khách chỉ được đăng ký làm "dữ liệu gửi" những tệp do người dùng của chính công ty mình upload vào dự án đó qua cổng; mọi `fileId` khác (tệp nội bộ của nhân viên, kể cả tệp đã chia sẻ) trả 404 để không lộ sự tồn tại, và cờ `IsCustomerVisible` của tệp không bao giờ bị thay đổi.
 - `CUSTOMER_ADMIN` có `portal.approve` (nghiệm thu); `CUSTOMER_USER` chỉ xem/bình luận/gửi dữ liệu/ticket.
 
+## 4b. Lịch họp & đào tạo dự án (migration `0880_Project_Meetings.sql`)
+- Bảng `prj.ProjectMeetings` (loại `MEETING` | `TRAINING`, tiêu đề, nội dung, bắt đầu/kết thúc UTC, địa điểm và/hoặc link trực tuyến, trạng thái `SCHEDULED` → `DONE` | `CANCELLED`, `IsCustomerVisible`, biên bản, tệp biên bản, lý do hủy, audit, rowversion) và `prj.ProjectMeetingAttendees` (nhân sự `sec.Users` hoặc người liên hệ `crm.Contacts` của chính khách hàng của dự án, cờ `Attended` ghi khi hoàn thành).
+- Xem: `projects.view` + quyền truy cập dự án (phạm vi ALL, PM hoặc thành viên — cùng quy tắc `ProjectService.StaffAccessFilter`). Tạo/sửa/hoàn thành/hủy: `projects.manage` hoặc chính PM của dự án (403 nếu không).
+- Kiểm tra: kết thúc > bắt đầu; cần địa điểm hoặc link; link phải là URL http(s); nhân sự phải là nhân viên đang hoạt động; khách tham dự phải là liên hệ của khách hàng của dự án (400). Trùng lịch cùng loại + cùng tiêu đề + chồng giờ (chưa hủy) → 422 `meeting_duplicate`. Chỉ lịch `SCHEDULED` được sửa/hoàn thành/hủy (422 `meeting_not_scheduled`); sửa cần `rowVersion` (409 khi cũ). Dự án COMPLETED/CANCELLED không lên lịch mới.
+- Hoàn thành: bắt buộc biên bản (đào tạo: nội dung đào tạo) — 400 nếu trống; chỉ sau giờ bắt đầu (422 `meeting_not_started`); đào tạo có khách tham dự phải gửi điểm danh `attendedContactIds`; tệp biên bản (tuỳ chọn) upload trước qua `POST /api/v1/files` với entityType `PROJECT_MEETING` (quyền tệp theo dự án; khách chỉ tải được khi lịch hiển thị cho khách và tệp `isCustomerVisible`). Hủy: bắt buộc lý do.
+- Thông báo (`INotificationWriter`, trừ người thao tác): `PROJECT_MEETING_SCHEDULED` cho nhân sự được mời (tạo mới / được thêm khi sửa), `PROJECT_MEETING_RESCHEDULED` khi đổi giờ/địa điểm/link, `PROJECT_MEETING_CANCELLED` khi hủy hoặc bị bỏ khỏi danh sách. Sự kiện outbox `project.meeting_scheduled`, `project.meeting_completed` (entity PROJECT) — có trong danh mục trigger automation. Audit `CREATE/UPDATE/COMPLETE/CANCEL` trên `PROJECT_MEETING`.
+- Cổng khách hàng: tab "Lịch họp & đào tạo" trên trang dự án (`GET /api/v1/portal/projects/{id}/meetings`, chỉ lịch `IsCustomerVisible`, biên bản khi DONE, không trả lý do hủy/cờ nội bộ/email nhân viên; dự án công ty khác → 404) và thẻ "Lịch họp & đào tạo sắp tới" trên trang chủ (`GET /api/v1/portal/meetings/upcoming`).
+- Customer Success: tab "Lịch sử đào tạo" trên trang khách hàng (`GET /api/v1/customers/{id}/trainings`, `customers.view` + phạm vi dữ liệu khách hàng, ngoài phạm vi → 404): các buổi TRAINING đã DONE trên mọi dự án của khách, giảng viên, học viên và điểm danh.
+
 ## 5. Hỗ trợ khách hàng
 - Ticket: BUG, BUSINESS_ERROR, SUPPORT, HOWTO, CHANGE_REQUEST, FEATURE_REQUEST, INTEGRATION, UPGRADE, MAINTENANCE.
 - Khách khai báo mức ảnh hưởng; nhân viên đặt độ ưu tiên.
@@ -91,4 +100,5 @@ Chỉ số không có dữ liệu trả `null`, không trả 0 giả.
 - cổng nghiệm thu và quyền `portal.approve`; upload và review dữ liệu; khách không thể "gửi" tệp nội bộ của nhân viên (404) (`Security/SecurityReviewTests`, `DeliveryTests`);
 - quyền tệp đính kèm dự án/ticket/liên hệ (`Security/FileAccessTests`);
 - vòng đời ticket; SLA breach phát đúng một lần; quy tắc CR miễn phí/tính phí;
-- hiển thị knowledge base; dashboard theo phạm vi dữ liệu.
+- hiển thị knowledge base; dashboard theo phạm vi dữ liệu;
+- lịch họp & đào tạo (`Delivery/ProjectMeetingTests.cs`): kiểm tra dữ liệu, quyền PM/thành viên/người ngoài, trùng lịch, rowversion, thông báo, hoàn thành cần biên bản + điểm danh, cổng khách (công ty khác 404, lịch nội bộ ẩn), lịch sử đào tạo theo phạm vi dữ liệu, quyền tệp biên bản.

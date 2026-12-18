@@ -109,6 +109,13 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/data-submissions/{sid}/review | `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote }` |
 | GET | /api/v1/projects/staff-suggestions?skillCode&minLevel | ranked staff with reason |
 | GET/POST | /api/v1/projects/checklist-templates | `projects.templates.manage` for POST |
+| GET | /api/v1/projects/{id}/meetings?type&status&from&to | `projects.view` + project access; `ProjectMeeting[]` `{ id, meetingType: MEETING/TRAINING, title, agenda, startAt, endAt (UTC), location, onlineUrl, status: SCHEDULED/DONE/CANCELLED, isCustomerVisible, minutes, minutesFileId, minutesFileName, completedAt, completedByName, cancelReason, cancelledAt, cancelledByName, createdAt, createdByName, rowVersion, staffAttendees[], customerAttendees[] }`; from/to = Vietnam days of the start |
+| GET | /api/v1/projects/{id}/meetings/{meetingId} | one meeting |
+| POST | /api/v1/projects/{id}/meetings | `projects.manage` or the project's PM — `{ meetingType, title, agenda?, startAt, endAt, location?, onlineUrl?, isCustomerVisible, staffUserIds[], contactIds[] }` → 201; 400 (end ≤ start, no place/link, non-http(s) link, contact of another customer, inactive staff), 422 `meeting_duplicate` |
+| PUT | /api/v1/projects/{id}/meetings/{meetingId} | same body + `rowVersion` (409 stale); SCHEDULED only (422 `meeting_not_scheduled`) |
+| POST | /api/v1/projects/{id}/meetings/{meetingId}/complete | `{ minutes, minutesFileId?, attendedUserIds?, attendedContactIds?, rowVersion? }`; minutes required (400); 422 `meeting_not_started`; TRAINING with customer attendees needs `attendedContactIds`; file = entityType `PROJECT_MEETING` of this meeting |
+| POST | /api/v1/projects/{id}/meetings/{meetingId}/cancel | `{ reason, rowVersion? }` |
+| GET | /api/v1/customers/{id}/trainings | `customers.view` + customer data scope (404 outside) — completed trainings `{ id, projectId, projectCode, projectName, title, startAt, endAt, location, minutes, minutesFileId, minutesFileName, completedAt, trainers[], trainees[] }` |
 
 ### Customer portal — customer accounts only (staff get 403); always limited to the user's own company
 | Method | Route | Permission |
@@ -117,6 +124,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
 | GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
 | GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404 |
+| GET | /api/v1/portal/projects/{id}/meetings | portal.access — customer-visible meetings/trainings `{ id, projectId, projectCode, projectName, meetingType, title, agenda, startAt, endAt, location, onlineUrl, status, minutes (DONE only), minutesFileId/minutesFileName (customer-visible file), staffAttendees[names], customerAttendees[names] }`; another company's project → 404 |
+| GET | /api/v1/portal/meetings/upcoming?take | portal.access — scheduled, not yet ended, customer-visible, across the company's projects (soonest first, max 50) |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
 | POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |
@@ -141,7 +150,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/sla-policies/scan | sla.manage (also runs every 5 min in the background) |
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
-Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created, change_request.status_changed, change_request.billing_changed (entity types PROJECT, TICKET, CHANGE_REQUEST).
+Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, project.meeting_scheduled, project.meeting_completed, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created, change_request.status_changed, change_request.billing_changed (entity types PROJECT, TICKET, CHANGE_REQUEST).
 
 ### Delivery dashboard
 `GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.

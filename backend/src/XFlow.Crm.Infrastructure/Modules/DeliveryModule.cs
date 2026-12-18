@@ -24,6 +24,7 @@ public static class DeliveryModule
         services.AddScoped<IProjectHolidayNotifier>(sp => sp.GetRequiredService<ProjectService>());
         services.AddScoped<SupportService>();
         services.AddScoped<PortalService>();
+        services.AddScoped<ProjectMeetingService>();
         services.AddScoped<DeliveryDashboardService>();
         services.AddScoped<IDomainEventHandler, DeploymentReadyHandler>();
         services.AddScoped<IDomainEventHandler, DeploymentConditionHandler>();
@@ -35,6 +36,10 @@ public static class DeliveryModule
         // project files follow project access (ALL scope, PM or member) – the same rule as ProjectService
         services.AddSingleton(new FileEntityDefinition("PROJECT", "prj.Projects", ProjectPermissions.View, ProjectPermissions.Manage,
             null, "e.CustomerId", CustomerCanUpload: true, StaffAccess: u => ProjectService.StaffAccessFilter(u, "e")));
+        // meeting minutes follow the meeting's project access; portal users only for customer-visible meetings of their company
+        services.AddSingleton(new FileEntityDefinition(ProjectMeetingService.EntityType, "prj.ProjectMeetings", ProjectPermissions.View, ProjectPermissions.Manage,
+            null, "(SELECT p.CustomerId FROM prj.Projects p WHERE p.Id = e.ProjectId AND p.IsDeleted = 0 AND e.IsCustomerVisible = 1)",
+            StaffAccess: u => { var (sql, prm) = ProjectService.StaffAccessFilter(u, "p"); return ($"EXISTS (SELECT 1 FROM prj.Projects p WHERE p.Id = e.ProjectId AND p.IsDeleted = 0 AND {sql})", prm); }));
         // tickets are visible to all support-capable staff by design (tickets.view, no data scope): their files follow the ticket
         services.AddSingleton(new FileEntityDefinition("TICKET", "sup.Tickets", SupportPermissions.TicketsView, SupportPermissions.TicketsManage,
             null, "e.CustomerId", CustomerCanUpload: true));

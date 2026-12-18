@@ -25,6 +25,7 @@ import { GanttChart } from '@/components/delivery/GanttChart';
 import { CommentsPanel } from '@/components/delivery/CommentsPanel';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
+import { ProjectMeetingsPanel } from '@/components/delivery/ProjectMeetingsPanel';
 import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
@@ -52,7 +53,7 @@ export function ProjectGanttTab({ path }: { path: string }) {
   return <GanttChart data={q.data} />;
 }
 
-const PROJECT_TABS = ['overview', 'tasks', 'gantt', 'members', 'approvals', 'data', 'comments', 'files'] as const;
+const PROJECT_TABS = ['overview', 'tasks', 'gantt', 'members', 'approvals', 'data', 'meetings', 'comments', 'files'] as const;
 
 export default function ProjectDetailPage() {
   const { id: idParam } = useParams();
@@ -107,6 +108,7 @@ export default function ProjectDetailPage() {
         { key: 'members', label: t('projects.tabMembers'), count: members.length },
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
+        { key: 'meetings', label: t('projectMeetings.tab') },
         { key: 'comments', label: t('projects.tabComments') },
         { key: 'files', label: t('files.title') },
       ]} />
@@ -203,6 +205,7 @@ export default function ProjectDetailPage() {
         )}
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="staff" projectId={id} tasks={tasks} canManage={manage} invalidate={inv} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`projects/${id}`} canUpload={updateTasks} canReview={updateTasks} /></Card>}
+        {tab === 'meetings' && <ProjectMeetingsPanel projectId={id} customerId={p.customerId} projectManagerId={p.projectManagerId} members={members} />}
         {tab === 'comments' && <Card><CommentsPanel comments={comments.data} allowInternal posting={postComment.isPending} taskTitle={taskTitle} onPost={(c) => postComment.mutateAsync(c)} /></Card>}
         {tab === 'files' && <FilesPanel entityType="PROJECT" entityId={id} canUpload={updateTasks} />}
       </div>

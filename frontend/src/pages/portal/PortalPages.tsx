@@ -24,6 +24,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { CommentsPanel } from '@/components/delivery/CommentsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
+import { PortalProjectMeetings, PortalUpcomingMeetingsCard } from '@/components/delivery/PortalMeetings';
 import { ProgressBar } from '@/pages/projects/ProjectsPage';
 import { ProjectGanttTab } from '@/pages/projects/ProjectDetailPage';
 import { orderTasks } from '@/pages/projects/ProjectTaskDialogs';
@@ -87,6 +88,7 @@ export function PortalDashboardPage() {
             </ul>
           )}
         </Card>
+        <PortalUpcomingMeetingsCard className="xl:col-span-3" />
         <Card title={t('portal.contracts')} bodyClassName="p-0" className="xl:col-span-2">
           <DataTable rows={d.contracts} columns={[
             { key: 'code', header: t('common.code'), render: (c) => <span className="inline-flex items-center gap-1 font-mono text-xs"><FileSignature className="h-3.5 w-3.5" />{c.contractNumber ?? c.code}</span> },
@@ -151,6 +153,7 @@ export function PortalProjectDetailPage() {
         { key: 'gantt', label: t('projects.tabGantt') },
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
+        { key: 'meetings', label: t('projectMeetings.tab') },
         { key: 'discussion', label: t('projects.tabComments') },
       ]} />
       <div className="mt-4">
@@ -199,6 +202,7 @@ export function PortalProjectDetailPage() {
         {tab === 'gantt' && <Card><ProjectGanttTab path={`portal/projects/${id}/gantt`} /></Card>}
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="portal" projectId={id} canRespond={can(P.PortalApprove)} invalidate={[['portal']]} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload /></Card>}
+        {tab === 'meetings' && <PortalProjectMeetings projectId={id} />}
         {tab === 'discussion' && <Card><CommentsPanel comments={comments.data} posting={post.isPending} onPost={(c) => post.mutateAsync(c)} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
       </div>
     </div>
