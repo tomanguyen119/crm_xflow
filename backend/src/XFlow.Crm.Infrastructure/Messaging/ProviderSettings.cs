@@ -48,8 +48,33 @@ public static class ProviderSchemas
 
     public static readonly ProviderSchema[] All = { Email, Zalo, Sms, Ai, Webhook };
 
+    // ---- email API providers (configured on the Email platform page; chosen per sending domain) ----
+    /// <summary>SendGrid v3 Mail Send; webhookVerificationKey = the Event Webhook's ECDSA public key (signed event webhook).</summary>
+    public static readonly ProviderSchema EmailSendGrid = new("EMAIL_SENDGRID", "messaging.email.sendgrid", "SENDGRID", new ProviderField[]
+    {
+        new("apiKey", true, true), new("webhookVerificationKey", false, false),
+        new("baseUrl", false, false, "https://api.sendgrid.com", Endpoint: true),
+    });
+    /// <summary>Amazon SES v2 HTTP API signed with AWS Signature V4; events arrive via an SNS topic (snsTopicArn pins the topic).</summary>
+    public static readonly ProviderSchema EmailSes = new("EMAIL_SES", "messaging.email.ses", "SES", new ProviderField[]
+    {
+        new("accessKeyId", false, true), new("secretAccessKey", true, true), new("region", false, true, "ap-southeast-1", Endpoint: true),
+        new("configurationSet", false, false), new("snsTopicArn", false, false),
+    });
+    /// <summary>Mailgun Messages API (US api.mailgun.net or EU api.eu.mailgun.net); webhookSigningKey verifies webhook signatures.</summary>
+    public static readonly ProviderSchema EmailMailgun = new("EMAIL_MAILGUN", "messaging.email.mailgun", "MAILGUN", new ProviderField[]
+    {
+        new("apiKey", true, true), new("webhookSigningKey", true, false),
+        new("baseUrl", false, false, "https://api.mailgun.net", Endpoint: true),
+    });
+    public static readonly ProviderSchema[] EmailApi = { EmailSendGrid, EmailSes, EmailMailgun };
+
+    /// <summary>Email schema for a sending-domain provider code (SMTP / SENDGRID / SES / MAILGUN).</summary>
+    public static ProviderSchema? ForEmailProvider(string provider) =>
+        provider == Email.Provider ? Email : EmailApi.FirstOrDefault(s => s.Provider == provider);
+
     public static ProviderSchema? ForChannel(string channel) =>
-        All.FirstOrDefault(s => string.Equals(s.Channel, channel, StringComparison.OrdinalIgnoreCase));
+        All.Concat(EmailApi).FirstOrDefault(s => string.Equals(s.Channel, channel, StringComparison.OrdinalIgnoreCase));
 }
 
 public interface IProviderSettingsStore
@@ -209,6 +234,11 @@ WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k,
         foreach (var urlField in new[] { "apiUrl", "baseUrl" })
             Check(urlField, v => Uri.TryCreate(v, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps, "Must be an absolute https URL");
         Check("publicBaseUrl", v => Uri.TryCreate(v, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp), "Must be an absolute http(s) URL");
+        Check("region", v => System.Text.RegularExpressions.Regex.IsMatch(v, "^[a-z]{2}(-[a-z]+)+-[0-9]$"), "region must be an AWS region code, e.g. ap-southeast-1");
+        Check("accessKeyId", v => System.Text.RegularExpressions.Regex.IsMatch(v, "^[A-Z0-9]{16,128}$"), "accessKeyId must be an AWS access key id");
+        Check("snsTopicArn", v => v.StartsWith("arn:aws:sns:", StringComparison.Ordinal), "snsTopicArn must be an SNS topic ARN (arn:aws:sns:...)");
+        Check("webhookVerificationKey", v => { try { using var k = System.Security.Cryptography.ECDsa.Create(); k.ImportSubjectPublicKeyInfo(Convert.FromBase64String(v), out _); return true; } catch { return false; } },
+            "webhookVerificationKey must be the base64 public key shown by SendGrid (Signed Event Webhook)");
         Check("secret", v => v == ProviderSchemas.Mask || v.Length >= 16, "Webhook secret must be at least 16 characters");
         if (errors.Count > 0) throw new ValidationException("Invalid provider settings", errors);
     }

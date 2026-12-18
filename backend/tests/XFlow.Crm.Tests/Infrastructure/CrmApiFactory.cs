@@ -42,6 +42,8 @@ public class CrmApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Security:DataEncryptionKey"] = "test-data-key-0123456789-abcdefghijklmnopq",
                 ["Workers:Enabled"] = "false",          // background workers are driven explicitly in tests
                 ["Storage:RootPath"] = Path.Combine(Path.GetTempPath(), DatabaseName),
+                // marketing email needs a verified sending domain in production; suites that do not test sending domains run without the check
+                ["Email:RequireVerifiedDomainForMarketing"] = "false",
             };
             foreach (var kv in ExtraSettings) settings[kv.Key] = kv.Value;
             foreach (var kv in settings) builder.UseSetting(kv.Key, kv.Value);

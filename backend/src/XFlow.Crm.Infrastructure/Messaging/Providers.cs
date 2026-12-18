@@ -3,7 +3,6 @@ using System.Text.Json;
 using MailKit.Net.Smtp;
 using MailKit.Security;
 using Microsoft.Extensions.Logging;
-using MimeKit;
 using XFlow.Crm.Core.Messaging;
 using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Foundation;
@@ -29,16 +28,9 @@ public sealed class SmtpEmailProvider : IEmailProvider
         var s = await _settings.GetAsync(ProviderSchemas.Email, ct);
         if (!ProviderSchemas.Email.IsConfigured(s)) throw new ProviderNotConfiguredException("Email (SMTP) provider is not configured");
 
-        var msg = new MimeMessage();
-        msg.From.Add(new MailboxAddress(s["fromName"] ?? "", s["fromEmail"]!));
-        msg.To.Add(new MailboxAddress(email.ToName ?? "", email.To));
-        if (!string.IsNullOrWhiteSpace(s["replyTo"])) msg.ReplyTo.Add(MailboxAddress.Parse(s["replyTo"]!));
-        msg.Subject = email.Subject;
-        foreach (var h in email.Headers) msg.Headers.Add(h.Key, h.Value);
-        var builder = new BodyBuilder { HtmlBody = email.HtmlBody, TextBody = HtmlToText(email.HtmlBody) };
-        foreach (var a in email.Attachments ?? Array.Empty<EmailAttachment>())
-            builder.Attachments.Add(a.FileName, a.Content, ContentType.Parse(a.ContentType));
-        msg.Body = builder.ToMessageBody();
+        // sender: the routed sending-domain sender when given, else the SMTP settings' sender
+        var msg = XFlow.Crm.Infrastructure.Email.EmailMime.Build(email, email.FromEmail ?? s["fromEmail"]!, email.FromName ?? s["fromName"],
+            email.ReplyTo ?? s["replyTo"]);
 
         var security = (s["security"] ?? "AUTO") switch
         {
@@ -80,13 +72,6 @@ public sealed class SmtpEmailProvider : IEmailProvider
             _log.LogWarning(ex, "SMTP authentication failed on {Host}", host);
             throw new ProviderRejectedException("SMTP authentication failed");
         }
-    }
-
-    private static string HtmlToText(string html)
-    {
-        var t = System.Text.RegularExpressions.Regex.Replace(html, "<(br|/p|/div|/li)[^>]*>", "\n", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        t = System.Text.RegularExpressions.Regex.Replace(t, "<[^>]+>", "");
-        return System.Net.WebUtility.HtmlDecode(t).Trim();
     }
 }
 

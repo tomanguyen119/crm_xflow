@@ -178,7 +178,7 @@ OUTPUT inserted.Id, inserted.Recipient, inserted.EntityType, inserted.EntityId, 
                     await MarkSentAsync(c, cp, r, person, res.DeliveryLogId, now, ct);
                     sent++;
                     break;
-                case DeliveryStatuses.Blocked when res.BlockReason is BlockReasons.NoProvider or BlockReasons.DailyLimit:
+                case DeliveryStatuses.Blocked when res.BlockReason is BlockReasons.NoProvider or BlockReasons.DailyLimit or BlockReasons.DomainUnverified:
                     // nothing left the system: keep the recipient queued (next attempt uses a new dedupe key) and pause the campaign
                     await PauseForProviderAsync(c, cp, r, res, ct);
                     await ReleaseAsync(c, claimed.Skip(i + 1).Select(x => x.Id), ct);
@@ -290,6 +290,8 @@ SET Status='SENT', SkipReason=NULL, Error=NULL, DeliveryLogId=@logId, SentAt=COA
     {
         var reason = res.BlockReason == BlockReasons.DailyLimit
             ? "SMS daily limit (messaging.sms.dailyLimit) reached; resume the campaign when the limit resets."
+            : res.BlockReason == BlockReasons.DomainUnverified
+            ? "Sending domain not verified: " + (res.Error ?? res.BlockReason)
             : "Message provider is not configured: " + (res.Error ?? res.BlockReason);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         await c.ExecuteAsync(new CommandDefinition(

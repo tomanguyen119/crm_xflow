@@ -8,6 +8,7 @@ using XFlow.Crm.Core.Messaging;
 using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Automation;
 using XFlow.Crm.Infrastructure.Foundation;
+using XFlow.Crm.Infrastructure.Email;
 using XFlow.Crm.Infrastructure.Messaging;
 
 namespace XFlow.Crm.Infrastructure.Modules;
@@ -30,7 +31,7 @@ public static class AutomationModule
 
         // messaging
         services.AddScoped<IProviderSettingsStore, ProviderSettingsStore>();
-        services.TryAddScoped<IEmailProvider, SmtpEmailProvider>();
+        services.AddEmailPlatform(configuration); // IEmailProvider = sending-domain router over SMTP / SendGrid / SES / Mailgun
         services.TryAddScoped<IZaloProvider, ZaloZnsProvider>();
         services.TryAddScoped<ISmsProvider, EsmsSmsProvider>();
         services.AddScoped<MessageService>();

@@ -28,7 +28,11 @@ public static class DeliveryStatuses
 public static class BlockReasons
 {
     public const string NoConsent = "NO_CONSENT", Unsubscribed = "UNSUBSCRIBED", FrequencyCap = "FREQUENCY_CAP", NoProvider = "NO_PROVIDER",
-        TestRun = "TEST_RUN", DailyLimit = "DAILY_LIMIT", ZaloTemplateRequired = "ZALO_TEMPLATE_REQUIRED";
+        TestRun = "TEST_RUN", DailyLimit = "DAILY_LIMIT", ZaloTemplateRequired = "ZALO_TEMPLATE_REQUIRED",
+        /// <summary>The address is on the email suppression list (hard bounce, complaint, repeated soft bounces or manual).</summary>
+        Suppressed = "SUPPRESSED",
+        /// <summary>Marketing email whose sender domain is not a verified sending domain.</summary>
+        DomainUnverified = "DOMAIN_UNVERIFIED";
 }
 
 /// <summary>Input facts for the send policy (pure, unit-testable).</summary>
@@ -138,8 +142,12 @@ public sealed record ProviderSendResult(string Provider, string? ProviderMessage
 /// <summary>File attached to an outbound email (e.g. the quotation PDF).</summary>
 public sealed record EmailAttachment(string FileName, string ContentType, byte[] Content);
 
+/// <param name="FromEmail">Sender address; null = the default sending domain's sender (or the SMTP settings' fromEmail).</param>
+/// <param name="TextBody">Plain-text alternative; null = derived from the HTML.</param>
+/// <param name="DeliveryLogId">mkt.MessageDeliveryLogs id, passed to API providers as a custom argument so delivery webhooks find the log.</param>
 public sealed record EmailEnvelope(string To, string? ToName, string Subject, string HtmlBody, IReadOnlyDictionary<string, string> Headers,
-    IReadOnlyList<EmailAttachment>? Attachments = null);
+    IReadOnlyList<EmailAttachment>? Attachments = null, string? FromEmail = null, string? FromName = null, string? ReplyTo = null,
+    string? TextBody = null, long? DeliveryLogId = null);
 
 public interface IEmailProvider
 {
