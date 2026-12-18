@@ -188,7 +188,8 @@ FROM sales.Quotations WHERE Id=@id AND IsDeleted=0", id, ct) ?? throw NotFound(E
     }
 
     private const string ContractColumns = @"Id, Code, ContractNumber, ContractType, CustomerId, OpportunityId, QuotationId, Title, Currency, TotalAmount,
-    StartDate, EndDate, WarrantyMonths, WarrantyEndDate, MaintenanceStartDate, MaintenanceEndDate, Status, SignedAt, OwnerUserId, CreatedAt";
+    StartDate, EndDate, WarrantyMonths, WarrantyEndDate, MaintenanceStartDate, MaintenanceEndDate, Status, SignedAt, OwnerUserId, CreatedAt,
+    DeploymentReadyAt, DeploymentConditionLostAt";
 
     private async Task<Dictionary<string, object?>> AddContractAsync(IDbConnection conn, Dictionary<string, object?> ctx, long id, CancellationToken ct)
     {
@@ -210,7 +211,7 @@ FROM sales.Quotations WHERE Id=@id AND IsDeleted=0", id, ct) ?? throw NotFound(E
 
     private async Task LoadPaymentAsync(IDbConnection conn, long id, Dictionary<string, object?> ctx, CancellationToken ct)
     {
-        var p = await Row(conn, @"SELECT p.Id, p.Code, p.ContractId, p.PaymentScheduleId, ps.Name AS InstallmentName, p.CustomerId, p.Amount, p.Currency,
+        var p = await Row(conn, @"SELECT p.Id, p.Code, p.ContractId, p.PaymentScheduleId, ps.Name AS InstallmentName, p.CustomerId, p.Amount, p.RefundedAmount, p.Currency,
     p.PaidAt, p.Method, p.ReferenceNo, p.Source, p.Status, p.ConfirmedAt
 FROM sales.Payments p LEFT JOIN sales.PaymentSchedules ps ON ps.Id = p.PaymentScheduleId WHERE p.Id=@id AND p.IsDeleted=0", id, ct)
             ?? throw NotFound(EntityTypes.Payment, id);

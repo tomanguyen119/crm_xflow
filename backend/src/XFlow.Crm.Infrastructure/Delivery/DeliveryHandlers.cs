@@ -29,11 +29,45 @@ public sealed class DeploymentReadyHandler : IDomainEventHandler
     }
 }
 
+/// <summary>
+/// contract.deployment_condition_lost (a refund left the deployment-trigger installment unpaid) → notify the PMs of the projects
+/// created from the contract; the project is not stopped automatically. contract.deployment_condition_restored → notify them again
+/// and make sure the deployment project exists (idempotent: if the refund happened before the project was created, it is created
+/// now; never a second project).
+/// </summary>
+public sealed class DeploymentConditionHandler : IDomainEventHandler
+{
+    private readonly ProjectService _projects;
+    private readonly ILogger<DeploymentConditionHandler> _log;
+    public DeploymentConditionHandler(ProjectService projects, ILogger<DeploymentConditionHandler> log) { _projects = projects; _log = log; }
+
+    public string Name => "delivery.deployment_condition";
+    public bool CanHandle(string eventType) =>
+        eventType is XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionLost or XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionRestored;
+
+    public async Task HandleAsync(DomainEventEnvelope evt, CancellationToken ct)
+    {
+        var lost = evt.EventType == XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionLost;
+        if (!lost)
+        {
+            var projectId = await _projects.CreateFromContractAsync(evt.EntityId, ct);
+            _log.LogInformation("Deployment condition restored for contract {ContractId}; project {ProjectId}", evt.EntityId, projectId);
+        }
+        var notified = await _projects.NotifyDeploymentConditionAsync(evt.EntityId, lost, ct);
+        _log.LogInformation("Deployment condition {State} for contract {ContractId}: {Count} project manager(s) notified",
+            lost ? "lost" : "restored", evt.EntityId, notified);
+    }
+}
+
 public sealed class DeliveryOptions
 {
     public int SlaScanIntervalMinutes { get; set; } = 5;
     /// <summary>Assign the least-loaded PROJECT_MANAGER (product-line skill first) to projects created from contracts.</summary>
     public bool AutoAssignProjectManager { get; set; } = true;
+    /// <summary>Max open tickets re-timed inside a holiday add/edit/delete request; above it the work is queued (sla.recalculation_requested).</summary>
+    public int SlaRecalcInlineLimit { get; set; } = 200;
+    /// <summary>Tickets per transaction when a queued holiday SLA recalculation runs.</summary>
+    public int SlaRecalcBatchSize { get; set; } = 100;
 }
 
 /// <summary>Periodically raises SLA warning / breach events for open tickets (each at most once per ticket and kind).</summary>

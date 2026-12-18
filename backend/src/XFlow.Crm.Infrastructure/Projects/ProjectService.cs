@@ -282,6 +282,31 @@ OUTPUT INSERTED.Id VALUES (@projectId, @phase, @wbs, @SortOrder, @Title, @SkillC
     }
 
     /// <summary>
+    /// contract.deployment_condition_lost / _restored: tells the project manager of every (non-deleted) project created from the
+    /// contract. Projects are never stopped automatically: a human decides whether to pause. Returns the number of notifications.
+    /// </summary>
+    public async Task<int> NotifyDeploymentConditionAsync(long contractId, bool lost, CancellationToken ct = default)
+    {
+        if (Notifier is not { } n) return 0;
+        await using var c = await _db.OpenAsync(ct);
+        await using var tx = await c.BeginTransactionAsync(ct);
+        var projects = (await c.QueryAsync<(long Id, string Code, long PmId, string ContractCode)>(@"
+SELECT p.Id, p.Code, p.ProjectManagerId, ct.Code FROM prj.Projects p JOIN sales.Contracts ct ON ct.Id=p.ContractId
+WHERE p.ContractId=@contractId AND p.IsDeleted=0 AND p.ProjectManagerId IS NOT NULL", new { contractId }, tx)).ToList();
+        foreach (var p in projects)
+        {
+            var (type, title, body) = lost
+                ? ("PROJECT_DEPLOYMENT_CONDITION_LOST", $"Dự án {p.Code}: hợp đồng {p.ContractCode} không còn đủ điều kiện triển khai",
+                   "Khoản thanh toán điều kiện triển khai đã được hoàn tiền. Dự án không tự dừng: hãy cùng kinh doanh/kế toán quyết định tiếp tục hay tạm dừng.")
+                : ("PROJECT_DEPLOYMENT_CONDITION_RESTORED", $"Dự án {p.Code}: hợp đồng {p.ContractCode} đã đủ lại điều kiện triển khai",
+                   "Đợt thanh toán điều kiện triển khai đã được thanh toán đủ trở lại.");
+            await n.NotifyAsync(c, tx, p.PmId, type, title, body, $"/projects/{p.Id}", "PROJECT", p.Id, ct);
+        }
+        await tx.CommitAsync(ct);
+        return projects.Count;
+    }
+
+    /// <summary>
     /// Idempotently creates the deployment project for a contract. Called by the contract.deployment_ready handler and by
     /// POST projects/from-contract/{id}. Both paths require deployment readiness (signed contract + deployment-trigger installment
     /// paid, see <see cref="ContractDeployment.CheckReadinessAsync"/>). The API path (<paramref name="throwWhenNotReady"/>) answers

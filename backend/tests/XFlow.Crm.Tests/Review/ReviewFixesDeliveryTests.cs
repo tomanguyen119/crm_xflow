@@ -213,7 +213,7 @@ public class ReviewFixesHolidayTests : IClassFixture<CrmApiFactory>
         updated.StatusCode.Should().Be(HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
         Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 3, 2, 0, 0, DateTimeKind.Utc));
         foreach (var h in (await staff.GetFromJsonAsync<JsonElement>("/api/v1/settings/holidays?year=2030")).EnumerateArray())
-            (await admin.DeleteAsync($"/api/v1/settings/holidays/{h.GetProperty("id").GetInt64()}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            (await admin.DeleteAsync($"/api/v1/settings/holidays/{h.GetProperty("id").GetInt64()}")).StatusCode.Should().Be(HttpStatusCode.OK);
         Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 2, 2, 0, 0, DateTimeKind.Utc));
 
         await using (var c = await _f.OpenAsync())

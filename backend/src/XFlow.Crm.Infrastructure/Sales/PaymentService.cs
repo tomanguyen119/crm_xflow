@@ -23,6 +23,8 @@ public sealed class PaymentDto
     public long CustomerId { get; set; }
     public string? CustomerName { get; set; }
     public decimal Amount { get; set; }
+    /// <summary>Sum of the CONFIRMED refunds of this payment (status REFUNDED once it equals Amount).</summary>
+    public decimal RefundedAmount { get; set; }
     public string Currency { get; set; } = "VND";
     public DateTime PaidAt { get; set; }
     public string Method { get; set; } = "";
@@ -38,6 +40,8 @@ public sealed class PaymentDto
     public DateTime CreatedAt { get; set; }
     public long? CreatedBy { get; set; }
     public string? CreatedByName { get; set; }
+    /// <summary>Refund requests of the payment (newest first). Filled by GET payments/{id}; null in lists.</summary>
+    public List<PaymentRefundDto>? Refunds { get; set; }
 }
 
 public sealed record RecordPaymentRequest(long ContractId, long? PaymentScheduleId, decimal Amount, DateTime? PaidAt, string? Method,
@@ -65,6 +69,8 @@ public sealed class ReceivableRow
     public long? OwnerUserId { get; set; }
     /// <summary>Status of the contract (SIGNED, IN_PROGRESS, COMPLETED or LIQUIDATED – unsigned contracts have no receivables).</summary>
     public string ContractStatus { get; set; } = "";
+    /// <summary>Confirmed refunds reversed from this installment (PaidAmount is already net of them).</summary>
+    public decimal RefundedAmount { get; set; }
 }
 
 public sealed class ReceivableTotals
@@ -134,7 +140,7 @@ public sealed class PaymentService : IPaymentService
     { _db = db; _audit = audit; _events = events; _user = user; _clock = clock; _log = log; }
 
     internal const string Columns = @"p.Id, p.Code, p.ContractId, c.Code AS ContractCode, p.PaymentScheduleId, ps.Name AS InstallmentName, p.CustomerId,
-cu.Name AS CustomerName, p.Amount, p.Currency, p.PaidAt, p.Method, p.ReferenceNo, p.Source, p.ExternalTransactionId, p.Status, p.ConfirmedAt,
+cu.Name AS CustomerName, p.Amount, p.RefundedAmount, p.Currency, p.PaidAt, p.Method, p.ReferenceNo, p.Source, p.ExternalTransactionId, p.Status, p.ConfirmedAt,
 p.ConfirmedBy, cb.FullName AS ConfirmedByName, p.RejectReason, p.Note, p.CreatedAt, p.CreatedBy, rb.FullName AS CreatedByName";
 
     internal const string From = @"sales.Payments p
@@ -170,7 +176,9 @@ LEFT JOIN sec.Users rb ON rb.Id = p.CreatedBy";
     public async Task<PaymentDto> GetAsync(long id, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        return await LoadAsync(conn, null, id, ct);
+        var dto = await LoadAsync(conn, null, id, ct);
+        dto.Refunds = await PaymentRefundService.ListForPaymentAsync(conn, null, id, ct);
+        return dto;
     }
 
     private async Task<PaymentDto> LoadAsync(IDbConnection conn, IDbTransaction? tx, long id, CancellationToken ct, bool applyScope = true)
@@ -286,9 +294,15 @@ FROM sales.PaymentSchedules WHERE Id IN @scheduleIds ORDER BY InstallmentNo", ne
         var schedules = await LockSchedulesAsync(conn, tx, contract.Id, ct);
         var allocations = PaymentAllocator.Allocate(schedules, amount, scheduleId);
         foreach (var a in allocations)
+        {
             await conn.ExecuteAsync(new CommandDefinition(
                 "UPDATE sales.PaymentSchedules SET PaidAmount=@NewPaidAmount, Status=@NewStatus, UpdatedAt=SYSUTCDATETIME() WHERE Id=@ScheduleId",
                 a, tx, cancellationToken: ct));
+            // remembered so that a later refund reverses exactly the installments this payment paid
+            await conn.ExecuteAsync(new CommandDefinition(
+                "INSERT INTO sales.PaymentAllocations (PaymentId, PaymentScheduleId, Amount) VALUES (@paymentId, @ScheduleId, @Applied)",
+                new { paymentId, a.ScheduleId, a.Applied }, tx, cancellationToken: ct));
+        }
         var singleSchedule = allocations.Count == 1 ? allocations[0].ScheduleId : (long?)null;
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.Payments SET Status='CONFIRMED', ConfirmedAt=SYSUTCDATETIME(), ConfirmedBy=@userId,

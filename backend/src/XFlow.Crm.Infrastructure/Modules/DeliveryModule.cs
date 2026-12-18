@@ -25,6 +25,10 @@ public static class DeliveryModule
         services.AddScoped<PortalService>();
         services.AddScoped<DeliveryDashboardService>();
         services.AddScoped<IDomainEventHandler, DeploymentReadyHandler>();
+        services.AddScoped<IDomainEventHandler, DeploymentConditionHandler>();
+        services.AddScoped<SlaHolidayRecalculator>();
+        services.AddScoped<ISlaHolidayRecalculator>(sp => sp.GetRequiredService<SlaHolidayRecalculator>());
+        services.AddScoped<IDomainEventHandler, SlaRecalculationHandler>();
 
         // attachments: customers may upload project data and ticket evidence through the portal (virus-scanned by FileService)
         // project files follow project access (ALL scope, PM or member) – the same rule as ProjectService

@@ -20,7 +20,7 @@ public interface IReportingService
 /// Read-only dashboards and reports computed from live CRM/sales/marketing data. Every query applies the caller's
 /// data scope (<see cref="DataScopeFilter"/>) on the owner column of the entity, so SALES_STAFF only see their own numbers.
 /// Each dashboard is one database round-trip (multi-result batch).
-/// Definitions: signed revenue = contracts SIGNED/IN_PROGRESS/COMPLETED by SignedAt; collected = CONFIRMED payments by PaidAt;
+/// Definitions: signed revenue = contracts SIGNED/IN_PROGRESS/COMPLETED by SignedAt; collected = CONFIRMED (or REFUNDED) payments net of their confirmed refunds, by PaidAt;
 /// a productLine filter keeps contracts/quotations that contain at least one item of that line.
 /// </summary>
 public sealed class ReportingService : IReportingService
@@ -94,8 +94,8 @@ FROM crm.Opportunities o WHERE {q.Opps()} AND o.Stage NOT IN ('WON','LOST');
 
 SELECT (SELECT COUNT(*) FROM sales.Contracts c WHERE {q.Contracts()} AND c.Status IN {SignedStatuses} AND c.SignedAt >= @from AND c.SignedAt < @to) AS SignedContracts,
        (SELECT ISNULL(SUM(c.TotalAmount), 0) FROM sales.Contracts c WHERE {q.Contracts()} AND c.Status IN {SignedStatuses} AND c.SignedAt >= @from AND c.SignedAt < @to) AS SignedRevenue,
-       (SELECT ISNULL(SUM(p.Amount), 0) FROM sales.Payments p JOIN sales.Contracts c ON c.Id = p.ContractId
-         WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status = 'CONFIRMED' AND p.PaidAt >= @from AND p.PaidAt < @to) AS CollectedRevenue;
+       (SELECT ISNULL(SUM(p.Amount - p.RefundedAmount), 0) FROM sales.Payments p JOIN sales.Contracts c ON c.Id = p.ContractId
+         WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status IN ('CONFIRMED','REFUNDED') AND p.PaidAt >= @from AND p.PaidAt < @to) AS CollectedRevenue;
 
 SELECT COUNT(*) AS Count, ISNULL(SUM(q.TotalAmount), 0) AS Amount FROM sales.Quotations q WHERE {q.Quotations()} AND q.Status = 'SENT';
 
@@ -132,8 +132,8 @@ FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("
     private static string OwnerRevenueSql(Sql q, bool withPipeline) => $@"
 WITH s AS (SELECT c.OwnerUserId, COUNT(*) AS Cnt, SUM(c.TotalAmount) AS Amt FROM sales.Contracts c
            WHERE {q.Contracts()} AND c.Status IN {SignedStatuses} AND c.SignedAt >= @from AND c.SignedAt < @to GROUP BY c.OwnerUserId),
-     k AS (SELECT c.OwnerUserId, SUM(p.Amount) AS Amt FROM sales.Payments p JOIN sales.Contracts c ON c.Id = p.ContractId
-           WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status = 'CONFIRMED' AND p.PaidAt >= @from AND p.PaidAt < @to GROUP BY c.OwnerUserId),
+     k AS (SELECT c.OwnerUserId, SUM(p.Amount - p.RefundedAmount) AS Amt FROM sales.Payments p JOIN sales.Contracts c ON c.Id = p.ContractId
+           WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status IN ('CONFIRMED','REFUNDED') AND p.PaidAt >= @from AND p.PaidAt < @to GROUP BY c.OwnerUserId),
      o AS (SELECT o.OwnerUserId, COUNT(*) AS Cnt, SUM(o.EstimatedValue) AS Amt FROM crm.Opportunities o
            WHERE {q.Opps()} AND o.Stage NOT IN ('WON','LOST') AND {(withPipeline ? "1=1" : "1=0")} GROUP BY o.OwnerUserId),
      owners AS (SELECT OwnerUserId FROM s UNION SELECT OwnerUserId FROM k UNION SELECT OwnerUserId FROM o)
@@ -161,9 +161,9 @@ ORDER BY SUM(ci.LineTotal) DESC;";
 WITH s AS (SELECT DATEFROMPARTS(YEAR(c.SignedAt), MONTH(c.SignedAt), 1) AS M, COUNT(*) AS Cnt, SUM(c.TotalAmount) AS Amt
            FROM sales.Contracts c WHERE {q.Contracts()} AND c.Status IN {SignedStatuses} AND c.SignedAt >= @from AND c.SignedAt < @to
            GROUP BY DATEFROMPARTS(YEAR(c.SignedAt), MONTH(c.SignedAt), 1)),
-     k AS (SELECT DATEFROMPARTS(YEAR(p.PaidAt), MONTH(p.PaidAt), 1) AS M, SUM(p.Amount) AS Amt
+     k AS (SELECT DATEFROMPARTS(YEAR(p.PaidAt), MONTH(p.PaidAt), 1) AS M, SUM(p.Amount - p.RefundedAmount) AS Amt
            FROM sales.Payments p JOIN sales.Contracts c ON c.Id = p.ContractId
-           WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status = 'CONFIRMED' AND p.PaidAt >= @from AND p.PaidAt < @to
+           WHERE {q.Contracts()} AND p.IsDeleted = 0 AND p.Status IN ('CONFIRMED','REFUNDED') AND p.PaidAt >= @from AND p.PaidAt < @to
            GROUP BY DATEFROMPARTS(YEAR(p.PaidAt), MONTH(p.PaidAt), 1))
 SELECT CAST(COALESCE(s.M, k.M) AS DATETIME2) AS MonthStart, ISNULL(s.Cnt, 0) AS ContractCount, ISNULL(s.Amt, 0) AS SignedAmount, ISNULL(k.Amt, 0) AS CollectedAmount
 FROM s FULL OUTER JOIN k ON k.M = s.M

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using XFlow.Crm.Core.Ai;
 using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Ai;
 using XFlow.Crm.Infrastructure.Ai.Tools;
 using XFlow.Crm.Infrastructure.Automation;
@@ -21,7 +22,7 @@ public static class AiModule
 
         services.TryAddScoped<IAiChatClient, AnthropicChatClient>();
         services.AddHttpClient(AnthropicChatClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler); // baseUrl is configurable: SSRF guard
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Ai)); // baseUrl is configurable: SSRF guard
 
         services.AddScoped<AgentPolicyStore>();
         services.AddScoped<AiUsageLedger>();

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Foundation;
 using XFlow.Crm.Infrastructure.Integration;
 
@@ -22,7 +23,7 @@ public static class IntegrationModule
         services.AddScoped<SyncDeliveryService>();
         services.AddScoped<IDomainEventHandler, IntegrationSyncHandler>();
         services.AddHttpClient(SyncDeliveryService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(Math.Clamp(timeout, 1, 60)))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler); // callback URLs are admin-configurable: SSRF guard
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.IntegrationCallback)); // admin-configurable: SSRF guard
         services.AddHostedService<SyncDeliveryWorker>();
         return services;
     }

@@ -34,10 +34,7 @@ public sealed class HolidaysController : ControllerBase
     [HttpPut("{id:long}"), HasPermission(Permissions.SettingsManage)]
     public Task<HolidayDto> Update(long id, [FromBody] HolidayRequest req, CancellationToken ct) => _holidays.UpdateAsync(id, req, ct);
 
+    /// <summary>200 with the deleted holiday and ticketsRecalculated (open SLA deadlines pulled back).</summary>
     [HttpDelete("{id:long}"), HasPermission(Permissions.SettingsManage)]
-    public async Task<IActionResult> Delete(long id, CancellationToken ct)
-    {
-        await _holidays.DeleteAsync(id, ct);
-        return NoContent();
-    }
+    public Task<HolidayDto> Delete(long id, CancellationToken ct) => _holidays.DeleteAsync(id, ct);
 }

@@ -140,6 +140,7 @@ VALUES (@wf, @ver, @ev, @et, @eid, @limitKey, @status, @locked, @ctx, @error, @n
     {
         await using var conn = await _db.OpenAsync(ct);
         var ids = (await conn.QueryAsync<long>(new CommandDefinition(@"
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED; -- pooled connections keep the last isolation level; READPAST needs READ COMMITTED
 WITH due AS (
     SELECT TOP (@batchSize) * FROM wf.WorkflowExecutions WITH (READPAST, UPDLOCK, ROWLOCK)
     WHERE (Status='WAITING' AND ResumeAt <= @now) OR (Status='RUNNING' AND LockedUntil < @now)

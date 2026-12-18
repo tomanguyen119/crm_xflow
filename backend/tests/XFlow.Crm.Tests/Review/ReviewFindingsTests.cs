@@ -110,7 +110,7 @@ public sealed class MutableClock : IClock
     public DateTime UtcNow { get; set; } = DateTime.UtcNow;
 }
 
-public sealed class ClockedApiFactory : CrmApiFactory
+public class ClockedApiFactory : CrmApiFactory
 {
     public MutableClock Clock { get; } = new();
     protected override void ConfigureWebHost(IWebHostBuilder builder)

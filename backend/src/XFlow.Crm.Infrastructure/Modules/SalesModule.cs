@@ -29,6 +29,7 @@ public static class SalesModule
         services.AddScoped<IQuotationService, QuotationService>();
         services.AddScoped<IContractService, ContractService>();
         services.AddScoped<IPaymentService, PaymentService>();
+        services.AddScoped<IPaymentRefundService, PaymentRefundService>();
         services.AddScoped<QuotationExpiryJob>();
         if (configuration.GetValue("Workers:Enabled", true))
             services.AddHostedService<QuotationExpiryWorker>();

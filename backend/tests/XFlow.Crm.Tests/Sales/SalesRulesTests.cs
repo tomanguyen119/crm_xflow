@@ -188,4 +188,52 @@ public class SalesRulesTests
         QuotationPdfRenderer.FormatMoney(1_234_567m, "VND", "en").Should().Be("1,234,567");
         QuotationPdfRenderer.FormatMoney(1234.5m, "USD", "vi").Should().Be("1.234,50");
     }
+
+    [Fact]
+    public void Refund_reverses_own_allocation_latest_installment_first()
+    {
+        var schedules = new[]
+        {
+            new ScheduleBalance(1, 1, 300, 300, ScheduleStatuses.Paid),
+            new ScheduleBalance(2, 2, 400, 400, ScheduleStatuses.Paid),
+            new ScheduleBalance(3, 3, 300, 100, ScheduleStatuses.Partial),
+        };
+        // this payment paid 100 of #1, all of #2 and 100 of #3
+        var allocations = new[] { new AllocationBalance(1, 100, 0), new AllocationBalance(2, 400, 0), new AllocationBalance(3, 100, 0) };
+        var plan = RefundAllocator.Reverse(schedules, allocations, 550);
+        plan.Schedules.Should().BeEquivalentTo(new[]
+        {
+            new ScheduleReversal(3, 100, 0, ScheduleStatuses.Pending),
+            new ScheduleReversal(2, 400, 0, ScheduleStatuses.Pending),
+            new ScheduleReversal(1, 50, 250, ScheduleStatuses.Partial),
+        }, o => o.WithStrictOrdering());
+        plan.AllocationReductions.Sum(a => a.Amount).Should().Be(550);
+
+        // already refunded parts are not reversed twice
+        var again = RefundAllocator.Reverse(schedules, new[] { new AllocationBalance(1, 100, 0), new AllocationBalance(2, 400, 400) }, 100);
+        again.Schedules.Should().ContainSingle().Which.ScheduleId.Should().Be(1);
+    }
+
+    [Fact]
+    public void Refund_of_a_payment_without_allocation_rows_falls_back_to_the_latest_paid_installments()
+    {
+        var schedules = new[] { new ScheduleBalance(1, 1, 500, 500, ScheduleStatuses.Paid), new ScheduleBalance(2, 2, 500, 200, ScheduleStatuses.Partial) };
+        var plan = RefundAllocator.Reverse(schedules, Array.Empty<AllocationBalance>(), 300);
+        plan.Schedules.Should().BeEquivalentTo(new[]
+        {
+            new ScheduleReversal(2, 200, 0, ScheduleStatuses.Pending), new ScheduleReversal(1, 100, 400, ScheduleStatuses.Partial)
+        }, o => o.WithStrictOrdering());
+        plan.AllocationReductions.Should().BeEmpty();
+        FluentActions.Invoking(() => RefundAllocator.Reverse(schedules, Array.Empty<AllocationBalance>(), 701))
+            .Should().Throw<BusinessRuleException>().Which.Code.Should().Be("refund_exceeds_payment");
+    }
+
+    [Fact]
+    public void Deployment_condition_is_lost_only_for_running_contracts_with_an_unpaid_trigger_installment()
+    {
+        DeploymentReadiness.IsConditionLost(ContractStatuses.InProgress, new[] { (true, ScheduleStatuses.Partial), (false, ScheduleStatuses.Paid) }).Should().BeTrue();
+        DeploymentReadiness.IsConditionLost(ContractStatuses.InProgress, new[] { (true, ScheduleStatuses.Paid), (false, ScheduleStatuses.Pending) }).Should().BeFalse();
+        DeploymentReadiness.IsConditionLost(ContractStatuses.Completed, new[] { (true, ScheduleStatuses.Pending) }).Should().BeFalse();
+        DeploymentReadiness.IsConditionLost(ContractStatuses.Signed, new[] { (false, ScheduleStatuses.Pending) }).Should().BeFalse();
+    }
 }

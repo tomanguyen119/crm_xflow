@@ -37,9 +37,9 @@ public static class AutomationModule
         services.AddScoped<MessagingAdminService>();
         // provider endpoints are administrator-configurable: connect-time public-address guard, no redirects
         services.AddHttpClient(ZaloZnsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));
         services.AddHttpClient(EsmsSmsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));
 
         // automation engine
         services.AddSingleton<EntityContextLoader>();
@@ -50,9 +50,9 @@ public static class AutomationModule
         services.AddScoped<WorkflowAdminService>();
         services.TryAddScoped<IAiTextGenerator, AnthropicTextGenerator>();
         services.AddHttpClient(AnthropicTextGenerator.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler); // baseUrl is configurable: SSRF guard
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Ai)); // baseUrl is configurable: SSRF guard
         services.AddHttpClient(WorkflowEngine.WebhookHttpClient, c => c.Timeout = TimeSpan.FromSeconds(90))
-            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Webhook));
 
         if (configuration.GetValue("Workers:Enabled", true))
         {

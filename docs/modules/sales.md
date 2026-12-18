@@ -90,10 +90,34 @@ Body `{transactionId, amount, currency?, transactionAt, description?, accountNum
 - Response `{status: MATCHED|UNMATCHED, bankTransactionId, paymentId, paymentCode, contractId, reason, duplicate}`; 401 invalid signature; 503 not configured.
 - Concurrency: READ COMMITTED (duplicates stopped by the unique index), contract row locked before its schedules (same order as record/confirm/match),
   up to 3 attempts when SQL Server picks the request as deadlock victim (1205).
-- Not handled automatically (out of scope): refunds / reversals of a confirmed payment — handle manually.
+
+## Refunds (migration 0320, `Infrastructure/Sales/PaymentRefundService.cs`)
+- `POST payments/{id}/refunds` (`payments.record`) records a refund request `PENDING_APPROVAL` on a CONFIRMED payment of a contract in the caller's scope.
+  Validation 400 (amount > 0 whole VND, reason ≤ 1000, method BANK_TRANSFER/CASH/OFFSET, `refundedAt` not in the future and not before the payment date,
+  reference ≤ 100); 422 `payment_not_refundable` (payment not CONFIRMED), 422 `refund_exceeds_payment` (pending + confirmed refunds would exceed the payment).
+- `POST payments/refunds/{refundId}/approve {note?}` (`payments.confirm`, approver ≠ requester ⇒ 403 `separation_of_duties`) in one transaction, lock order
+  contract → payment → refund → installments → allocations (same order as record/confirm): `RefundAllocator.Reverse` takes the amount back from the
+  payment's installment allocations, **latest installment first** (`sales.PaymentAllocations`, written by every confirmation since 0320 and back-filled from
+  the PAYMENT_CONFIRMED audit; legacy payments without allocation rows fall back to their latest paid installments), lowers installment `PaidAmount`/status,
+  adds to `Payments.RefundedAmount` and sets the payment `REFUNDED` once fully refunded. Audit `PAYMENT_REFUND_APPROVED` + `PAYMENT_REFUNDED`; event
+  `payment.refunded` (flat `paymentId, refundId, contractId, amount, fullyRefunded, paymentCode, contractCode, customerName, currency` + `refund`, `payment`,
+  `contract`, `customer` objects for templates).
+- `POST payments/refunds/{refundId}/reject {note}` (`payments.confirm`, note required) → `REJECTED`, `payment.refund_rejected`. Only PENDING_APPROVAL refunds
+  can be decided (422 `invalid_status_transition`).
+- Deployment condition: when a refund leaves a deployment-trigger installment unpaid on a contract that was already deployment-ready, the contract gets
+  `DeploymentConditionLostAt` (once), audit `CONTRACT_DEPLOYMENT_CONDITION_LOST`, event `contract.deployment_condition_lost`, notification
+  `CONTRACT_DEPLOYMENT_CONDITION_LOST` to the owner; Delivery notifies the project managers. The contract reads as not deployment-ready until the condition
+  is met again; then `contract.deployment_condition_restored` clears the flag. `DeploymentReadyAt` is kept, so no second `contract.deployment_ready` and no
+  second project (the restore handler calls the idempotent project creation, then notifies the PMs).
+- Reporting: collected revenue = Σ(`Amount − RefundedAmount`) of CONFIRMED/REFUNDED payments; `sales.vReceivables` (recreated with every former column)
+  adds `RefundedAmount`, `PaidAmount` is already net.
 
 ## Additional events (`Core/Sales/SalesEvents.cs`)
 `quotation.accepted`, `quotation.declined`, `quotation.version_created`, `payment.rejected`, `payment.bank_unmatched` (not yet in `EventTypes.Triggerable`).
+
+## Migration 0320
+`sales.PaymentAllocations` (payment ↔ installment amounts, `RefundedAmount`), `sales.Payments.RefundedAmount` + status `REFUNDED`, `sales.Contracts.DeploymentConditionLostAt`,
+table `sales.PaymentRefunds`, view `sales.vReceivables` + `RefundedAmount`.
 
 ## Migration 0300
 `sales.Contracts` + `MaintenanceMonths`, `SubmittedAt`, `SubmittedBy`, `DeploymentReadyAt`; `sales.Quotations.SourceContractId`; table `sales.BankTransactions`.

@@ -51,6 +51,7 @@ public sealed class SyncDeliveryService
         await using (var conn = await _db.OpenAsync(ct))
         {
             var ids = (await conn.QueryAsync<long>(new CommandDefinition(@"
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED; -- pooled connections keep the last isolation level; READPAST needs READ COMMITTED
 UPDATE TOP (@batchSize) intg.IntegrationSyncLogs WITH (READPAST, UPDLOCK, ROWLOCK)
 SET LockedUntil = DATEADD(MINUTE, 2, @now)
 OUTPUT INSERTED.Id

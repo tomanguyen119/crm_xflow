@@ -11,7 +11,8 @@ namespace XFlow.Crm.Api.Controllers.Sales;
 public sealed class PaymentsController : ControllerBase
 {
     private readonly IPaymentService _svc;
-    public PaymentsController(IPaymentService svc) => _svc = svc;
+    private readonly IPaymentRefundService _refunds;
+    public PaymentsController(IPaymentService svc, IPaymentRefundService refunds) { _svc = svc; _refunds = refunds; }
 
     [HttpGet, HasPermission(Permissions.PaymentsView)]
     public Task<PagedResult<PaymentDto>> List([FromQuery] long? contractId, [FromQuery] string? status, [FromQuery] long? customerId,
@@ -34,6 +35,31 @@ public sealed class PaymentsController : ControllerBase
 
     [HttpPost("{id:long}/reject"), HasPermission(Permissions.PaymentsConfirm)]
     public Task<PaymentDto> Reject(long id, [FromBody] RejectPaymentRequest body, CancellationToken ct) => _svc.RejectAsync(id, body.Reason, ct);
+
+    // ---- refunds / reversals of confirmed payments (request → approve | reject, approver ≠ requester) ----
+    [HttpPost("{id:long}/refunds"), HasPermission(Permissions.PaymentsRecord)]
+    public async Task<ActionResult<PaymentRefundDto>> RequestRefund(long id, [FromBody] RequestRefundRequest body, CancellationToken ct)
+    {
+        var dto = await _refunds.RequestAsync(id, body, ct);
+        return CreatedAtAction(nameof(GetRefund), new { refundId = dto.Id }, dto);
+    }
+
+    [HttpGet("refunds"), HasPermission(Permissions.PaymentsView)]
+    public Task<PagedResult<PaymentRefundDto>> Refunds([FromQuery] string? status, [FromQuery] long? contractId, [FromQuery] long? paymentId,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] string? search = null, [FromQuery] string? sortBy = null,
+        [FromQuery] bool sortDesc = true, CancellationToken ct = default) =>
+        _refunds.ListAsync(new RefundQuery(status, contractId, paymentId), new PageRequest(page, pageSize, search, sortBy, sortDesc), ct);
+
+    [HttpGet("refunds/{refundId:long}"), HasPermission(Permissions.PaymentsView)]
+    public Task<PaymentRefundDto> GetRefund(long refundId, CancellationToken ct) => _refunds.GetAsync(refundId, ct);
+
+    [HttpPost("refunds/{refundId:long}/approve"), HasPermission(Permissions.PaymentsConfirm)]
+    public Task<PaymentRefundDto> ApproveRefund(long refundId, [FromBody] RefundDecisionRequest? body, CancellationToken ct) =>
+        _refunds.ApproveAsync(refundId, body?.Note, ct);
+
+    [HttpPost("refunds/{refundId:long}/reject"), HasPermission(Permissions.PaymentsConfirm)]
+    public Task<PaymentRefundDto> RejectRefund(long refundId, [FromBody] RefundDecisionRequest body, CancellationToken ct) =>
+        _refunds.RejectAsync(refundId, body.Note, ct);
 
     // ---- bank transfers received through the bank webhook (manual review of unmatched ones) ----
     [HttpGet("bank-transactions"), HasPermission(Permissions.PaymentsView)]

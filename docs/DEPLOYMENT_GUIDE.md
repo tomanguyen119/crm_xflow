@@ -34,7 +34,9 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | behind a proxy | `true` so the API sees the client IP / scheme from `X-Forwarded-*` (audit log, rate limiting) |
 
-| `Messaging__AllowPrivateSmtpHosts` | on-premise relay | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting). Set `true` only when the mail relay is inside your network (e.g. `10.x`, `192.168.x`, `localhost`); without it sending fails with "SMTP host does not resolve to a public address" |
+| `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` (kept for existing installs; logs a warning at startup) |
+| `Network__PrivateAllowlist__{i}__target`, `Network__PrivateAllowlist__{i}__purposes__{j}` | on-premise | private hosts/networks that outbound integrations may reach, per purpose — see 1.1 |
+| `Delivery__SlaRecalcInlineLimit`, `Delivery__SlaRecalcBatchSize` | – | defaults 200 / 100: open tickets re-timed inside a holiday change request; above the limit the work is queued for the outbox worker in batches |
 
 Provider credentials (SMTP, Zalo, SMS, e-sign, Google Places ...) are **not** environment variables: administrators enter
 them in the application (stored encrypted in `core.Settings` / `discovery.Sources`).
@@ -43,9 +45,64 @@ them in the application (stored encrypted in `core.Settings` / `discovery.Source
 only connect to public IP addresses: the host is resolved when connecting and loopback, private, link-local (cloud metadata
 `169.254.169.254`), CGNAT, documentation/benchmark ranges and IPv6 forms that hide such an address (IPv4-mapped, NAT64, 6to4,
 Teredo) are refused; redirects are not followed and no HTTP proxy is used for these clients. Provider endpoints and callback URLs
-therefore have to be reachable on a public address; only SMTP has the `Messaging__AllowPrivateSmtpHosts` exception above.
+therefore have to be reachable on a public address, unless they are listed in `Network:PrivateAllowlist` (section 1.1 below).
 Changing a provider endpoint (Zalo/SMS `apiUrl`, SMTP host/port, AI `baseUrl`) requires the `settings.manage` permission and
 clears the stored secrets of that provider, which must be re-entered.
+
+### 1.1. Cho phép địa chỉ nội bộ khi cài đặt on-premise (`Network:PrivateAllowlist`)
+
+Mặc định danh sách rỗng: CRM chỉ kết nối ra địa chỉ IP công khai. Khi máy chủ AI, cổng SMS/Zalo, relay SMTP, webhook của workflow
+hoặc website nhận callback đồng bộ nằm trong mạng nội bộ của khách hàng, quản trị hệ thống khai báo từng đích được phép, kèm
+**mục đích** (purpose) được dùng:
+
+| Purpose | Kết nối áp dụng |
+|---|---|
+| `INTEGRATION_CALLBACK` | callback đồng bộ tới website/ứng dụng tích hợp (Integration hub) |
+| `AI` | nhà cung cấp AI (`baseUrl` của AI Agent Center, sinh nội dung trong automation) |
+| `WEBHOOK` | hành động "gọi webhook" của workflow |
+| `MESSAGING` | Zalo ZNS, SMS |
+| `SMTP` | máy chủ gửi email |
+
+- `target` là **một tên máy chính xác** (ví dụ `ai.noibo.local`; chỉ khớp đúng tên đó, không khớp tên miền con) hoặc **một dải CIDR / một IP**
+  (ví dụ `10.20.0.0/16`, `192.168.1.25`, `fd12:3456::/48`). Với tên máy, địa chỉ phân giải ra vẫn được kiểm tra lúc kết nối.
+- `purposes` là danh sách mục đích; bỏ trống = mọi mục đích ở bảng trên. Một đích chỉ dùng được cho đúng mục đích đã khai.
+- **Không bao giờ được phép**, kể cả khi khai báo: loopback (`127.0.0.0/8`, `::1`, `localhost`), link-local (`169.254.0.0/16`, `fe80::/10`),
+  địa chỉ metadata của cloud (`169.254.169.254`, `fd00:ec2::254`), `0.0.0.0`, multicast, và các dạng IPv6 nhúng IPv4 (khai báo dải IPv4 trực tiếp).
+- Mục đích `DISCOVERY` (thu thập lead từ web công khai) **không** được khai báo: ứng dụng từ chối khởi động.
+- Cấu hình được kiểm tra khi khởi động (`ValidateOnStart`): đích hoặc mục đích không hợp lệ làm ứng dụng dừng ngay với thông báo chỉ rõ
+  phần tử lỗi, ví dụ `Network:PrivateAllowlist:1:target '169.254.0.0/16' covers loopback, link-local, metadata or other never-allowed addresses ...`. Khi khởi động, log ghi danh sách đang hiệu lực
+  (`Network:PrivateAllowlist effective entries (...)`).
+- Kết nối bị chặn báo lỗi `Connection to non-public host '<host>' is blocked (not in Network:PrivateAllowlist for <PURPOSE>).`
+
+Ví dụ `appsettings.Production.json`:
+
+```json
+{
+  "Network": {
+    "PrivateAllowlist": [
+      { "target": "10.20.0.0/16", "purposes": [ "AI", "WEBHOOK" ] },
+      { "target": "smtp.noibo.local", "purposes": [ "SMTP" ] },
+      { "target": "192.168.1.40", "purposes": [ "MESSAGING", "INTEGRATION_CALLBACK" ] }
+    ]
+  }
+}
+```
+
+Tương đương bằng biến môi trường (Docker / IIS):
+
+```bash
+Network__PrivateAllowlist__0__target=10.20.0.0/16
+Network__PrivateAllowlist__0__purposes__0=AI
+Network__PrivateAllowlist__0__purposes__1=WEBHOOK
+Network__PrivateAllowlist__1__target=smtp.noibo.local
+Network__PrivateAllowlist__1__purposes__0=SMTP
+Network__PrivateAllowlist__2__target=192.168.1.40
+Network__PrivateAllowlist__2__purposes__0=MESSAGING
+Network__PrivateAllowlist__2__purposes__1=INTEGRATION_CALLBACK
+```
+
+`Messaging__AllowPrivateSmtpHosts=true` vẫn được giữ để tương thích ngược: SMTP được kết nối tới mọi địa chỉ (kể cả loopback) và log
+cảnh báo khi khởi động. Nên chuyển sang khai báo relay SMTP trong `Network:PrivateAllowlist` với purpose `SMTP` rồi tắt cờ này.
 
 ## 2. Docker deployment (single host)
 
