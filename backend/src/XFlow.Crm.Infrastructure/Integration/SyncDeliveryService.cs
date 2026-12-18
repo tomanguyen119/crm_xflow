@@ -41,10 +41,16 @@ public sealed class SyncDeliveryService
         public string? CallbackSecretEnc { get; set; }
         public bool SyncEnabled { get; set; }
         public bool IsActive { get; set; }
+        public long? SubscriptionId { get; set; }
     }
 
     /// <summary>Claims and delivers due callbacks once. Returns the number of rows processed.</summary>
-    public async Task<int> DeliverDueAsync(int batchSize = 50, CancellationToken ct = default)
+    public Task<int> DeliverDueAsync(int batchSize = 50, CancellationToken ct = default) => DeliverAsync(batchSize, null, ct);
+
+    /// <summary>Delivers one specific due row now (subscription test / redelivery from the admin screen).</summary>
+    public Task<int> DeliverNowAsync(long syncLogId, CancellationToken ct = default) => DeliverAsync(1, syncLogId, ct);
+
+    private async Task<int> DeliverAsync(int batchSize, long? onlyId, CancellationToken ct)
     {
         var now = _clock.UtcNow;
         List<DueDelivery> due;
@@ -55,12 +61,16 @@ SET TRANSACTION ISOLATION LEVEL READ COMMITTED; -- pooled connections keep the l
 UPDATE TOP (@batchSize) intg.IntegrationSyncLogs WITH (READPAST, UPDLOCK, ROWLOCK)
 SET LockedUntil = DATEADD(MINUTE, 2, @now)
 OUTPUT INSERTED.Id
-WHERE Status IN ('PENDING','FAILED') AND NextAttemptAt <= @now AND (LockedUntil IS NULL OR LockedUntil < @now)",
-                new { batchSize, now }, cancellationToken: ct))).ToList();
+WHERE Status IN ('PENDING','FAILED') AND NextAttemptAt <= @now AND (LockedUntil IS NULL OR LockedUntil < @now) AND (@onlyId IS NULL OR Id = @onlyId)",
+                new { batchSize, now, onlyId }, cancellationToken: ct))).ToList();
             if (ids.Count == 0) return 0;
             due = (await conn.QueryAsync<DueDelivery>(new CommandDefinition(@"
-SELECT s.Id, s.ApplicationId, s.EventType, s.PayloadJson, s.Attempts, a.CallbackUrl, a.CallbackSecretEnc, a.SyncEnabled, a.IsActive
+SELECT s.Id, s.ApplicationId, s.EventType, s.PayloadJson, s.Attempts, s.SubscriptionId,
+       CASE WHEN s.SubscriptionId IS NULL THEN a.CallbackUrl ELSE ws.Url END AS CallbackUrl,
+       CASE WHEN s.SubscriptionId IS NULL THEN a.CallbackSecretEnc ELSE ws.SecretEnc END AS CallbackSecretEnc,
+       CASE WHEN s.SubscriptionId IS NULL THEN a.SyncEnabled ELSE ws.IsActive END AS SyncEnabled, a.IsActive
 FROM intg.IntegrationSyncLogs s JOIN intg.IntegrationApplications a ON a.Id = s.ApplicationId
+LEFT JOIN intg.WebhookSubscriptions ws ON ws.Id = s.SubscriptionId
 WHERE s.Id IN @ids ORDER BY s.Id", new { ids }, cancellationToken: ct))).ToList();
         }
 
@@ -98,6 +108,7 @@ WHERE s.Id IN @ids ORDER BY s.Id", new { ids }, cancellationToken: ct))).ToList(
             req.Headers.Add("X-XFlow-Event", d.EventType);
             req.Headers.Add("X-XFlow-Delivery", d.Id.ToString(CultureInfo.InvariantCulture));
             req.Headers.Add("X-XFlow-Origin", "crm");
+            if (d.SubscriptionId is { } subId) req.Headers.Add("X-XFlow-Subscription", subId.ToString(CultureInfo.InvariantCulture));
             req.Headers.Add("X-Timestamp", ts);
             req.Headers.Add("X-Signature", signature);
             req.Headers.UserAgent.ParseAdd("xFlow-CRM-Sync/1.0");
@@ -107,6 +118,12 @@ WHERE s.Id IN @ids ORDER BY s.Id", new { ids }, cancellationToken: ct))).ToList(
             if (res.IsSuccessStatusCode)
             {
                 await FinishAsync(d.Id, SyncStatuses.Sent, d.Attempts + 1, status, null, _clock.UtcNow, ct);
+                if (d.SubscriptionId is { } sid)
+                {
+                    await using var conn = await _db.OpenAsync(ct);
+                    await conn.ExecuteAsync(new CommandDefinition("UPDATE intg.WebhookSubscriptions SET LastDeliveryAt = @now WHERE Id = @sid",
+                        new { now = _clock.UtcNow, sid }, cancellationToken: ct));
+                }
                 _log.LogInformation("Sync delivery {DeliveryId} ({EventType}) → app {AppId}: HTTP {Status}", d.Id, d.EventType, d.ApplicationId, status);
                 return;
             }

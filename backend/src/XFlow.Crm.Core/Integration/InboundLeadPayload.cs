@@ -51,6 +51,10 @@ public sealed class InboundLeadPayload
     public string? ConsentText { get; set; }
     public DateTimeOffset? RegisteredAt { get; set; }
     public string? ExternalRef { get; set; }
+    /// <summary>trial-requests only: requested trial length in days (1..90, default 14).</summary>
+    public int? TrialDays { get; set; }
+    /// <summary>trial-requests only: plan / edition name on the website (≤ 50).</summary>
+    public string? TrialPlan { get; set; }
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -90,6 +94,7 @@ public static class InboundLeadValidator
         ("utm.source", p => p.Utm?.Source ?? p.UtmSource, 200), ("utm.medium", p => p.Utm?.Medium ?? p.UtmMedium, 200),
         ("utm.campaign", p => p.Utm?.Campaign ?? p.UtmCampaign, 200), ("utm.content", p => p.Utm?.Content ?? p.UtmContent, 200),
         ("utm.term", p => p.Utm?.Term ?? p.UtmTerm, 200), ("consentText", p => p.ConsentText, 1000), ("externalRef", p => p.ExternalRef, 200),
+        ("trialPlan", p => p.TrialPlan, 50),
     };
 
     /// <summary>Returns field errors (camelCase field → messages). Empty when valid.</summary>
@@ -125,6 +130,8 @@ public static class InboundLeadValidator
             Add("website", "Website không hợp lệ / invalid website.");
         if (p.RegisteredAt is { } r && (r > now.AddMinutes(10) || r < now.AddYears(-5)))
             Add("registeredAt", "Thời điểm đăng ký không hợp lệ / registeredAt is out of range.");
+        if (p.TrialDays is < 1 or > TrialStatuses.MaxWebsiteDays)
+            Add("trialDays", $"Số ngày dùng thử 1..{TrialStatuses.MaxWebsiteDays} / trialDays must be 1..{TrialStatuses.MaxWebsiteDays}.");
         if (p.MarketingConsent == true && string.IsNullOrWhiteSpace(p.ConsentText))
             Add("consentText", "Cần nội dung đồng ý khi marketingConsent=true / consentText is required when marketingConsent is true.");
 

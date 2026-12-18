@@ -14,7 +14,7 @@ namespace XFlow.Crm.Infrastructure.Integration;
 /// Outbound two-way sync: turns CRM domain events into callback deliveries (intg.IntegrationSyncLogs) for the website
 /// the lead came from. Delivery itself is done by <see cref="SyncDeliveryService"/>. Idempotent via UX_SyncLogs_Dedupe.
 /// </summary>
-public sealed class IntegrationSyncHandler : IDomainEventHandler
+public sealed partial class IntegrationSyncHandler : IDomainEventHandler
 {
     public const string HandlerName = "integration-sync";
     private readonly IDbConnectionFactory _db;
@@ -24,7 +24,7 @@ public sealed class IntegrationSyncHandler : IDomainEventHandler
 
     public string Name => HandlerName;
 
-    public bool CanHandle(string eventType) => SyncStatusMapper.DefaultSyncEvents.Contains(eventType);
+    public bool CanHandle(string eventType) => SyncStatusMapper.DefaultSyncEvents.Contains(eventType) || OutboundEvents.IsSubscribable(eventType);
 
     private sealed class LeadTarget
     {
@@ -72,7 +72,7 @@ JOIN intg.IntegrationApplications a ON a.Id = l.SourceApplicationId WHERE p.Id =
     }
 
     /// <summary>Reads a status value from the event payload (newStatus/status/toStatus or newStage/stage/toStage).</summary>
-    private static string? PayloadValue(string? json, params string[] names)
+    internal static string? PayloadValue(string? json, params string[] names)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
@@ -90,10 +90,16 @@ JOIN intg.IntegrationApplications a ON a.Id = l.SourceApplicationId WHERE p.Id =
     public async Task HandleAsync(DomainEventEnvelope evt, CancellationToken ct)
     {
         if (!CanHandle(evt.EventType)) return;
+        await using var conn = await _db.OpenAsync(ct);
+        if (SyncStatusMapper.DefaultSyncEvents.Contains(evt.EventType)) await LegacyCallbackAsync(conn, evt, ct);
+        if (OutboundEvents.IsSubscribable(evt.EventType)) await SubscriptionsAsync(conn, evt, ct);
+    }
+
+    /// <summary>The application's own callback URL (SyncEnabled + SyncEvents): lead-centred status sync for the website the lead came from.</summary>
+    private async Task LegacyCallbackAsync(Microsoft.Data.SqlClient.SqlConnection conn, DomainEventEnvelope evt, CancellationToken ct)
+    {
         var sql = ResolveSql(evt.EventType);
         if (sql.Length == 0) return;
-
-        await using var conn = await _db.OpenAsync(ct);
         var target = await conn.QuerySingleOrDefaultAsync<LeadTarget>(new CommandDefinition(sql, new { id = evt.EntityId }, cancellationToken: ct));
         if (target is null) return; // not linked to a website lead
         if (!target.IsActive || !target.SyncEnabled || string.IsNullOrWhiteSpace(target.CallbackUrl)) return;
@@ -128,7 +134,8 @@ INSERT INTO intg.IntegrationSyncLogs (ApplicationId, EventType, EntityType, Enti
     OriginApplicationId, DomainEventId, Status, LastError)
 SELECT @app, @eventType, @entityType, @entityId, @externalRef, @json, @hash, @origin, @eventId, @status, @reason
 WHERE NOT EXISTS (SELECT 1 FROM intg.IntegrationSyncLogs WITH (UPDLOCK, HOLDLOCK)
-                  WHERE ApplicationId = @app AND EventType = @eventType AND EntityId = @entityId AND PayloadHash = @hash)",
+                  WHERE ApplicationId = @app AND SubscriptionId IS NULL AND RedeliveryOfId IS NULL AND EventType = @eventType
+                    AND EntityId = @entityId AND PayloadHash = @hash)",
             new
             {
                 app = target.ApplicationId, eventType = evt.EventType, entityType = evt.EntityType, entityId = evt.EntityId,

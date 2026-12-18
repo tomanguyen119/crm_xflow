@@ -15,7 +15,8 @@ public static class IntegrationPipeline
 
     private static readonly HashSet<string> ProtectedPaths = new(
         InboundRequestTypes.ByEndpoint.Keys.Select(k => $"{PublicBasePath}/{k}")
-            .Concat(new[] { $"{PublicBasePath}/webhook/events", $"{PublicBasePath}/ping" }),
+            .Concat(new[] { $"{PublicBasePath}/webhook/events", $"{PublicBasePath}/ping" })
+            .Concat(IntegrationScopes.Endpoints.Select(e => $"{PublicBasePath}/{e.Path}")),
         StringComparer.OrdinalIgnoreCase);
 
     /// <summary>True for the website-facing endpoints owned by this module (other /api/integration/v1 routes, e.g. bank webhooks, are not touched).</summary>

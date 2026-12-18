@@ -12,7 +12,8 @@ namespace XFlow.Crm.Infrastructure.Integration;
 public sealed record IntegrationApplicationDto(long Id, string Code, string Name, string? Website, string? ProductLine, string? ApiKeyPrefix,
     bool HasApiKey, bool HasHmacSecret, bool RequireSignature, string? IpAllowlist, int RateLimitPerMinute, string? CallbackUrl,
     bool HasCallbackSecret, bool SyncEnabled, IReadOnlyList<string> SyncEvents, long? DefaultOwnerUserId, bool IsActive,
-    DateTime? KeyRotatedAt, DateTime? LastRequestAt, DateTime CreatedAt, DateTime? UpdatedAt, string RowVersion);
+    DateTime? KeyRotatedAt, DateTime? LastRequestAt, DateTime CreatedAt, DateTime? UpdatedAt, string RowVersion,
+    IReadOnlyList<string> Scopes, string? Description);
 
 public sealed record UpdateIntegrationApplicationRequest
 {
@@ -28,9 +29,12 @@ public sealed record UpdateIntegrationApplicationRequest
     public long? DefaultOwnerUserId { get; init; }
     public bool IsActive { get; init; } = true;
     public string? RowVersion { get; init; }
+    /// <summary>Granted public API scopes; null keeps the current scopes.</summary>
+    public IReadOnlyList<string>? Scopes { get; init; }
+    public string? Description { get; init; }
 }
 
-public sealed record RotatedKeyDto(string ApiKey, string HmacSecret, string ApiKeyPrefix, DateTime KeyRotatedAt);
+public sealed record RotatedKeyDto(string ApiKey, string HmacSecret, string ApiKeyPrefix, DateTime KeyRotatedAt, DateTime? PreviousKeysValidUntil = null);
 public sealed record RotatedCallbackSecretDto(string CallbackSecret);
 
 public sealed record IntegrationRequestListQuery(long? ApplicationId = null, string? Status = null, DateTime? From = null, DateTime? To = null,
@@ -76,7 +80,8 @@ public sealed class IntegrationRequestDetailDto
     public DateTime? ProcessedAt { get; set; }
 }
 
-public sealed record SyncLogListQuery(long? ApplicationId = null, string? Status = null, string? EventType = null, int Page = 1, int PageSize = 20);
+public sealed record SyncLogListQuery(long? ApplicationId = null, string? Status = null, string? EventType = null, int Page = 1, int PageSize = 20,
+    long? SubscriptionId = null);
 
 public sealed class SyncLogDto
 {
@@ -97,6 +102,9 @@ public sealed class SyncLogDto
     public string? LastError { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? SentAt { get; set; }
+    public long? SubscriptionId { get; set; }
+    public string? SubscriptionName { get; set; }
+    public long? RedeliveryOfId { get; set; }
 }
 
 public sealed record WebhookEventListQuery(long? ApplicationId = null, string? Status = null, string? EventType = null, int Page = 1, int PageSize = 20);
@@ -118,7 +126,7 @@ public sealed class WebhookEventDto
 }
 
 /// <summary>Administration of integration applications and the request / webhook / sync logs (permission integration.manage).</summary>
-public sealed class IntegrationAdminService
+public sealed partial class IntegrationAdminService
 {
     private readonly IDbConnectionFactory _db;
     private readonly ISecretProtector _protector;
@@ -126,23 +134,25 @@ public sealed class IntegrationAdminService
     private readonly IEventPublisher _events;
     private readonly ICurrentUser _user;
     private readonly IClock _clock;
+    private readonly SyncDeliveryService _delivery;
 
     public IntegrationAdminService(IDbConnectionFactory db, ISecretProtector protector, IAuditWriter audit, IEventPublisher events,
-        ICurrentUser user, IClock clock)
+        ICurrentUser user, IClock clock, SyncDeliveryService delivery)
     {
-        _db = db; _protector = protector; _audit = audit; _events = events; _user = user; _clock = clock;
+        _db = db; _protector = protector; _audit = audit; _events = events; _user = user; _clock = clock; _delivery = delivery;
     }
 
     private static IntegrationApplicationDto ToDto(IntegrationApplication a) => new(a.Id, a.Code, a.Name, a.Website, a.ProductLine, a.ApiKeyPrefix,
         a.ApiKeyHash is not null, a.HmacSecretEnc is not null, a.RequireSignature, a.IpAllowlist, a.RateLimitPerMinute, a.CallbackUrl,
         a.CallbackSecretEnc is not null, a.SyncEnabled, SyncStatusMapper.ParseEventsCsv(a.SyncEventsCsv), a.DefaultOwnerUserId, a.IsActive,
-        a.KeyRotatedAt, a.LastRequestAt, a.CreatedAt, a.UpdatedAt, Convert.ToBase64String(a.RowVersion));
+        a.KeyRotatedAt, a.LastRequestAt, a.CreatedAt, a.UpdatedAt, Convert.ToBase64String(a.RowVersion),
+        IntegrationScopes.Parse(a.ScopesCsv), a.Description);
 
     /// <summary>Non-secret snapshot for audit rows.</summary>
     private static object AuditView(IntegrationApplication a) => new
     {
         a.Name, a.Website, a.ProductLine, a.ApiKeyPrefix, a.RequireSignature, a.IpAllowlist, a.RateLimitPerMinute, a.CallbackUrl,
-        a.SyncEnabled, a.SyncEventsCsv, a.DefaultOwnerUserId, a.IsActive
+        a.SyncEnabled, a.SyncEventsCsv, a.DefaultOwnerUserId, a.IsActive, a.ScopesCsv, a.Description
     };
 
     public async Task<IReadOnlyList<IntegrationApplicationDto>> ListApplicationsAsync(CancellationToken ct = default)
@@ -163,9 +173,10 @@ public sealed class IntegrationAdminService
 
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
-    private async Task ValidateAsync(SqlConnection conn, UpdateIntegrationApplicationRequest r, CancellationToken ct)
+    private async Task ValidateAsync(SqlConnection conn, UpdateIntegrationApplicationRequest r, CancellationToken ct,
+        bool requireRowVersion = true, Dictionary<string, string[]>? errors = null)
     {
-        var errors = new Dictionary<string, string[]>();
+        errors ??= new Dictionary<string, string[]>();
         if (string.IsNullOrWhiteSpace(r.Name) || r.Name.Trim().Length > 200) errors["name"] = new[] { "Tên bắt buộc, tối đa 200 ký tự / name is required (max 200)." };
         if (Clean(r.Website) is { } w && (w.Length > 300 || !Uri.TryCreate(w, UriKind.Absolute, out var wu) || (wu.Scheme != "https" && wu.Scheme != "http")))
             errors["website"] = new[] { "Website phải là URL hợp lệ / website must be an absolute URL." };
@@ -192,7 +203,10 @@ public sealed class IntegrationAdminService
         if (r.DefaultOwnerUserId is { } owner &&
             await conn.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM sec.Users WHERE Id = @owner AND IsActive = 1", new { owner }, cancellationToken: ct)) == 0)
             errors["defaultOwnerUserId"] = new[] { "Người dùng không tồn tại hoặc đã khóa / user not found or inactive." };
-        if (string.IsNullOrWhiteSpace(r.RowVersion)) errors["rowVersion"] = new[] { "rowVersion là bắt buộc / rowVersion is required." };
+        if (r.Scopes is { } scopes && scopes.Where(x => !IntegrationScopes.IsValid(x)).ToList() is { Count: > 0 } badScopes)
+            errors["scopes"] = new[] { $"Scope không hợp lệ / unknown scopes: {string.Join(", ", badScopes)}." };
+        if (Clean(r.Description) is { Length: > 1000 }) errors["description"] = new[] { "Tối đa 1000 ký tự / max 1000 characters." };
+        if (requireRowVersion && string.IsNullOrWhiteSpace(r.RowVersion)) errors["rowVersion"] = new[] { "rowVersion là bắt buộc / rowVersion is required." };
         if (errors.Count > 0) throw new ValidationException("One or more fields are invalid.", errors);
     }
 
@@ -217,13 +231,15 @@ public sealed class IntegrationAdminService
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE intg.IntegrationApplications SET Name = @Name, Website = @Website, ProductLine = @ProductLine, RequireSignature = @RequireSignature,
     IpAllowlist = @IpAllowlist, RateLimitPerMinute = @RateLimitPerMinute, CallbackUrl = @CallbackUrl, SyncEnabled = @SyncEnabled,
-    SyncEventsCsv = @SyncEventsCsv, DefaultOwnerUserId = @DefaultOwnerUserId, IsActive = @IsActive, UpdatedAt = @now, UpdatedBy = @userId
+    SyncEventsCsv = @SyncEventsCsv, DefaultOwnerUserId = @DefaultOwnerUserId, IsActive = @IsActive, UpdatedAt = @now, UpdatedBy = @userId,
+    ScopesCsv = COALESCE(@ScopesCsv, ScopesCsv), Description = @Description
 WHERE Id = @id",
             new
             {
                 id, Name = r.Name!.Trim(), Website = Clean(r.Website), ProductLine = Clean(r.ProductLine)?.ToUpperInvariant(), r.RequireSignature,
                 IpAllowlist = Clean(r.IpAllowlist), r.RateLimitPerMinute, CallbackUrl = Clean(r.CallbackUrl), r.SyncEnabled, SyncEventsCsv = syncCsv,
-                r.DefaultOwnerUserId, r.IsActive, now = _clock.UtcNow, userId = _user.UserId
+                r.DefaultOwnerUserId, r.IsActive, now = _clock.UtcNow, userId = _user.UserId,
+                ScopesCsv = r.Scopes is null ? null : string.Join(",", r.Scopes.Distinct()), Description = Clean(r.Description)
             }, tx, cancellationToken: ct));
         var updated = await LockAsync(conn, tx, id, ct);
         await _audit.WriteAsync(conn, tx, "UPDATE", "INTEGRATION_APPLICATION", id, AuditView(old), AuditView(updated), ct);
@@ -233,29 +249,60 @@ WHERE Id = @id",
         return ToDto(updated);
     }
 
-    public async Task<RotatedKeyDto> RotateKeyAsync(long id, CancellationToken ct = default)
+    public const int MaxOverlapHours = 168;
+
+    /// <summary>
+    /// Issues a new API key + HMAC secret (returned ONCE). With <paramref name="overlapHours"/> = 0 the previous keys stop working
+    /// immediately; otherwise they stay valid until now + overlap (max 7 days) so that the website can switch without downtime.
+    /// </summary>
+    public async Task<RotatedKeyDto> RotateKeyAsync(long id, int overlapHours = 0, CancellationToken ct = default)
     {
+        if (overlapHours is < 0 or > MaxOverlapHours)
+            throw ValidationException.For("overlapHours", $"Giá trị 0..{MaxOverlapHours} giờ / must be between 0 and {MaxOverlapHours} hours.");
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
         var app = await LockAsync(conn, tx, id, ct);
         var now = _clock.UtcNow;
+        var (key, prefix, hmacSecret) = await IssueKeyAsync(conn, tx, id, now, ct);
+        DateTime? validUntil = overlapHours > 0 ? now.AddHours(overlapHours) : null;
+        if (validUntil is null)
+            await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE intg.IntegrationApiKeys SET Status = 'REVOKED', RevokedAt = @now, RevokedBy = @userId, RevokeReason = N'Rotated'
+WHERE ApplicationId = @id AND Status = 'ACTIVE' AND KeyPrefix <> @prefix",
+                new { id, now, prefix, userId = _user.UserId }, tx, cancellationToken: ct));
+        else
+            await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE intg.IntegrationApiKeys SET ExpiresAt = @validUntil
+WHERE ApplicationId = @id AND Status = 'ACTIVE' AND KeyPrefix <> @prefix AND (ExpiresAt IS NULL OR ExpiresAt > @validUntil)",
+                new { id, prefix, validUntil }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "ROTATE_API_KEY", "INTEGRATION_APPLICATION", id,
+            new { app.ApiKeyPrefix }, new { ApiKeyPrefix = prefix, overlapHours, previousKeysValidUntil = validUntil }, ct);
+        await _events.PublishAsync(conn, tx, new DomainEventMessage("integration.key_rotated", "INTEGRATION_APPLICATION", id,
+            new { code = app.Code, apiKeyPrefix = prefix, overlapHours }), ct);
+        await tx.CommitAsync(ct);
+        return new RotatedKeyDto(key, hmacSecret, prefix, now, validUntil);
+    }
+
+    /// <summary>Creates a key row (unique prefix) and mirrors the newest key on the application row.</summary>
+    internal async Task<(string Key, string Prefix, string HmacSecret)> IssueKeyAsync(SqlConnection conn, SqlTransaction tx, long appId, DateTime now,
+        CancellationToken ct)
+    {
         var hmacSecret = "xfs_" + RequestSigning.RandomToken(32);
+        var enc = _protector.Protect(hmacSecret);
         for (var attempt = 0; ; attempt++)
         {
             var (key, prefix, hash) = RequestSigning.NewApiKey();
-            var taken = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-                "SELECT COUNT(*) FROM intg.IntegrationApplications WHERE ApiKeyPrefix = @prefix AND Id <> @id", new { prefix, id }, tx, cancellationToken: ct));
+            var taken = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"
+SELECT (SELECT COUNT(*) FROM intg.IntegrationApiKeys WHERE KeyPrefix = @prefix)
+     + (SELECT COUNT(*) FROM intg.IntegrationApplications WHERE ApiKeyPrefix = @prefix AND Id <> @appId)", new { prefix, appId }, tx, cancellationToken: ct));
             if (taken > 0 && attempt < 5) continue;
             await conn.ExecuteAsync(new CommandDefinition(@"
-UPDATE intg.IntegrationApplications SET ApiKeyPrefix = @prefix, ApiKeyHash = @hash, HmacSecretEnc = @secret, KeyRotatedAt = @now,
-    UpdatedAt = @now, UpdatedBy = @userId WHERE Id = @id",
-                new { id, prefix, hash, secret = _protector.Protect(hmacSecret), now, userId = _user.UserId }, tx, cancellationToken: ct));
-            await _audit.WriteAsync(conn, tx, "ROTATE_API_KEY", "INTEGRATION_APPLICATION", id,
-                new { app.ApiKeyPrefix }, new { ApiKeyPrefix = prefix }, ct);
-            await _events.PublishAsync(conn, tx, new DomainEventMessage("integration.key_rotated", "INTEGRATION_APPLICATION", id,
-                new { code = app.Code, apiKeyPrefix = prefix }), ct);
-            await tx.CommitAsync(ct);
-            return new RotatedKeyDto(key, hmacSecret, prefix, now);
+INSERT INTO intg.IntegrationApiKeys (ApplicationId, KeyPrefix, KeyHash, HmacSecretEnc, CreatedAt, CreatedBy)
+VALUES (@appId, @prefix, @hash, @enc, @now, @userId);
+UPDATE intg.IntegrationApplications SET ApiKeyPrefix = @prefix, ApiKeyHash = @hash, HmacSecretEnc = @enc, KeyRotatedAt = @now,
+    UpdatedAt = @now, UpdatedBy = @userId WHERE Id = @appId",
+                new { appId, prefix, hash, enc, now, userId = _user.UserId }, tx, cancellationToken: ct));
+            return (key, prefix, hmacSecret);
         }
     }
 
@@ -315,14 +362,16 @@ FROM intg.IntegrationRequests r JOIN intg.IntegrationApplications a ON a.Id = r.
     {
         var (page, size, offset) = Paging(q.Page, q.PageSize);
         const string where = @"WHERE (@ApplicationId IS NULL OR s.ApplicationId = @ApplicationId) AND (@Status IS NULL OR s.Status = @Status)
-  AND (@EventType IS NULL OR s.EventType = @EventType)";
-        var args = new { q.ApplicationId, Status = Clean(q.Status)?.ToUpperInvariant(), EventType = Clean(q.EventType), offset, size };
+  AND (@EventType IS NULL OR s.EventType = @EventType) AND (@SubscriptionId IS NULL OR s.SubscriptionId = @SubscriptionId)";
+        var args = new { q.ApplicationId, Status = Clean(q.Status)?.ToUpperInvariant(), EventType = Clean(q.EventType), q.SubscriptionId, offset, size };
         await using var conn = await _db.OpenAsync(ct);
         var total = await conn.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT COUNT(*) FROM intg.IntegrationSyncLogs s {where}", args, cancellationToken: ct));
         var items = await conn.QueryAsync<SyncLogDto>(new CommandDefinition($@"
 SELECT s.Id, s.ApplicationId, a.Code AS ApplicationCode, s.EventType, s.EntityType, s.EntityId, s.ExternalRef, s.PayloadJson,
-       s.OriginApplicationId, s.DomainEventId, s.Status, s.Attempts, s.NextAttemptAt, s.ResponseStatus, s.LastError, s.CreatedAt, s.SentAt
+       s.OriginApplicationId, s.DomainEventId, s.Status, s.Attempts, s.NextAttemptAt, s.ResponseStatus, s.LastError, s.CreatedAt, s.SentAt,
+       s.SubscriptionId, ws.Name AS SubscriptionName, s.RedeliveryOfId
 FROM intg.IntegrationSyncLogs s JOIN intg.IntegrationApplications a ON a.Id = s.ApplicationId
+LEFT JOIN intg.WebhookSubscriptions ws ON ws.Id = s.SubscriptionId
 {where} ORDER BY s.Id DESC OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY", args, cancellationToken: ct));
         return new PagedResult<SyncLogDto>(items.ToList(), total, page, size);
     }
@@ -347,11 +396,13 @@ UPDATE intg.IntegrationSyncLogs SET Status = 'PENDING', NextAttemptAt = @now, Lo
         return await GetSyncLogAsync(conn, id, ct);
     }
 
-    private static async Task<SyncLogDto> GetSyncLogAsync(SqlConnection conn, long id, CancellationToken ct) =>
+    internal static async Task<SyncLogDto> GetSyncLogAsync(SqlConnection conn, long id, CancellationToken ct) =>
         await conn.QuerySingleAsync<SyncLogDto>(new CommandDefinition(@"
 SELECT s.Id, s.ApplicationId, a.Code AS ApplicationCode, s.EventType, s.EntityType, s.EntityId, s.ExternalRef, s.PayloadJson,
-       s.OriginApplicationId, s.DomainEventId, s.Status, s.Attempts, s.NextAttemptAt, s.ResponseStatus, s.LastError, s.CreatedAt, s.SentAt
-FROM intg.IntegrationSyncLogs s JOIN intg.IntegrationApplications a ON a.Id = s.ApplicationId WHERE s.Id = @id", new { id }, cancellationToken: ct));
+       s.OriginApplicationId, s.DomainEventId, s.Status, s.Attempts, s.NextAttemptAt, s.ResponseStatus, s.LastError, s.CreatedAt, s.SentAt,
+       s.SubscriptionId, ws.Name AS SubscriptionName, s.RedeliveryOfId
+FROM intg.IntegrationSyncLogs s JOIN intg.IntegrationApplications a ON a.Id = s.ApplicationId
+LEFT JOIN intg.WebhookSubscriptions ws ON ws.Id = s.SubscriptionId WHERE s.Id = @id", new { id }, cancellationToken: ct));
 
     public async Task<PagedResult<WebhookEventDto>> ListWebhookEventsAsync(WebhookEventListQuery q, CancellationToken ct = default)
     {

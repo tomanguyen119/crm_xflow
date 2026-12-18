@@ -25,6 +25,9 @@ public static class IntegrationModule
         services.AddHttpClient(SyncDeliveryService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(Math.Clamp(timeout, 1, 60)))
             .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.IntegrationCallback)); // admin-configurable: SSRF guard
         services.AddHostedService<SyncDeliveryWorker>();
+        services.AddScoped<TrialService>();
+        services.AddScoped<LicenseActivationService>();
+        services.AddHostedService<IntegrationExtrasWorker>();
         return services;
     }
 }
