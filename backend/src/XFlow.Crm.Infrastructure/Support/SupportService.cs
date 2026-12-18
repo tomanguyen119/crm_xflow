@@ -63,12 +63,12 @@ public sealed class SupportService
 
     private sealed record TicketRow(long Id, string Code, long CustomerId, long? ContractId, string? ProductLine, string TicketType, string Priority, string Status,
         long? AssigneeUserId, long? RequesterUserId, long? SlaPolicyId, DateTime CreatedAt, DateTime? FirstRespondedAt, DateTime? SlaPausedAt, int SlaPausedMinutes,
-        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision);
+        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision, DateTime? ResolvedAt);
 
     private async Task<TicketRow> LoadAsync(SqlConnection c, long id, IDbTransaction? tx = null, bool forUpdate = false)
     {
         var t = await c.QuerySingleOrDefaultAsync<TicketRow>($@"SELECT Id, Code, CustomerId, ContractId, ProductLine, TicketType, Priority, Status, AssigneeUserId, RequesterUserId,
-SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision
+SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision, ResolvedAt
 FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDeleted=0", new { id }, tx);
         if (t is null) throw new NotFoundException("Ticket", id);
         if (IsCustomer && t.CustomerId != _user.CustomerId) throw new NotFoundException("Ticket", id);
@@ -258,6 +258,11 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
         await tx.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// Priority/type change: due dates are recomputed from the NEW policy (time already paused or spent resolved stays excluded via
+    /// SlaPausedMinutes). Breach flags are cleared when the new deadline has not been missed (the scanner flags it again — once per
+    /// deadline — if it is missed later); a ticket paused right now keeps its pause and is shifted when it resumes.
+    /// </summary>
     private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
     {
         var policy = await MatchPolicyAsync(c, tx, contractId, productLine, type, priority);
@@ -267,8 +272,10 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
             resp = _sla.AddMinutes(createdAt, policy.FirstResponseMinutes, policy.BusinessHoursOnly);
             resol = _sla.AddMinutes(createdAt, policy.ResolutionMinutes + pausedMinutes, policy.BusinessHoursOnly);
         }
-        await c.ExecuteAsync("UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol WHERE Id=@id",
-            new { id, pid = policy?.Id, resp, resol }, tx);
+        await c.ExecuteAsync(@"UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol,
+  ResponseBreached = CASE WHEN @resp IS NULL THEN 0 WHEN COALESCE(FirstRespondedAt, @now) > @resp THEN ResponseBreached ELSE 0 END,
+  ResolutionBreached = CASE WHEN @resol IS NULL THEN 0 WHEN COALESCE(ResolvedAt, @now) > @resol THEN ResolutionBreached ELSE 0 END
+WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, tx);
     }
 
     public async Task AssignAsync(long id, long assigneeUserId, CancellationToken ct = default)
@@ -303,28 +310,36 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
         if (t.Status == to) return;
         if (!TicketStatuses.CanTransition(t.Status, to)) throw new BusinessRuleException("invalid_transition", $"Cannot move a ticket from {t.Status} to {to}.");
         var now = _clock.UtcNow;
-        var pausedAdd = 0;
-        if (t.Status == TicketStatuses.WaitingCustomer && t.SlaPausedAt is not null)
-        {
-            var policyBh = t.SlaPolicyId is null || await c.ExecuteScalarAsync<bool>("SELECT BusinessHoursOnly FROM sup.SlaPolicies WHERE Id=@SlaPolicyId", new { t.SlaPolicyId }, tx);
-            pausedAdd = _sla.ElapsedMinutes(t.SlaPausedAt.Value, now, policyBh);
-        }
+        var policyBh = t.SlaPolicyId is null || await c.ExecuteScalarAsync<bool>("SELECT BusinessHoursOnly FROM sup.SlaPolicies WHERE Id=@SlaPolicyId", new { t.SlaPolicyId }, tx);
         var reopen = t.Status is TicketStatuses.Closed or TicketStatuses.Resolved or TicketStatuses.WaitingConfirmation && to == TicketStatuses.InProgress;
+        // The SLA clock stops while waiting for the customer and while the ticket is resolved. When it restarts, the deadline moves by
+        // the time that was LEFT when it stopped, counted in the policy's own time (business minutes for business-hours policies,
+        // wall-clock minutes for 24/7 policies) — never by the paused wall-clock duration.
+        DateTime? stoppedAt = t.Status == TicketStatuses.WaitingCustomer ? t.SlaPausedAt : reopen ? t.ResolvedAt : null;
+        var pausedAdd = 0;
+        var newDue = t.ResolutionDueAt;
+        if (stoppedAt is not null && stoppedAt < now)
+        {
+            pausedAdd = _sla.ElapsedMinutes(stoppedAt.Value, now, policyBh);
+            if (t.ResolutionDueAt is not null && t.ResolutionDueAt > stoppedAt)
+                newDue = _sla.AddMinutes(now, _sla.ElapsedMinutes(stoppedAt.Value, t.ResolutionDueAt.Value, policyBh), policyBh);
+        }
         await c.ExecuteAsync(@"UPDATE sup.Tickets SET Status=@to,
   FirstRespondedAt = CASE WHEN FirstRespondedAt IS NULL AND @to <> 'NEW' THEN @now ELSE FirstRespondedAt END,
   SlaPausedAt = CASE WHEN @to='WAITING_CUSTOMER' THEN @now ELSE NULL END,
   SlaPausedMinutes = SlaPausedMinutes + @pausedAdd,
-  ResolutionDueAt = CASE WHEN ResolutionDueAt IS NULL THEN NULL ELSE DATEADD(MINUTE, @pausedAddCal, ResolutionDueAt) END,
+  ResolutionDueAt = @newDue,
   ResolvedAt = CASE WHEN @to IN ('RESOLVED','WAITING_CONFIRMATION') AND ResolvedAt IS NULL THEN @now WHEN @reopen=1 THEN NULL ELSE ResolvedAt END,
   ClosedAt = CASE WHEN @to='CLOSED' THEN @now WHEN @reopen=1 THEN NULL ELSE ClosedAt END,
   ReopenCount = ReopenCount + @reopen,
   UpdatedAt=@now, UpdatedBy=@uid WHERE Id=@Id",
             new
             {
-                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId,
-                // shift the deadline by the paused wall-clock time so business-hour pauses translate correctly
-                pausedAddCal = t.Status == TicketStatuses.WaitingCustomer && t.SlaPausedAt is not null ? (int)(now - t.SlaPausedAt.Value).TotalMinutes : 0
+                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId, newDue
             }, tx);
+        if (newDue != t.ResolutionDueAt)
+            await History(c, tx, t.Id, "ResolutionDueAt", t.ResolutionDueAt?.ToString("O"), newDue?.ToString("O"),
+                reopen ? "SLA tiếp tục sau khi mở lại" : "SLA tiếp tục sau khi khách phản hồi");
         await History(c, tx, t.Id, "Status", t.Status, to, note);
         var notifyUser = to is TicketStatuses.WaitingCustomer or TicketStatuses.Resolved or TicketStatuses.WaitingConfirmation ? t.RequesterUserId : null;
         if (notifyUser is not null && notifyUser != _user.UserId && Notifier is { } n)
@@ -616,10 +631,13 @@ WHERE t.IsDeleted=0 AND t.Status NOT IN ('RESOLVED','WAITING_CONFIRMATION','CLOS
             foreach (var (kind, breach) in kinds)
             {
                 var field = breach ? $"SlaBreach{kind}" : $"SlaWarning{kind}";
+                // once per ticket, kind and deadline: a deadline recomputed after a priority change or a reopen can warn/breach again
+                var deadline = (kind == "RESPONSE" ? t.FirstResponseDueAt : t.ResolutionDueAt)!.Value.ToString("O");
                 await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-                if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sup.TicketHistory WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Field=@field", new { t.Id, field }, tx) > 0)
+                if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sup.TicketHistory WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Field=@field AND (Note IS NULL OR Note=@deadline)",
+                        new { t.Id, field, deadline }, tx) > 0)
                 { await tx.CommitAsync(ct); continue; }
-                await History(c, tx, t.Id, field, null, now.ToString("O"), null);
+                await History(c, tx, t.Id, field, null, now.ToString("O"), deadline);
                 if (breach)
                     await c.ExecuteAsync(kind == "RESPONSE" ? "UPDATE sup.Tickets SET ResponseBreached=1 WHERE Id=@Id" : "UPDATE sup.Tickets SET ResolutionBreached=1 WHERE Id=@Id", new { t.Id }, tx);
                 if (Notifier is { } n)
