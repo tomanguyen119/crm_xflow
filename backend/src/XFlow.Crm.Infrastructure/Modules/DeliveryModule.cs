@@ -28,6 +28,7 @@ public static class DeliveryModule
         services.AddScoped<ProjectDocumentService>();
         services.AddScoped<IProjectHolidayNotifier>(sp => sp.GetRequiredService<ProjectService>());
         services.AddScoped<SupportService>();
+        services.AddScoped<SupportSlaService>();
         services.AddScoped<PortalService>();
         services.AddScoped<ProjectMeetingService>();
         services.AddScoped<DeliveryDashboardService>();

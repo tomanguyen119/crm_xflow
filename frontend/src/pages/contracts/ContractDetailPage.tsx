@@ -24,6 +24,7 @@ import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { RecordPaymentDialog } from '@/pages/payments/RecordPaymentDialog';
 import { InstallmentEditor, installmentsValid, type Installment } from './InstallmentEditor';
+import { ContractSupportPackageCard } from '@/pages/support/sla/SupportSlaComponents';
 
 function SignDialog({ open, onClose, id }: { open: boolean; onClose: () => void; id: number }) {
   const { t } = useTranslation();
@@ -199,6 +200,7 @@ export default function ContractDetailPage() {
                 </dl>
               </Card>
             </div>
+            <ContractSupportPackageCard contractId={c.id} closed={s === 'CANCELLED' || s === 'LIQUIDATED'} />
             <Tabs active={tab} onChange={setTab} tabs={[
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },

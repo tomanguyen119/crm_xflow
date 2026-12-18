@@ -13,7 +13,7 @@ public class FoundationTests : IClassFixture<CrmApiFactory>
     public async Task Migrations_create_schema_and_reference_data()
     {
         await using var c = await _f.OpenAsync();
-        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sec.Roles")).Should().Be(15);
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sec.Roles")).Should().Be(16, "15 seed roles + SUPPORT_MANAGER (migration 0950)");
         (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM intg.IntegrationApplications")).Should().Be(4);
         (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM crm.Products WHERE ProductLine IN ('XFLOW','HRONLINE','CONBASE','LANDCORE')")).Should().Be(4);
     }

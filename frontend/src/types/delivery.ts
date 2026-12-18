@@ -60,23 +60,25 @@ export interface TicketListItem {
   id: number; code: string; customerId: number; customerName: string; productLine?: string | null; ticketType: string; title: string; impact: string; priority: string;
   status: string; channel: string; assigneeUserId?: number | null; assigneeName?: string | null; firstResponseDueAt?: string | null; resolutionDueAt?: string | null;
   firstRespondedAt?: string | null; resolvedAt?: string | null; closedAt?: string | null; responseBreached: boolean; resolutionBreached: boolean; reopenCount: number;
-  createdAt: string; updatedAt?: string | null;
+  createdAt: string; updatedAt?: string | null; agreedDueDate?: string | null;
 }
 export interface Ticket extends TicketListItem {
   contractId?: number | null; contractCode?: string | null; projectId?: number | null; projectCode?: string | null; productId?: number | null; productName?: string | null;
   softwareVersion?: string | null; description: string; requesterUserId?: number | null; requesterName?: string | null; slaPolicyId?: number | null; slaPolicyName?: string | null;
   scopeDecision?: string | null; scopeNote?: string | null; linkedProjectTaskId?: number | null; satisfactionScore?: number | null; satisfactionNote?: string | null; rowVersion?: string;
+  supportPackage?: string | null;
 }
 export interface TicketHistory { id?: number; field: string; oldValue?: string | null; newValue?: string | null; note?: string | null; changedByName?: string | null; changedAt: string }
 export interface ChangeRequest {
   id: number; code: string; ticketId?: number | null; ticketCode?: string | null; customerId?: number; customerName?: string; projectId?: number | null; title: string; status: string;
   description?: string | null; estimatedEffortDays?: number | null; estimatedCost?: number | null; isBillable: boolean; quotationId?: number | null; createdAt?: string;
+  kind?: string | null;
 }
 export interface TicketDetail { ticket: Ticket; comments: Comment[]; history: TicketHistory[]; changeRequests: ChangeRequest[] }
 
 export interface SlaPolicy {
   id: number; name: string; contractId?: number | null; contractCode?: string | null; productLine?: string | null; ticketType?: string | null; priority: string;
-  firstResponseMinutes: number; resolutionMinutes: number; businessHoursOnly: boolean; warningPercent: number; isActive: boolean;
+  firstResponseMinutes: number; resolutionMinutes: number; businessHoursOnly: boolean; warningPercent: number; isActive: boolean; supportPackage?: string | null;
 }
 export interface KbArticle { id: number; title: string; body?: string; excerpt?: string; productLine?: string | null; tags?: string | null; isPublic: boolean; status: string; viewCount: number; createdAt?: string; updatedAt?: string | null }
 

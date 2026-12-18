@@ -22,6 +22,7 @@ import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { OpportunityFormDialog } from './OpportunityFormDialog';
 import { StageDialog, type StageChange } from './StageDialog';
+import { OpportunitySourceTickets } from '@/pages/support/sla/SupportSlaComponents';
 import clsx from 'clsx';
 
 function StageBar({ stage }: { stage: string }) {
@@ -101,6 +102,7 @@ export default function OpportunityDetailPage() {
               <FilesPanel entityType="OPPORTUNITY" entityId={o.id} canUpload={can(P.OpportunitiesUpdate)} />
             </div>
             <div className="space-y-4">
+              <OpportunitySourceTickets opportunityId={o.id} />
               <Card title={t('opportunities.stageHistory')}>
                 {(o.stageHistory ?? []).length === 0 ? <p className="text-sm text-slate-500">{t('common.empty')}</p> : (
                   <ol className="space-y-3">

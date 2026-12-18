@@ -173,6 +173,34 @@ public static class SupportEvents
 {
     public const string TicketCreated = "ticket.created", TicketStatusChanged = "ticket.status_changed", TicketAssigned = "ticket.assigned",
         TicketSlaWarning = "ticket.sla_warning", TicketSlaBreached = "ticket.sla_breached", TicketCustomerReplied = "ticket.customer_replied",
-        TicketClosed = "ticket.closed", ChangeRequestCreated = "change_request.created",
+        TicketClosed = "ticket.closed", TicketSlaEscalated = "ticket.sla_escalated", TicketAgreedDueOverdue = "ticket.agreed_due_overdue",
+        ChangeRequestCreated = "change_request.created",
         ChangeRequestStatusChanged = "change_request.status_changed", ChangeRequestBillingChanged = "change_request.billing_changed";
+}
+
+/// <summary>Maintenance / support package of a contract (CK_Contracts_SupportPackage, migration 0950), lowest to highest.</summary>
+public static class SupportPackages
+{
+    public const string Basic = "BASIC", Standard = "STANDARD", Premium = "PREMIUM";
+    public static readonly string[] All = { Basic, Standard, Premium };
+    public static int Rank(string? package) => package is null ? -1 : Array.IndexOf(All, package);
+}
+
+/// <summary>Kinds of change request created from a ticket (CK_ChangeRequests_Kind, migration 0950).</summary>
+public static class ChangeRequestKinds
+{
+    public const string Change = "CHANGE", UpgradeProject = "UPGRADE_PROJECT";
+    public static readonly string[] All = { Change, UpgradeProject };
+}
+
+/// <summary>Agreed-deadline proposal statuses (CK_TicketDueDateProposals_Status, migration 0950).</summary>
+public static class DueDateProposalStatuses
+{
+    public const string Pending = "PENDING", Accepted = "ACCEPTED", Declined = "DECLINED", Withdrawn = "WITHDRAWN", Superseded = "SUPERSEDED";
+}
+
+/// <summary>Role whose holders receive SLA breach escalations (migration 0950).</summary>
+public static class SupportRoles
+{
+    public const string SupportManager = "SUPPORT_MANAGER";
 }

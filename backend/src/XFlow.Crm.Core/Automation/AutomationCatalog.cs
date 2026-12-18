@@ -99,6 +99,7 @@ public static class AutomationCatalog
         ["project.data_submitted"] = "Khách gửi dữ liệu", ["project.task_overdue"] = "Công việc dự án quá hạn", ["project.meeting_scheduled"] = "Lên lịch họp/đào tạo dự án",
         ["project.meeting_completed"] = "Hoàn thành họp/đào tạo dự án (có biên bản)", ["ticket.created"] = "Ticket mới", ["ticket.status_changed"] = "Ticket đổi trạng thái",
         ["ticket.assigned"] = "Ticket được phân công", ["ticket.sla_warning"] = "Ticket sắp vi phạm SLA", ["ticket.sla_breached"] = "Ticket vi phạm SLA",
+        ["ticket.sla_escalated"] = "Ticket vi phạm SLA được báo lên quản lý hỗ trợ", ["ticket.agreed_due_overdue"] = "Ticket quá hạn đã thống nhất với khách",
         ["ticket.customer_replied"] = "Khách phản hồi ticket", ["ticket.closed"] = "Ticket đã đóng", ["change_request.created"] = "Yêu cầu thay đổi mới", ["change_request.status_changed"] = "Yêu cầu thay đổi đổi trạng thái",
         ["change_request.billing_changed"] = "Yêu cầu thay đổi đổi tính phí/miễn phí",
         [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",

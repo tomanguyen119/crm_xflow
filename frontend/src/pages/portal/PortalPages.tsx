@@ -32,6 +32,7 @@ import { ProjectGanttTab } from '@/pages/projects/ProjectDetailPage';
 import { orderTasks } from '@/pages/projects/ProjectTaskDialogs';
 import { KbArticleView, KbList, TicketSla } from '@/pages/support/SupportPages';
 import { TicketFormDialog } from '@/pages/support/TicketForm';
+import { PortalAgreedDeadlineCard } from '@/pages/support/sla/SupportSlaComponents';
 import { PortalMilestonesCard, PortalProjectProgressLine, usePortalProjectOverview } from '@/components/portal/PortalProjectOverview';
 
 function Stat({ icon: Icon, label, value, tone = 'brand', to }: { icon: typeof Wallet; label: string; value: ReactNode; tone?: 'brand' | 'warning' | 'accent'; to?: string }) {
@@ -292,6 +293,7 @@ export function PortalTicketDetailPage() {
         </div>
         <div className="space-y-4">
           <Card title={t('tickets.sla')}><TicketSla t={tk} /></Card>
+          <PortalAgreedDeadlineCard ticket={tk} />
           <Card title={t('common.details')}>
             <InfoGrid cols={1} items={[
               { label: t('tickets.type'), value: label('ticketType', tk.ticketType) },

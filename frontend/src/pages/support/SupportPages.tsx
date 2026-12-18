@@ -29,6 +29,8 @@ import { SlaClock, useDuration } from '@/components/delivery/SlaClock';
 import { TicketFormDialog } from './TicketForm';
 import { filtersFromSearch } from '@/lib/drilldown';
 import { TICKET_DRILL_KEYS, TicketGroupSelect } from '@/components/delivery/DrillFilters';
+import { AgreedDeadlineCard, AgreedDueInline, ConvertToOpportunityButton, SupportPackageBadge, SupportPackageSelect, TicketConversionsCard } from './sla/SupportSlaComponents';
+import { ChangeRequestKinds } from './sla/supportSla';
 
 /** First response + resolution clocks of a ticket. */
 export function TicketSla({ t: tk, compact }: { t: TicketListItem; compact?: boolean }) {
@@ -38,6 +40,7 @@ export function TicketSla({ t: tk, compact }: { t: TicketListItem; compact?: boo
     <div className="flex flex-col items-start gap-1">
       <SlaClock compact={compact} label={t('tickets.firstResponse')} dueAt={tk.firstResponseDueAt} doneAt={tk.firstRespondedAt} breached={tk.responseBreached} startedAt={tk.createdAt} paused={paused} />
       <SlaClock compact={compact} label={t('tickets.resolution')} dueAt={tk.resolutionDueAt} doneAt={tk.resolvedAt ?? tk.closedAt} breached={tk.resolutionBreached} startedAt={tk.createdAt} paused={paused} />
+      <AgreedDueInline date={tk.agreedDueDate} status={tk.status} />
     </div>
   );
 }
@@ -107,11 +110,11 @@ function ScopeDialog({ open, onClose, id, current }: { open: boolean; onClose: (
 
 function ChangeRequestDialog({ open, onClose, id, scope, title }: { open: boolean; onClose: () => void; id: number; scope?: string | null; title: string }) {
   const { t } = useTranslation();
-  const [v, setV] = useState({ title: '', estimatedEffortDays: '', estimatedCost: '', isBillable: true });
-  useEffect(() => { if (open) setV({ title, estimatedEffortDays: '', estimatedCost: '', isBillable: scope !== 'IN_SCOPE' }); }, [open, scope, title]);
+  const [v, setV] = useState({ title: '', estimatedEffortDays: '', estimatedCost: '', isBillable: true, kind: 'CHANGE' });
+  useEffect(() => { if (open) setV({ title, estimatedEffortDays: '', estimatedCost: '', isBillable: scope !== 'IN_SCOPE', kind: 'CHANGE' }); }, [open, scope, title]);
   const save = useApiMutation({
     fn: () => api.post(`tickets/${id}/change-request`, { title: v.title || null, estimatedEffortDays: v.estimatedEffortDays ? Number(v.estimatedEffortDays) : null,
-      estimatedCost: v.estimatedCost ? Number(v.estimatedCost) : null, isBillable: v.isBillable }),
+      estimatedCost: v.estimatedCost ? Number(v.estimatedCost) : null, isBillable: v.isBillable, kind: v.kind }),
     invalidate: [['tickets'], ['change-requests']],
     onSuccess: onClose,
   });
@@ -121,6 +124,9 @@ function ChangeRequestDialog({ open, onClose, id, scope, title }: { open: boolea
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={freeNotAllowed} loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button></>}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label={t('tickets.crTitle')} className="sm:col-span-2"><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
+        <Field label={t('supportSla.kind')} hint={t('supportSla.kindHint')} className="sm:col-span-2">
+          <Select value={v.kind} onChange={(e) => setV({ ...v, kind: e.target.value })}>{ChangeRequestKinds.map((k) => <option key={k} value={k}>{t(`supportSla.kinds.${k}`)}</option>)}</Select>
+        </Field>
         <Field label={t('tickets.effortDays')}><Input type="number" min={0} step="0.5" value={v.estimatedEffortDays} onChange={(e) => setV({ ...v, estimatedEffortDays: e.target.value })} /></Field>
         <Field label={t('tickets.estimatedCost')}><Input type="number" min={0} value={v.estimatedCost} onChange={(e) => setV({ ...v, estimatedCost: e.target.value })} /></Field>
         <div className="sm:col-span-2"><Checkbox label={t('tickets.isBillable')} checked={v.isBillable} onChange={(e) => setV({ ...v, isBillable: e.target.checked })} /></div>
@@ -191,6 +197,7 @@ export function TicketDetailPage() {
             {manage && <Button variant="secondary" icon={<Scale className="h-4 w-4" />} onClick={() => setScopeOpen(true)}>{t('tickets.decideScope')}</Button>}
             {can(P.ChangeRequestsManage) && <Button variant="secondary" icon={<GitPullRequest className="h-4 w-4" />} onClick={() => setCrOpen(true)}>{t('tickets.toChangeRequest')}</Button>}
             {manage && !tk.linkedProjectTaskId && <Button variant="secondary" icon={<ListPlus className="h-4 w-4" />} onClick={() => setTaskOpen(true)}>{t('tickets.toProjectTask')}</Button>}
+            <ConvertToOpportunityButton ticket={tk} />
           </>
         } />
       {manage && nextTicketStatuses(tk.status).length > 0 && (
@@ -224,7 +231,7 @@ export function TicketDetailPage() {
           {tab === 'cr' && (
             <DataTable<ChangeRequest> rows={changeRequests} columns={[
               { key: 'code', header: t('common.code'), render: (c) => <span className="font-mono text-xs">{c.code}</span> },
-              { key: 'title', header: t('common.name') },
+              { key: 'title', header: t('common.name'), render: (c) => <span>{c.title}{c.kind === 'UPGRADE_PROJECT' && <Badge tone="info" className="ml-2">{t('supportSla.kinds.UPGRADE_PROJECT')}</Badge>}</span> },
               { key: 'status', header: t('common.status'), render: (c) => <StatusBadge group="crStatus" code={c.status} /> },
               { key: 'effort', header: t('changeRequests.effort'), align: 'right', render: (c) => c.estimatedEffortDays ?? '—' },
               { key: 'cost', header: t('changeRequests.cost'), align: 'right', render: (c) => (c.estimatedCost != null ? formatMoney(c.estimatedCost) : '—') },
@@ -240,9 +247,11 @@ export function TicketDetailPage() {
               <SlaClock dueAt={tk.firstResponseDueAt} doneAt={tk.firstRespondedAt} breached={tk.responseBreached} startedAt={tk.createdAt} paused={tk.status === 'WAITING_CUSTOMER'} />
               <div className="flex items-center justify-between gap-2 pt-2"><span className="text-slate-500">{t('tickets.resolutionDue')}</span><span>{formatDateTime(tk.resolutionDueAt)}</span></div>
               <SlaClock dueAt={tk.resolutionDueAt} doneAt={tk.resolvedAt ?? tk.closedAt} breached={tk.resolutionBreached} startedAt={tk.createdAt} paused={tk.status === 'WAITING_CUSTOMER'} />
-              <div className="pt-2 text-xs text-slate-500">{t('tickets.slaPolicy')}: {tk.slaPolicyName ?? '—'}</div>
+              <div className="pt-2 text-xs text-slate-500">{t('tickets.slaPolicy')}: {tk.slaPolicyName ?? '—'} <SupportPackageBadge code={tk.supportPackage} /></div>
             </div>
           </Card>
+          <AgreedDeadlineCard ticket={tk} />
+          <TicketConversionsCard ticketId={id} />
           <Card title={t('common.details')}>
             <InfoGrid cols={1} items={[
               { label: t('tickets.type'), value: label('ticketType', tk.ticketType) },
@@ -294,7 +303,7 @@ export function ChangeRequestsPage() {
         </FilterBar>
         <DataTable<ChangeRequest> rows={q.data} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} columns={[
           { key: 'code', header: t('common.code'), render: (c) => <span className="font-mono text-xs">{c.code}</span> },
-          { key: 'title', header: t('common.name'), render: (c) => <div><div className="font-medium">{c.title}</div><div className="text-xs text-slate-500">{c.customerName}</div></div> },
+          { key: 'title', header: t('common.name'), render: (c) => <div><div className="font-medium">{c.title}{c.kind === 'UPGRADE_PROJECT' && <Badge tone="info" className="ml-2">{t('supportSla.kinds.UPGRADE_PROJECT')}</Badge>}</div><div className="text-xs text-slate-500">{c.customerName}</div></div> },
           { key: 'ticket', header: t('changeRequests.ticket'), render: (c) => (c.ticketId ? <Link className="font-mono text-xs text-brand-700 hover:underline" to={`/tickets/${c.ticketId}`}>{c.ticketCode}</Link> : '—') },
           { key: 'status', header: t('common.status'), render: (c) => <StatusBadge group="crStatus" code={c.status} /> },
           { key: 'effort', header: t('changeRequests.effort'), align: 'right', render: (c) => c.estimatedEffortDays ?? '—' },
@@ -388,18 +397,19 @@ export function SlaPoliciesPage() {
   const q = useQuery({ queryKey: ['sla-policies'], queryFn: () => api.get<SlaPolicy[]>('sla-policies') });
   const [editing, setEditing] = useState<SlaPolicy | null | 'new'>(null);
   const current = editing === 'new' ? null : editing;
-  const blank = { name: '', contractId: '', productLine: '', ticketType: '', priority: 'MEDIUM', firstResponseMinutes: '240', resolutionMinutes: '2880', businessHoursOnly: true, warningPercent: '80', isActive: true };
+  const blank = { name: '', contractId: '', productLine: '', ticketType: '', priority: 'MEDIUM', firstResponseMinutes: '240', resolutionMinutes: '2880', businessHoursOnly: true, warningPercent: '80', isActive: true, supportPackage: '' };
   const [v, setV] = useState(blank);
   useEffect(() => {
     if (editing === null) return;
     setV(current ? { name: current.name, contractId: current.contractId?.toString() ?? '', productLine: current.productLine ?? '', ticketType: current.ticketType ?? '', priority: current.priority,
       firstResponseMinutes: String(current.firstResponseMinutes), resolutionMinutes: String(current.resolutionMinutes), businessHoursOnly: current.businessHoursOnly,
-      warningPercent: String(current.warningPercent), isActive: current.isActive } : blank);
+      warningPercent: String(current.warningPercent), isActive: current.isActive, supportPackage: current.supportPackage ?? '' } : blank);
   }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useApiMutation({
     fn: () => {
       const body = { name: v.name.trim(), contractId: v.contractId ? Number(v.contractId) : null, productLine: v.productLine || null, ticketType: v.ticketType || null, priority: v.priority,
-        firstResponseMinutes: Number(v.firstResponseMinutes), resolutionMinutes: Number(v.resolutionMinutes), businessHoursOnly: v.businessHoursOnly, warningPercent: Number(v.warningPercent), isActive: v.isActive };
+        firstResponseMinutes: Number(v.firstResponseMinutes), resolutionMinutes: Number(v.resolutionMinutes), businessHoursOnly: v.businessHoursOnly, warningPercent: Number(v.warningPercent), isActive: v.isActive,
+        supportPackage: v.supportPackage || null };
       return current ? api.put(`sla-policies/${current.id}`, body) : api.post('sla-policies', body);
     },
     invalidate: [['sla-policies']],
@@ -425,6 +435,7 @@ export function SlaPoliciesPage() {
           { key: 'appliesTo', header: t('sla.appliesTo'), render: (s) => (
             <div className="flex flex-wrap gap-1 text-xs">
               {s.contractCode && <Badge tone="brand">{s.contractCode}</Badge>}
+              <SupportPackageBadge code={s.supportPackage} />
               <Badge>{s.productLine ? label('productLine', s.productLine) : t('sla.anyValue')}</Badge>
               <Badge>{s.ticketType ? label('ticketType', s.ticketType) : t('sla.anyValue')}</Badge>
             </div>
@@ -445,6 +456,7 @@ export function SlaPoliciesPage() {
           <Field label={t('tickets.priority')} required><EnumSelect group="ticketPriority" codes={TicketPriorities} placeholder={false} value={v.priority} onChange={(e) => setV({ ...v, priority: e.target.value })} /></Field>
           <Field label={t('sla.contract')} hint={t('sla.contractHint')}><ContractPicker value={v.contractId ? Number(v.contractId) : null} initialLabel={current && current.contractId === Number(v.contractId) ? current.contractCode : undefined}
             onChange={(cid) => setV({ ...v, contractId: cid ? String(cid) : '' })} placeholder={t('sla.anyValue')} /></Field>
+          <Field label={t('supportSla.package')} hint={t('supportSla.policyPackageHint')}><SupportPackageSelect value={v.supportPackage} placeholder={t('sla.anyValue')} onChange={(p) => setV({ ...v, supportPackage: p })} /></Field>
           <Field label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} placeholder={t('sla.anyValue')} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>
           <Field label={t('tickets.type')}><EnumSelect group="ticketType" codes={TicketTypes} placeholder={t('sla.anyValue')} value={v.ticketType} onChange={(e) => setV({ ...v, ticketType: e.target.value })} /></Field>
           <Field label={t('sla.firstResponse')} required hint={fr > 0 ? dur(fr) : undefined}><Input type="number" min={1} value={v.firstResponseMinutes} onChange={(e) => setV({ ...v, firstResponseMinutes: e.target.value })} /></Field>

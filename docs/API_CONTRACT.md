@@ -148,6 +148,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/portal/tickets/{id}/mentionable | assignee + staff who replied publicly on the ticket |
 | POST | /api/v1/portal/tickets/{id}/confirm | `{ resolved, note? }` — closes or reopens |
 | POST | /api/v1/portal/tickets/{id}/rating | `{ score 1..5, note? }` after CLOSED |
+| GET | /api/v1/portal/tickets/{id}/due-date-proposals | portal.tickets — agreed-deadline proposals of an own ticket (404 otherwise) |
+| POST | /api/v1/portal/tickets/{id}/due-date-proposals/{proposalId}/respond | `{ accepted, note? }` — note required to decline (400); answered/replaced proposal 422 `proposal_not_pending`; accepting on a resolved/closed ticket 422 `ticket_not_open` |
 | GET | /api/v1/portal/kb?q&productLine, /kb/{id} | public + published articles only |
 
 ### Support (staff)
@@ -161,14 +163,21 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/tickets/{id}/comments `{ body, isInternal, mentionUserIds? }` | tickets.view (+ tickets.manage) — mentioned staff get `TICKET_MENTION` |
 | GET | /api/v1/tickets/{id}/mentionable | tickets.view — active staff with tickets.view |
 | POST | /api/v1/tickets/{id}/scope `{ scopeDecision: IN_SCOPE/BILLABLE/OUT_OF_SCOPE, scopeNote }` | tickets.manage |
-| POST | /api/v1/tickets/{id}/change-request `{ title?, estimatedEffortDays?, estimatedCost?, isBillable }` | change_requests.manage — free work requires IN_SCOPE |
+| POST | /api/v1/tickets/{id}/change-request `{ title?, estimatedEffortDays?, estimatedCost?, isBillable, kind? CHANGE/UPGRADE_PROJECT }` | change_requests.manage — free work requires IN_SCOPE; recorded in `sup.TicketConversions` |
+| POST | /api/v1/tickets/{id}/opportunity `{ name?, estimatedValue?, expectedCloseDate?, ownerUserId?, note? }` | tickets.view + opportunities.create — upgrade opportunity (owner default: customer owner; customer data scope). 422 `ticket_in_scope`, 422 `ticket_already_converted` (live, not LOST) |
+| GET | /api/v1/tickets/{id}/conversions | tickets.view — `[{ targetType OPPORTUNITY/CHANGE_REQUEST, targetId, targetCode, targetTitle, targetStatus, targetKind, createdByName, createdAt }]` |
+| GET | /api/v1/opportunities/{id}/source-tickets | opportunities.view (opportunity data scope) — tickets the opportunity came from |
+| GET/POST | /api/v1/tickets/{id}/due-date-proposals | GET tickets.view; POST tickets.manage `{ proposedDate (≥ today VN, ≤ 1 year), reason }` — replaces a pending proposal; 422 `ticket_not_open` |
+| POST | /api/v1/tickets/{id}/due-date-proposals/{proposalId}/record `{ accepted, customerContact, note? }` | tickets.manage — customer answer given outside the portal |
+| POST | /api/v1/tickets/{id}/due-date-proposals/{proposalId}/withdraw | tickets.manage — pending only (422 `proposal_not_pending`) |
+| GET/PUT | /api/v1/contracts/{id}/support-package `{ supportPackage: BASIC/STANDARD/PREMIUM/null, reason? }` | contracts.view / contracts.update (contract data scope) — `{ contractId, code, status, supportPackage, coverageActive, policyCount }`; CANCELLED/LIQUIDATED 422 `contract_closed` |
 | POST | /api/v1/tickets/{id}/project-task `{ projectId, phaseId?, assigneeUserId?, dueDate? }` | tickets.manage |
 | GET/PUT | /api/v1/change-requests[?status&customerId], /{id} | PUT body gains `reason?`. Transitions: DRAFT→ESTIMATED/QUOTED/APPROVED/REJECTED/CANCELLED, ESTIMATED→DRAFT/QUOTED/APPROVED/REJECTED/CANCELLED, QUOTED→ESTIMATED/APPROVED/REJECTED/CANCELLED, APPROVED→IN_PROGRESS/CANCELLED, IN_PROGRESS→DONE/CANCELLED, REJECTED→DRAFT/CANCELLED; DONE/CANCELLED final. Errors: 422 `change_request_closed` (DONE/CANCELLED), 422 `invalid_status_transition`, 400 `reason` for REJECTED/CANCELLED, 422 `change_request_committed` (billing/quotation change once APPROVED/IN_PROGRESS), 422 `billing_locked` (billing change outside DRAFT/ESTIMATED), billable→free needs `change_requests.approve` (403) + `reason` (400) + ticket IN_SCOPE (422 `scope_not_confirmed`), →APPROVED needs `change_requests.approve` (403), billable →APPROVED/IN_PROGRESS needs a quotation APPROVED/SENT/ACCEPTED (422 `quotation_not_approved`), free → needs ticket IN_SCOPE (422 `scope_not_confirmed`). Events `change_request.status_changed`, `change_request.billing_changed` |
-| GET/POST/PUT | /api/v1/sla-policies[/{id}] | sla.manage — `{ name, contractId?, productLine?, ticketType?, priority, firstResponseMinutes, resolutionMinutes, businessHoursOnly, warningPercent, isActive }` |
+| GET/POST/PUT | /api/v1/sla-policies[/{id}] | sla.manage — `{ name, contractId?, productLine?, ticketType?, priority, firstResponseMinutes, resolutionMinutes, businessHoursOnly, warningPercent, isActive, supportPackage? }` |
 | POST | /api/v1/sla-policies/scan | sla.manage (also runs every 5 min in the background) |
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
-Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, project.meeting_scheduled, project.meeting_completed, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created, change_request.status_changed, change_request.billing_changed (entity types PROJECT, TICKET, CHANGE_REQUEST).
+Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, project.meeting_scheduled, project.meeting_completed, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.sla_escalated, ticket.agreed_due_overdue, ticket.customer_replied, ticket.closed, change_request.created, change_request.status_changed, change_request.billing_changed (entity types PROJECT, TICKET, CHANGE_REQUEST).
 
 ### Delivery dashboard
 `GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.

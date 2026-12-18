@@ -26,10 +26,10 @@ public sealed record TicketStatusRequest(string Status, string? Note);
 public sealed record TicketCommentRequest(string Body, bool IsInternal, long[]? MentionUserIds = null);
 public sealed record ScopeDecisionRequest(string ScopeDecision, string? ScopeNote);
 public sealed record SatisfactionRequest(int Score, string? Note);
-public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable);
+public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string? Kind = null);
 public sealed record ConvertToProjectTaskRequest(long ProjectId, long? PhaseId, long? AssigneeUserId, DateTime? DueDate);
 public sealed record SlaPolicyRequest(string Name, long? ContractId, string? ProductLine, string? TicketType, string Priority,
-    int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive);
+    int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive, string? SupportPackage = null);
 /// <summary>Full update of a change request. <paramref name="Reason"/> is mandatory for REJECTED/CANCELLED and for turning billable work into free work.</summary>
 public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status,
     long? QuotationId, string? Reason = null);
@@ -104,7 +104,7 @@ FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDelete
 SELECT COUNT(*) FROM sup.Tickets t JOIN crm.Customers cu ON cu.Id=t.CustomerId WHERE {w};
 SELECT t.Id, t.Code, t.CustomerId, cu.Name AS CustomerName, t.ProductLine, t.TicketType, t.Title, t.Impact, t.Priority, t.Status, t.Channel,
        t.AssigneeUserId, a.FullName AS AssigneeName, t.FirstResponseDueAt, t.ResolutionDueAt, t.FirstRespondedAt, t.ResolvedAt, t.ClosedAt,
-       t.ResponseBreached, t.ResolutionBreached, t.ReopenCount, t.CreatedAt, t.UpdatedAt
+       t.ResponseBreached, t.ResolutionBreached, t.ReopenCount, t.AgreedDueDate, t.CreatedAt, t.UpdatedAt
 FROM sup.Tickets t JOIN crm.Customers cu ON cu.Id=t.CustomerId LEFT JOIN sec.Users a ON a.Id=t.AssigneeUserId
 WHERE {w} ORDER BY CASE t.Priority WHEN 'CRITICAL' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'MEDIUM' THEN 2 ELSE 3 END, t.CreatedAt DESC
 OFFSET @offset ROWS FETCH NEXT @take ROWS ONLY;", p);
@@ -121,7 +121,7 @@ SELECT t.Id, t.Code, t.CustomerId, cu.Name AS CustomerName, t.ContractId, ctr.Co
        t.ProductId, pr.Name AS ProductName, t.ProductLine, t.SoftwareVersion, t.TicketType, t.Title, t.Description, t.Impact, t.Priority, t.Status, t.Channel,
        t.RequesterUserId, ISNULL(rq.FullName, t.RequesterName) AS RequesterName, t.AssigneeUserId, a.FullName AS AssigneeName,
        t.SlaPolicyId, sp.Name AS SlaPolicyName, t.FirstResponseDueAt, t.ResolutionDueAt, t.FirstRespondedAt, t.ResolvedAt, t.ClosedAt,
-       t.ResponseBreached, t.ResolutionBreached, t.ReopenCount, t.ScopeDecision, t.ScopeNote, t.LinkedProjectTaskId, t.SatisfactionScore, t.SatisfactionNote,
+       t.ResponseBreached, t.ResolutionBreached, t.ReopenCount, t.SupportPackage, t.AgreedDueDate, t.ScopeDecision, t.ScopeNote, t.LinkedProjectTaskId, t.SatisfactionScore, t.SatisfactionNote,
        t.CreatedAt, t.UpdatedAt, CONVERT(VARCHAR(50), CAST(t.RowVersion AS VARBINARY(8)), 2) AS RowVersionHex
 FROM sup.Tickets t JOIN crm.Customers cu ON cu.Id=t.CustomerId LEFT JOIN sales.Contracts ctr ON ctr.Id=t.ContractId LEFT JOIN prj.Projects pj ON pj.Id=t.ProjectId
 LEFT JOIN crm.Products pr ON pr.Id=t.ProductId LEFT JOIN sec.Users rq ON rq.Id=t.RequesterUserId LEFT JOIN sec.Users a ON a.Id=t.AssigneeUserId
@@ -139,7 +139,7 @@ FROM sup.TicketComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId WHERE cm.Tic
             ? await c.QueryAsync("SELECT h.Field, h.OldValue, h.NewValue, h.ChangedAt FROM sup.TicketHistory h WHERE h.TicketId=@id AND h.Field='Status' ORDER BY h.ChangedAt", new { id })
             : await c.QueryAsync("SELECT h.Id, h.Field, h.OldValue, h.NewValue, h.Note, u.FullName AS ChangedByName, h.ChangedAt FROM sup.TicketHistory h LEFT JOIN sec.Users u ON u.Id=h.ChangedBy WHERE h.TicketId=@id ORDER BY h.ChangedAt", new { id });
         var changeRequests = IsCustomer ? Enumerable.Empty<dynamic>()
-            : await c.QueryAsync("SELECT Id, Code, Title, Status, EstimatedEffortDays, EstimatedCost, IsBillable FROM sup.ChangeRequests WHERE TicketId=@id AND IsDeleted=0", new { id });
+            : await c.QueryAsync("SELECT Id, Code, Kind, Title, Status, EstimatedEffortDays, EstimatedCost, IsBillable FROM sup.ChangeRequests WHERE TicketId=@id AND IsDeleted=0", new { id });
         return new { ticket, comments, history, changeRequests };
     }
 
@@ -172,7 +172,8 @@ FROM sup.TicketComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId WHERE cm.Tic
 ORDER BY ct.SignedAt DESC", new { customerId, r.ProductId }, tx);
 
         var now = _clock.UtcNow;
-        var policy = await MatchPolicyAsync(c, tx, contractId, productLine, r.TicketType, priority);
+        var package = await SupportPackageResolver.ResolveAsync(c, tx, customerId, contractId, VietnamTime.Today(_clock));
+        var policy = await MatchPolicyAsync(c, tx, contractId, package, productLine, r.TicketType, priority);
         var (respDue, resolDue) = policy is null ? ((DateTime?)null, (DateTime?)null)
             : (_sla.AddMinutes(now, policy.FirstResponseMinutes, policy.BusinessHoursOnly), _sla.AddMinutes(now, policy.ResolutionMinutes, policy.BusinessHoursOnly));
         var scope = await SuggestScopeAsync(c, tx, contractId, r.TicketType);
@@ -180,19 +181,19 @@ ORDER BY ct.SignedAt DESC", new { customerId, r.ProductId }, tx);
 
         var id = await c.ExecuteScalarAsync<long>(@"
 INSERT INTO sup.Tickets (CustomerId, ContractId, ProjectId, ProductId, ProductLine, SoftwareVersion, TicketType, Title, Description, Impact, Priority, Status, Channel,
-  RequesterUserId, RequesterName, AssigneeUserId, SlaPolicyId, FirstResponseDueAt, ResolutionDueAt, ScopeDecision, ScopeNote, CreatedAt, CreatedBy, SlaHolidayChangeId)
+  RequesterUserId, RequesterName, AssigneeUserId, SlaPolicyId, FirstResponseDueAt, ResolutionDueAt, ScopeDecision, ScopeNote, CreatedAt, CreatedBy, SlaHolidayChangeId, SupportPackage)
 OUTPUT INSERTED.Id VALUES (@customerId, @contractId, @ProjectId, @ProductId, @productLine, @SoftwareVersion, @TicketType, @Title, @Description, @impact, @priority, 'NEW', @channel,
-  @requester, @RequesterName, @assignee, @policyId, @respDue, @resolDue, @scopeDecision, @scopeNote, @now, @uid, (SELECT MAX(Id) FROM core.HolidayChanges))",
+  @requester, @RequesterName, @assignee, @policyId, @respDue, @resolDue, @scopeDecision, @scopeNote, @now, @uid, (SELECT MAX(Id) FROM core.HolidayChanges), @package)",
             new
             {
                 customerId, contractId, r.ProjectId, r.ProductId, productLine, r.SoftwareVersion, r.TicketType, r.Title, r.Description, impact, priority,
                 channel = IsCustomer ? "PORTAL" : "STAFF", requester = IsCustomer ? _user.UserId : null, r.RequesterName, assignee, policyId = policy?.Id,
-                respDue, resolDue, scopeDecision = scope.Decision, scopeNote = scope.Note, now, uid = _user.UserId
+                respDue, resolDue, scopeDecision = scope.Decision, scopeNote = scope.Note, now, uid = _user.UserId, package
             }, tx);
         await History(c, tx, id, "Status", null, "NEW", null);
         if (assignee is not null && Notifier is { } n)
             await n.NotifyAsync(c, tx, assignee.Value, "TICKET_ASSIGNED", $"Ticket mới [{priority}]: {r.Title}", null, $"/tickets/{id}", "TICKET", id, ct);
-        await _audit.WriteAsync(c, tx, "CREATE", "TICKET", id, null, new { customerId, r.TicketType, priority, r.Title }, ct);
+        await _audit.WriteAsync(c, tx, "CREATE", "TICKET", id, null, new { customerId, r.TicketType, priority, r.Title, supportPackage = package, slaPolicyId = policy?.Id }, ct);
         await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.TicketCreated, "TICKET", id,
             new { ticketId = id, customerId, r.TicketType, priority, assigneeUserId = assignee, channel = IsCustomer ? "PORTAL" : "STAFF" }), ct);
         await tx.CommitAsync(ct);
@@ -201,14 +202,20 @@ OUTPUT INSERTED.Id VALUES (@customerId, @contractId, @ProjectId, @ProductId, @pr
 
     private sealed record PolicyRow(long Id, int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent);
 
-    /// <summary>Most specific active policy for the priority: contract (8) &gt; product line (4) &gt; ticket type (2); unset fields match anything.</summary>
-    private static async Task<PolicyRow?> MatchPolicyAsync(SqlConnection c, IDbTransaction tx, long? contractId, string? productLine, string ticketType, string priority) =>
+    /// <summary>
+    /// Most specific active policy for the priority: contract (16) &gt; support package (8) &gt; product line (4) &gt; ticket type (2); unset
+    /// fields match anything. A policy bound to a support package only applies to tickets whose customer has that package on an active
+    /// contract (<see cref="SupportPackageResolver"/>); without a package the default (package-less) policies apply.
+    /// </summary>
+    private static async Task<PolicyRow?> MatchPolicyAsync(SqlConnection c, IDbTransaction tx, long? contractId, string? package, string? productLine, string ticketType, string priority) =>
         await c.QueryFirstOrDefaultAsync<PolicyRow>(@"
 SELECT TOP 1 Id, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent FROM sup.SlaPolicies
 WHERE IsActive=1 AND Priority=@priority
-  AND (ContractId IS NULL OR ContractId=@contractId) AND (ProductLine IS NULL OR ProductLine=@productLine) AND (TicketType IS NULL OR TicketType=@ticketType)
-ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 8 ELSE 0 END + CASE WHEN ProductLine IS NOT NULL THEN 4 ELSE 0 END + CASE WHEN TicketType IS NOT NULL THEN 2 ELSE 0 END) DESC, Id",
-            new { contractId, productLine, ticketType, priority }, tx);
+  AND (ContractId IS NULL OR ContractId=@contractId) AND (SupportPackage IS NULL OR SupportPackage=@package)
+  AND (ProductLine IS NULL OR ProductLine=@productLine) AND (TicketType IS NULL OR TicketType=@ticketType)
+ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 16 ELSE 0 END + CASE WHEN SupportPackage IS NOT NULL THEN 8 ELSE 0 END
+  + CASE WHEN ProductLine IS NOT NULL THEN 4 ELSE 0 END + CASE WHEN TicketType IS NOT NULL THEN 2 ELSE 0 END) DESC, Id",
+            new { contractId, package, productLine, ticketType, priority }, tx);
 
     /// <summary>
     /// Suggests (never decides) whether work is covered: defects under active warranty/maintenance are IN_SCOPE; change/feature/upgrade
@@ -259,7 +266,7 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
         if (t.Priority != r.Priority || t.TicketType != r.TicketType)
         {
             await History(c, tx, id, "Priority", t.Priority, r.Priority, "SLA recalculated");
-            await RecalculateSlaAsync(c, tx, id, r.ContractId, productLine, r.TicketType, r.Priority, t.CreatedAt, t.SlaPausedMinutes);
+            await RecalculateSlaAsync(c, tx, id, t.CustomerId, r.ContractId, productLine, r.TicketType, r.Priority, t.CreatedAt, t.SlaPausedMinutes);
         }
         await _audit.WriteAsync(c, tx, "UPDATE", "TICKET", id, null, r with { RowVersion = "" }, ct);
         await tx.CommitAsync(ct);
@@ -272,20 +279,21 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
     /// remaining minutes are cleared so that the resume uses the new deadline). The deadlines are based on the current holiday
     /// calendar version (SlaHolidayChangeId).
     /// </summary>
-    private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
+    private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long customerId, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
     {
-        var policy = await MatchPolicyAsync(c, tx, contractId, productLine, type, priority);
+        var package = await SupportPackageResolver.ResolveAsync(c, tx, customerId, contractId, VietnamTime.Today(_clock));
+        var policy = await MatchPolicyAsync(c, tx, contractId, package, productLine, type, priority);
         DateTime? resp = null, resol = null;
         if (policy is not null)
         {
             resp = _sla.AddMinutes(createdAt, policy.FirstResponseMinutes, policy.BusinessHoursOnly);
             resol = _sla.AddMinutes(createdAt, policy.ResolutionMinutes + pausedMinutes, policy.BusinessHoursOnly);
         }
-        await c.ExecuteAsync(@"UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol,
+        await c.ExecuteAsync(@"UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol, SupportPackage=@package,
   SlaHolidayChangeId = (SELECT MAX(Id) FROM core.HolidayChanges), SlaResolutionRemainingMinutes = NULL,
   ResponseBreached = CASE WHEN @resp IS NULL THEN 0 WHEN COALESCE(FirstRespondedAt, @now) > @resp THEN ResponseBreached ELSE 0 END,
   ResolutionBreached = CASE WHEN @resol IS NULL THEN 0 WHEN COALESCE(ResolvedAt, @now) > @resol THEN ResolutionBreached ELSE 0 END
-WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, tx);
+WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow, package }, tx);
     }
 
     public async Task AssignAsync(long id, long assigneeUserId, CancellationToken ct = default)
@@ -497,14 +505,17 @@ WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'
         var t = await LoadAsync(c, id, tx, true);
         if (!r.IsBillable && t.ScopeDecision != "IN_SCOPE")
             throw new BusinessRuleException("scope_not_confirmed", "Mark the ticket IN_SCOPE (covered by contract) before creating a free change request.");
+        var kind = r.Kind ?? ChangeRequestKinds.Change;
+        Require(ChangeRequestKinds.All.Contains(kind), "kind", "Invalid change request kind.");
         var description = await c.ExecuteScalarAsync<string>("SELECT Description FROM sup.Tickets WHERE Id=@id", new { id }, tx);
         var projectId = await c.ExecuteScalarAsync<long?>("SELECT ProjectId FROM sup.Tickets WHERE Id=@id", new { id }, tx);
-        var crId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.ChangeRequests (TicketId, CustomerId, ProjectId, Title, Description, EstimatedEffortDays, EstimatedCost, IsBillable, Status, CreatedBy)
-OUTPUT INSERTED.Id VALUES (@id, @cust, @projectId, @title, @description, @EstimatedEffortDays, @EstimatedCost, @IsBillable, CASE WHEN @EstimatedEffortDays IS NULL THEN 'DRAFT' ELSE 'ESTIMATED' END, @uid)",
-            new { id, cust = t.CustomerId, projectId, title = r.Title ?? t.Title, description, r.EstimatedEffortDays, r.EstimatedCost, r.IsBillable, uid = _user.UserId }, tx);
-        await History(c, tx, id, "ChangeRequest", null, crId.ToString(), null);
-        await _audit.WriteAsync(c, tx, "CREATE", "CHANGE_REQUEST", crId, null, new { ticketId = id, r.IsBillable }, ct);
-        await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestCreated, "CHANGE_REQUEST", crId, new { changeRequestId = crId, ticketId = id, customerId = t.CustomerId, r.IsBillable }), ct);
+        var crId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.ChangeRequests (TicketId, CustomerId, ProjectId, Title, Description, EstimatedEffortDays, EstimatedCost, IsBillable, Status, CreatedBy, Kind)
+OUTPUT INSERTED.Id VALUES (@id, @cust, @projectId, @title, @description, @EstimatedEffortDays, @EstimatedCost, @IsBillable, CASE WHEN @EstimatedEffortDays IS NULL THEN 'DRAFT' ELSE 'ESTIMATED' END, @uid, @kind)",
+            new { id, cust = t.CustomerId, projectId, title = r.Title ?? t.Title, description, r.EstimatedEffortDays, r.EstimatedCost, r.IsBillable, uid = _user.UserId, kind }, tx);
+        await c.ExecuteAsync("INSERT INTO sup.TicketConversions (TicketId, TargetType, TargetId, CreatedBy) VALUES (@id, 'CHANGE_REQUEST', @crId, @uid)", new { id, crId, uid = _user.UserId }, tx);
+        await History(c, tx, id, "ChangeRequest", null, crId.ToString(), kind == ChangeRequestKinds.UpgradeProject ? "UPGRADE_PROJECT" : null);
+        await _audit.WriteAsync(c, tx, "CREATE", "CHANGE_REQUEST", crId, null, new { ticketId = id, r.IsBillable, kind }, ct);
+        await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestCreated, "CHANGE_REQUEST", crId, new { changeRequestId = crId, ticketId = id, customerId = t.CustomerId, r.IsBillable, kind }), ct);
         await tx.CommitAsync(ct);
         return crId;
     }
@@ -533,7 +544,7 @@ OUTPUT INSERTED.Id SELECT @ProjectId, @PhaseId, ISNULL(MAX(SortOrder),0)+1, CONC
     {
         RequireStaff(SupportPermissions.ChangeRequestsManage);
         await using var c = await _db.OpenAsync(ct);
-        return await c.QueryAsync(@"SELECT cr.Id, cr.Code, cr.TicketId, t.Code AS TicketCode, cr.CustomerId, cu.Name AS CustomerName, cr.ProjectId, cr.Title, cr.Status,
+        return await c.QueryAsync(@"SELECT cr.Id, cr.Code, cr.Kind, cr.TicketId, t.Code AS TicketCode, cr.CustomerId, cu.Name AS CustomerName, cr.ProjectId, cr.Title, cr.Status,
   cr.EstimatedEffortDays, cr.EstimatedCost, cr.IsBillable, cr.QuotationId, cr.CreatedAt
 FROM sup.ChangeRequests cr JOIN crm.Customers cu ON cu.Id=cr.CustomerId LEFT JOIN sup.Tickets t ON t.Id=cr.TicketId
 WHERE cr.IsDeleted=0 AND (@status IS NULL OR cr.Status=@status) AND (@customerId IS NULL OR cr.CustomerId=@customerId) ORDER BY cr.CreatedAt DESC", new { status, customerId });
@@ -645,18 +656,19 @@ UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Title, r.D
         Require(r.TicketType is null || Types.Contains(r.TicketType), "ticketType", "Invalid ticket type.");
         Require(r.FirstResponseMinutes > 0 && r.ResolutionMinutes >= r.FirstResponseMinutes, "resolutionMinutes", "Resolution time must be ≥ first response time > 0.");
         Require(r.WarningPercent is >= 10 and <= 99, "warningPercent", "Warning percent must be 10..99.");
+        Require(r.SupportPackage is null || SupportPackages.All.Contains(r.SupportPackage), "supportPackage", "Invalid support package.");
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         long result;
         if (id is null)
-            result = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.SlaPolicies (Name, ContractId, ProductLine, TicketType, Priority, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent, IsActive, CreatedBy)
-OUTPUT INSERTED.Id VALUES (@Name, @ContractId, @ProductLine, @TicketType, @Priority, @FirstResponseMinutes, @ResolutionMinutes, @BusinessHoursOnly, @WarningPercent, @IsActive, @uid)",
-                new { r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId }, tx);
+            result = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.SlaPolicies (Name, ContractId, ProductLine, TicketType, Priority, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent, IsActive, CreatedBy, SupportPackage)
+OUTPUT INSERTED.Id VALUES (@Name, @ContractId, @ProductLine, @TicketType, @Priority, @FirstResponseMinutes, @ResolutionMinutes, @BusinessHoursOnly, @WarningPercent, @IsActive, @uid, @SupportPackage)",
+                new { r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId, r.SupportPackage }, tx);
         else
         {
             var n = await c.ExecuteAsync(@"UPDATE sup.SlaPolicies SET Name=@Name, ContractId=@ContractId, ProductLine=@ProductLine, TicketType=@TicketType, Priority=@Priority,
 FirstResponseMinutes=@FirstResponseMinutes, ResolutionMinutes=@ResolutionMinutes, BusinessHoursOnly=@BusinessHoursOnly, WarningPercent=@WarningPercent, IsActive=@IsActive,
-UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId }, tx);
+SupportPackage=@SupportPackage, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, r.SupportPackage, uid = _user.UserId }, tx);
             if (n == 0) throw new NotFoundException("SLA policy", id);
             result = id.Value;
         }
@@ -666,59 +678,122 @@ UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.Co
     }
 
     /// <summary>
-    /// Flags breached tickets and raises warning/breach events once per ticket and kind (dedupe via TicketHistory).
-    /// Paused tickets (WAITING_CUSTOMER) are skipped. Returns the number of events published.
+    /// SLA monitoring, run by <see cref="SlaScanWorker"/> (and on demand by sla.manage holders). For the first response (until the
+    /// first public reply) and for the resolution of every open ticket whose clock runs (not WAITING_CUSTOMER / resolved / closed):
+    /// <list type="bullet">
+    /// <item>WARNING when the policy's <c>WarningPercent</c> of the SLA time is used (business minutes for business-hours policies):
+    /// notification to the assignee (support managers when unassigned) and <c>ticket.sla_warning</c>;</item>
+    /// <item>ESCALATION when the deadline is missed: breach flag, notification to the assignee, escalation notification to the
+    /// support managers (role SUPPORT_MANAGER; holders of sla.manage when nobody has that role), <c>ticket.sla_breached</c> and
+    /// <c>ticket.sla_escalated</c>.</item>
+    /// </list>
+    /// Each (ticket, kind, level, deadline) is raised exactly once: the row in sup.TicketSlaAlerts is the idempotency key, so a
+    /// deadline recomputed after a priority change, a pause or a reopen can warn / escalate again. Overdue agreed deadlines are
+    /// scanned too (<see cref="SupportSlaService.ScanAgreedDeadlinesAsync"/>). Returns the number of events published.
     /// </summary>
     public async Task<int> ScanSlaAsync(CancellationToken ct = default)
     {
         await using var c = await _db.OpenAsync(ct);
         var now = _clock.UtcNow;
-        var rows = (await c.QueryAsync<(long Id, string Code, long? AssigneeUserId, DateTime CreatedAt, DateTime? FirstResponseDueAt, DateTime? FirstRespondedAt,
-            DateTime? ResolutionDueAt, int WarningPercent, bool ResponseBreached, bool ResolutionBreached, long CustomerId, string Priority)>(@"
-SELECT t.Id, t.Code, t.AssigneeUserId, t.CreatedAt, t.FirstResponseDueAt, t.FirstRespondedAt, t.ResolutionDueAt, ISNULL(s.WarningPercent, 80), t.ResponseBreached, t.ResolutionBreached, t.CustomerId, t.Priority
+        var rows = (await c.QueryAsync<(long Id, string Code, string Title, long? AssigneeUserId, DateTime CreatedAt, DateTime? FirstResponseDueAt, DateTime? FirstRespondedAt,
+            DateTime? ResolutionDueAt, int WarningPercent, bool BusinessHoursOnly, bool ResponseBreached, bool ResolutionBreached, long CustomerId, string Priority)>(@"
+SELECT t.Id, t.Code, t.Title, t.AssigneeUserId, t.CreatedAt, t.FirstResponseDueAt, t.FirstRespondedAt, t.ResolutionDueAt, ISNULL(s.WarningPercent, 80),
+       ISNULL(s.BusinessHoursOnly, CAST(1 AS BIT)), t.ResponseBreached, t.ResolutionBreached, t.CustomerId, t.Priority
 FROM sup.Tickets t LEFT JOIN sup.SlaPolicies s ON s.Id=t.SlaPolicyId
 WHERE t.IsDeleted=0 AND t.Status NOT IN ('RESOLVED','WAITING_CONFIRMATION','CLOSED','WAITING_CUSTOMER') AND t.ResolutionDueAt IS NOT NULL")).ToList();
         var published = 0;
+        List<long>? managers = null;
         foreach (var t in rows)
         {
-            var kinds = new List<(string Kind, bool Breach)>();
-            if (t.FirstRespondedAt is null && t.FirstResponseDueAt is not null && now > t.FirstResponseDueAt && !t.ResponseBreached) kinds.Add(("RESPONSE", true));
-            if (now > t.ResolutionDueAt && !t.ResolutionBreached) kinds.Add(("RESOLUTION", true));
-            else if (now <= t.ResolutionDueAt)
+            var alerts = new List<(string Kind, bool Breach, DateTime Due, int Used)>();
+            int Used(DateTime due)
             {
-                var total = (t.ResolutionDueAt!.Value - t.CreatedAt).TotalMinutes;
-                if (total > 0 && (now - t.CreatedAt).TotalMinutes / total * 100 >= t.WarningPercent) kinds.Add(("RESOLUTION", false));
+                var total = _sla.ElapsedMinutes(t.CreatedAt, due, t.BusinessHoursOnly);
+                return total <= 0 ? 100 : (int)Math.Min(100, Math.Floor(_sla.ElapsedMinutes(t.CreatedAt, now, t.BusinessHoursOnly) * 100.0 / total));
             }
-            foreach (var (kind, breach) in kinds)
+            if (t.FirstRespondedAt is null && t.FirstResponseDueAt is { } rd)
             {
-                var field = breach ? $"SlaBreach{kind}" : $"SlaWarning{kind}";
-                // once per ticket, kind and deadline: a deadline recomputed after a priority change or a reopen can warn/breach again
-                var deadline = (kind == "RESPONSE" ? t.FirstResponseDueAt : t.ResolutionDueAt)!.Value.ToString("O");
+                if (now > rd) { if (!t.ResponseBreached) alerts.Add(("RESPONSE", true, rd, 100)); }
+                else if (Used(rd) is var u && u >= t.WarningPercent) alerts.Add(("RESPONSE", false, rd, u));
+            }
+            var due = t.ResolutionDueAt!.Value;
+            if (now > due) { if (!t.ResolutionBreached) alerts.Add(("RESOLUTION", true, due, 100)); }
+            else if (Used(due) is var u && u >= t.WarningPercent) alerts.Add(("RESOLUTION", false, due, u));
+
+            foreach (var (kind, breach, deadline, used) in alerts)
+            {
+                var level = breach ? "ESCALATION" : "WARNING";
                 await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-                if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sup.TicketHistory WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Field=@field AND (Note IS NULL OR Note=@deadline)",
-                        new { t.Id, field, deadline }, tx) > 0)
-                { await tx.CommitAsync(ct); continue; }
-                await History(c, tx, t.Id, field, null, now.ToString("O"), deadline);
+                int inserted;
+                try
+                {
+                    inserted = await c.ExecuteAsync(@"INSERT INTO sup.TicketSlaAlerts (TicketId, Kind, Level, DueAt, UsedPercent, RaisedAt)
+SELECT @Id, @kind, @level, @deadline, @used, @now
+WHERE NOT EXISTS (SELECT 1 FROM sup.TicketSlaAlerts WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Kind=@kind AND Level=@level AND DueAt=@deadline)",
+                        new { t.Id, kind, level, deadline, used, now }, tx);
+                }
+                catch (SqlException ex) when (ex.Number is 2601 or 2627) { inserted = 0; }   // raised concurrently by another scan
+                if (inserted == 0) { await tx.RollbackAsync(ct); continue; }
+
+                await History(c, tx, t.Id, breach ? $"SlaBreach{kind}" : $"SlaWarning{kind}", null, now.ToString("O"), deadline.ToString("O"));
                 if (breach)
                     await c.ExecuteAsync(kind == "RESPONSE" ? "UPDATE sup.Tickets SET ResponseBreached=1 WHERE Id=@Id" : "UPDATE sup.Tickets SET ResolutionBreached=1 WHERE Id=@Id", new { t.Id }, tx);
+                managers ??= (await SupportManagersAsync(c, tx)).ToList();
+                var what = kind == "RESPONSE" ? "phản hồi đầu tiên" : "xử lý";
+                var notified = new List<long>();
                 if (Notifier is { } n)
                 {
-                    var targets = new List<long>();
-                    if (t.AssigneeUserId is not null) targets.Add(t.AssigneeUserId.Value);
-                    if (breach) targets.AddRange(await c.QueryAsync<long>(@"SELECT DISTINCT u.Id FROM sec.Users u JOIN sec.UserRoles ur ON ur.UserId=u.Id JOIN sec.RolePermissions rp ON rp.RoleId=ur.RoleId
-JOIN sec.Permissions p ON p.Id=rp.PermissionId AND p.Code='sla.manage' WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'", transaction: tx));
-                    foreach (var uid in targets.Distinct())
+                    var assigneeTargets = t.AssigneeUserId is { } a ? new List<long> { a } : breach ? new List<long>() : managers;
+                    foreach (var uid in assigneeTargets.Distinct())
+                    {
                         await n.NotifyAsync(c, tx, uid, breach ? "TICKET_SLA_BREACHED" : "TICKET_SLA_WARNING",
-                            breach ? $"Ticket {t.Code} đã quá SLA ({(kind == "RESPONSE" ? "phản hồi" : "xử lý")})" : $"Ticket {t.Code} sắp quá hạn SLA", null, $"/tickets/{t.Id}", "TICKET", t.Id, ct);
+                            breach ? $"Ticket {t.Code} đã quá hạn SLA {what}" : $"Ticket {t.Code} đã dùng {used}% thời gian SLA {what}",
+                            $"{t.Title} — hạn {VietnamTime.ToLocal(deadline):dd/MM/yyyy HH:mm}", $"/tickets/{t.Id}", "TICKET", t.Id, ct);
+                        notified.Add(uid);
+                    }
+                    if (breach)
+                        foreach (var uid in managers.Where(m => m != t.AssigneeUserId))
+                        {
+                            await n.NotifyAsync(c, tx, uid, "TICKET_SLA_ESCALATED", $"Báo cáo vượt cấp: ticket {t.Code} [{t.Priority}] quá hạn SLA {what}",
+                                $"{t.Title} — hạn {VietnamTime.ToLocal(deadline):dd/MM/yyyy HH:mm}", $"/tickets/{t.Id}", "TICKET", t.Id, ct);
+                            notified.Add(uid);
+                        }
                 }
-                await _events.PublishAsync(c, tx, new DomainEventMessage(breach ? SupportEvents.TicketSlaBreached : SupportEvents.TicketSlaWarning, "TICKET", t.Id,
-                    new { ticketId = t.Id, kind, t.Priority, assigneeUserId = t.AssigneeUserId, customerId = t.CustomerId }), ct);
+                await c.ExecuteAsync("UPDATE sup.TicketSlaAlerts SET NotifiedUserIds=@ids WHERE TicketId=@Id AND Kind=@kind AND Level=@level AND DueAt=@deadline",
+                    new { ids = notified.Count == 0 ? null : string.Join(',', notified.Distinct()), t.Id, kind, level, deadline }, tx);
+                var payload = new { ticketId = t.Id, kind, t.Priority, assigneeUserId = t.AssigneeUserId, customerId = t.CustomerId, dueAt = deadline, usedPercent = used };
+                if (breach)
+                {
+                    await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.TicketSlaBreached, "TICKET", t.Id, payload), ct);
+                    await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.TicketSlaEscalated, "TICKET", t.Id,
+                        new { payload.ticketId, kind, t.Priority, payload.assigneeUserId, payload.customerId, dueAt = deadline, managerUserIds = managers }), ct);
+                    published += 2;
+                }
+                else
+                {
+                    await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.TicketSlaWarning, "TICKET", t.Id, payload), ct);
+                    published++;
+                }
                 await tx.CommitAsync(ct);
-                published++;
+                _log.LogInformation("SLA {Level} raised for ticket {TicketId} ({Kind}, due {DueAt:o}, {Used}% used)", level, t.Id, kind, deadline, used);
             }
         }
+        published += await _sp.GetRequiredService<SupportSlaService>().ScanAgreedDeadlinesAsync(ct);
         if (published > 0) _log.LogInformation("SLA scan published {Count} events", published);
         return published;
+    }
+
+    /// <summary>
+    /// Support managers who receive SLA escalations: active staff with the SUPPORT_MANAGER role; when nobody holds that role, the
+    /// holders of sla.manage (so escalations are never lost).
+    /// </summary>
+    internal static async Task<IReadOnlyList<long>> SupportManagersAsync(SqlConnection c, IDbTransaction? tx)
+    {
+        var ids = (await c.QueryAsync<long>(@"SELECT DISTINCT u.Id FROM sec.Users u JOIN sec.UserRoles ur ON ur.UserId=u.Id JOIN sec.Roles r ON r.Id=ur.RoleId AND r.Code=@role
+WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'", new { role = SupportRoles.SupportManager }, tx)).ToList();
+        if (ids.Count > 0) return ids;
+        return (await c.QueryAsync<long>(@"SELECT DISTINCT u.Id FROM sec.Users u JOIN sec.UserRoles ur ON ur.UserId=u.Id JOIN sec.RolePermissions rp ON rp.RoleId=ur.RoleId
+JOIN sec.Permissions p ON p.Id=rp.PermissionId AND p.Code=@perm WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'", new { perm = SupportPermissions.SlaManage }, tx)).ToList();
     }
 
     // ---------------------------------------------------------------- knowledge base
