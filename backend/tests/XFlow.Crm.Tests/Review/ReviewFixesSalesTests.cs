@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -90,7 +91,7 @@ VALUES (@customerId, @opp, N'HĐ đã ký', 'SIGNED', 1000, CAST(SYSUTCDATETIME(
         await PostAsync(manager, $"/api/v1/quotations/{qid}/approve", new { note = "OK" });
         var cid = (await PostAsync(staff, "/api/v1/contracts/from-quotation", new
         {
-            quotationId = qid, startDate = DateTime.UtcNow.Date, installments = new[] { new { name = "Đợt 1", percent = 100m, isDeploymentTrigger = true } }
+            quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), installments = new[] { new { name = "Đợt 1", percent = 100m, isDeploymentTrigger = true } }
         }, HttpStatusCode.Created)).GetProperty("id").GetInt64();
         await PostAsync(staff, $"/api/v1/contracts/{cid}/submit");
         await PostAsync(manager, $"/api/v1/contracts/{cid}/approve");
@@ -119,7 +120,7 @@ public class ReviewFixesQuotationGroupTests : IClassFixture<SalesConfiguredApiFa
         var q1 = (await PostAsync(staff, "/api/v1/quotations", QuotationBody(customerId, null, licenceProductId: licence), HttpStatusCode.Created)).GetProperty("id").GetInt64();
         await PostAsync(staff, $"/api/v1/quotations/{q1}/submit");
         await PostAsync(manager, $"/api/v1/quotations/{q1}/approve", new { note = "OK" });
-        var c1 = (await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q1, startDate = DateTime.UtcNow.Date, installments },
+        var c1 = (await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q1, startDate = VietnamTime.Today(DateTime.UtcNow), installments },
             HttpStatusCode.Created)).GetProperty("id").GetInt64();
 
         var refused = await PostAsync(staff, $"/api/v1/quotations/{q1}/new-version", null, HttpStatusCode.UnprocessableEntity);
@@ -129,7 +130,7 @@ public class ReviewFixesQuotationGroupTests : IClassFixture<SalesConfiguredApiFa
         var q2 = (await PostAsync(staff, $"/api/v1/quotations/{q1}/new-version")).GetProperty("id").GetInt64();
         await PostAsync(staff, $"/api/v1/quotations/{q2}/submit");
         await PostAsync(manager, $"/api/v1/quotations/{q2}/approve", new { note = "OK" });
-        await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q2, startDate = DateTime.UtcNow.Date, installments }, HttpStatusCode.Created);
+        await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q2, startDate = VietnamTime.Today(DateTime.UtcNow), installments }, HttpStatusCode.Created);
         await PostAsync(staff, $"/api/v1/quotations/{q2}/new-version", null, HttpStatusCode.UnprocessableEntity);
     }
 }
@@ -159,12 +160,12 @@ public class ReviewFixesInstallmentTests : IClassFixture<SalesConfiguredApiFacto
             HttpStatusCode.Created)).GetProperty("id").GetInt64();
         (await PostAsync(staff, $"/api/v1/quotations/{qid}/submit")).GetProperty("status").GetString().Should().Be("APPROVED");
         var three = new[] { 30m, 30m, 40m }.Select((p, i) => new { name = $"Đợt {i + 1}", percent = p, isDeploymentTrigger = i == 0 }).ToArray();
-        var refused = await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = qid, startDate = DateTime.UtcNow.Date, installments = three },
+        var refused = await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), installments = three },
             HttpStatusCode.UnprocessableEntity);
         refused.GetProperty("code").GetString().Should().Be("installment_amount_not_positive");
         await PostAsync(staff, "/api/v1/contracts/from-quotation", new
         {
-            quotationId = qid, startDate = DateTime.UtcNow.Date, installments = new[] { new { name = "Một đợt", percent = 100m, isDeploymentTrigger = true } }
+            quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), installments = new[] { new { name = "Một đợt", percent = 100m, isDeploymentTrigger = true } }
         }, HttpStatusCode.Created);
     }
 }

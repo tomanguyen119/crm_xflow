@@ -243,7 +243,10 @@ public sealed record AllocationBalance(long ScheduleId, decimal Allocated, decim
 public sealed record ScheduleReversal(long ScheduleId, decimal Reversed, decimal NewPaidAmount, string NewStatus);
 
 /// <summary>Reversal plan of a refund: per installment, and per allocation row of the refunded payment.</summary>
-public sealed record RefundPlan(IReadOnlyList<ScheduleReversal> Schedules, IReadOnlyList<(long ScheduleId, decimal Amount)> AllocationReductions);
+/// <param name="UnallocatedReversals">Amounts reversed from installments the payment has no allocation row for (payments imported
+/// without history): recorded as allocation rows refunded in full, so the receivables report shows them as refunded.</param>
+public sealed record RefundPlan(IReadOnlyList<ScheduleReversal> Schedules, IReadOnlyList<(long ScheduleId, decimal Amount)> AllocationReductions,
+    IReadOnlyList<(long ScheduleId, decimal Amount)> UnallocatedReversals);
 
 /// <summary>
 /// Reverses (part of) a confirmed payment's allocation. The refund is taken from the installments the payment was applied to,
@@ -272,6 +275,7 @@ public static class RefundAllocator
             left -= take;
         }
         // legacy payments without (complete) allocation rows: reverse from the latest paid installments
+        var unallocated = new List<(long, decimal)>();
         if (left > 0)
             foreach (var s in schedules.OrderByDescending(s => s.InstallmentNo))
             {
@@ -279,6 +283,7 @@ public static class RefundAllocator
                 var take = Math.Min(left, Room(s.Id));
                 if (take <= 0) continue;
                 reversed[s.Id] += take;
+                unallocated.Add((s.Id, take));
                 left -= take;
             }
         if (left > 0)
@@ -292,7 +297,7 @@ public static class RefundAllocator
                 : newPaid <= 0 ? ScheduleStatuses.Pending : newPaid >= s.Amount ? ScheduleStatuses.Paid : ScheduleStatuses.Partial;
             return new ScheduleReversal(s.Id, reversed[s.Id], newPaid, status);
         }).ToList();
-        return new RefundPlan(result, reductions);
+        return new RefundPlan(result, reductions, unallocated);
     }
 }
 

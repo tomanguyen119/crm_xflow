@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -84,7 +85,7 @@ VALUES (N'Triển khai xFlow AI', @customerId, @stage, @ownerUserId, 600000000)"
     public static object QuotationBody(long customerId, long? opportunityId, decimal licencePrice = 500_000_000m, decimal implPrice = 120_000_000m,
         long? licenceProductId = null, long? implProductId = null, string title = "Báo giá triển khai nền tảng xFlow AI cho Công ty Thép Việt Đức") => new
     {
-        customerId, opportunityId, title, validUntil = DateTime.UtcNow.Date.AddDays(30), headerDiscountPercent = 5m,
+        customerId, opportunityId, title, validUntil = VietnamTime.Today(DateTime.UtcNow).AddDays(30), headerDiscountPercent = 5m,
         paymentTerms = "Thanh toán 3 đợt: 30% khi ký, 40% khi bàn giao, 30% khi nghiệm thu.",
         items = new object[]
         {
@@ -106,9 +107,9 @@ VALUES (N'Triển khai xFlow AI', @customerId, @stage, @ownerUserId, 600000000)"
             await PostAsync(manager, $"/api/v1/quotations/{qid}/approve", new { note = "OK" });
         percents ??= new[] { 30m, 40m, 30m };
         triggers ??= new[] { true, true, false };
-        var installments = percents.Select((p, i) => new { name = $"Đợt {i + 1}", percent = p, dueDate = DateTime.UtcNow.Date.AddDays(30 * (i + 1)), isDeploymentTrigger = triggers[i] }).ToArray();
+        var installments = percents.Select((p, i) => new { name = $"Đợt {i + 1}", percent = p, dueDate = VietnamTime.Today(DateTime.UtcNow).AddDays(30 * (i + 1)), isDeploymentTrigger = triggers[i] }).ToArray();
         var contract = await PostAsync(staff, "/api/v1/contracts/from-quotation",
-            new { quotationId = qid, startDate = DateTime.UtcNow.Date, warrantyMonths = 12, maintenanceMonths = 12, installments }, HttpStatusCode.Created);
+            new { quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), warrantyMonths = 12, maintenanceMonths = 12, installments }, HttpStatusCode.Created);
         var cid = contract.GetProperty("id").GetInt64();
         await PostAsync(staff, $"/api/v1/contracts/{cid}/submit");
         await PostAsync(manager, $"/api/v1/contracts/{cid}/approve");

@@ -6,7 +6,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **649 / 649 pass**, 0 skip, ~70 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **656 / 656 pass**, 0 skip, ~70 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
 | Frontend unit | Vitest | **161 / 161 pass** (27 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
@@ -45,6 +45,10 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 
 | Lỗi | Phát hiện bởi | Sửa |
 |---|---|---|
+| 3 test (nhắc gia hạn bảo trì, nhắc công nợ quá hạn, báo cáo công nợ) hỏng nếu chạy từ 17:00 đến 24:00 UTC: test lấy ngày theo UTC còn hệ thống tính hạn theo ngày Việt Nam (hệ thống đúng) | Chạy toàn bộ test lúc 00:30 giờ Việt Nam | Mọi test dùng `VietnamTime.Today(...)` thay cho `DateTime.UtcNow.Date` (23 chỗ) |
+| Hoàn tiền thanh toán nhập ngoài (không có dòng phân bổ) không hiện ở cột `refundedAmount` của công nợ | Rà soát điểm mở | Phần đảo được ghi thành dòng phân bổ; test `Refund_of_an_imported_payment_without_allocation_rows...` |
+| Ngày nghỉ sửa trực tiếp trong database chỉ được nhận sau 5 phút | Rà soát điểm mở | Phiên bản lịch = (số dòng, rowversion lớn nhất) của `core.PublicHolidays`; test `Rows_edited_directly_in_the_database...` |
+| Cờ cũ `Messaging:AllowPrivateSmtpHosts` cho SMTP tới mọi địa chỉ (kể cả loopback/metadata) trên bản cài thật | Rà soát điểm mở | Chỉ còn hiệu lực ở Development/Testing, môi trường khác API từ chối khởi động; test `LegacySmtpSwitchTests` |
 | Người đề nghị hoàn tiền tự từ chối được đề nghị của mình (ghi nhận như một quyết định duyệt) | Rà soát sau khi gộp hoàn tiền | Từ chối bởi chính người đề nghị → 403 `separation_of_duties`; thêm rút yêu cầu `cancel` (trạng thái `CANCELLED`, chỉ người đề nghị); nút trên giao diện; test `Requester_cannot_reject_but_can_cancel...`, `Refunds.test.tsx`, kiểm tra trên trình duyệt |
 | Tự xác nhận thanh toán / tự duyệt báo giá, hợp đồng trả mã chung `forbidden` → giao diện không giải thích được lý do | Rà soát sau khi gộp hoàn tiền | Mã `separation_of_duties` thống nhất; test `Confirming_your_own_payment_is_refused...` |
 | API instance khác dùng lịch nghỉ cũ tới 5 phút sau khi đổi ngày nghỉ | Rà soát SLA | Kiểm tra phiên bản `core.HolidayChanges` mỗi 15 giây; test `HolidayCalendarSyncTests` |

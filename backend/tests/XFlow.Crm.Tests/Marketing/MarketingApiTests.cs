@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -94,7 +95,7 @@ public class MarketingApiTests : IClassFixture<MarketingApiFactory>
         var (cu1, ct1) = await Mk.CustomerAsync(c, "Công ty Một " + tag, Mk.Email("k1"), consent: true);
         var (cu2, ct2) = await Mk.CustomerAsync(c, "Công ty Hai " + tag, Mk.Email("k2"), consent: true);
         var (cu3, _) = await Mk.CustomerAsync(c, "Công ty Ba " + tag, Mk.Email("k3"), consent: true, status: "PROSPECT", industry: "Bán lẻ");
-        var today = DateTime.UtcNow.Date;
+        var today = VietnamTime.Today(DateTime.UtcNow);
         await Automation.TestData.ContractAsync(c, cu1, null, today.AddDays(20));
         await Automation.TestData.ContractAsync(c, cu2, null, today.AddDays(200));
         await Automation.TestData.ContractAsync(c, cu3, null, today.AddDays(10));

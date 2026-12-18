@@ -25,7 +25,7 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 ## Số liệu
 
 - Backend có 30 migration, 83 bảng và 310 endpoint API.
-- 649 test backend, 161 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- 656 test backend, 161 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
 - Rà soát độc lập (bảo mật, nghiệp vụ, giao diện) tìm 29 lỗi có test chứng minh; tất cả đã sửa.
 - Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;
@@ -55,18 +55,19 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 7. **Phân trang API:** đã xử lý — quy ước bind chung `PageRequestBindingConvention` cho mọi endpoint danh sách (`?page=&pageSize=` luôn có hiệu lực), có test hồi quy.
 8. **Hoàn tiền thanh toán:** đã xử lý — đề nghị / duyệt (tách bạch người đề nghị và người duyệt) / từ chối, đảo phân bổ vào đợt thanh toán
    (đợt mới nhất trước), trạng thái `REFUNDED`, doanh thu và công nợ tính ròng, mất/khôi phục điều kiện triển khai có thông báo (migration `0320`).
-   Còn lại: khoản thanh toán cũ chưa có dòng phân bổ (không suy được từ audit) được đảo theo các đợt đã thanh toán gần nhất, và phần hoàn tiền
-   của chúng không hiện ở cột `refundedAmount` của công nợ (cột `paidAmount` vẫn đúng); người đề nghị không còn tự từ chối được: họ rút yêu cầu (`POST payments/refunds/{id}/cancel`,
+   Thanh toán tạo trong hệ thống luôn có phân bổ (mọi lần xác nhận đều ghi vào audit từ phiên bản đầu, migration `0320` dựng lại
+   chính xác). Thanh toán nhập từ ngoài không có lịch sử phân bổ được đảo theo các đợt đã thanh toán gần nhất và phần đảo đó được ghi
+   thành dòng phân bổ, nên cột `refundedAmount` của công nợ vẫn đúng; người đề nghị không còn tự từ chối được: họ rút yêu cầu (`POST payments/refunds/{id}/cancel`,
    trạng thái `CANCELLED`, migration `0330`), còn từ chối phải do người khác;
    tiền hoàn ra ngoài (chuyển khoản trả khách) vẫn làm thủ công, hệ thống chỉ ghi nhận; giao diện màn hình hoàn tiền do nhóm frontend làm.
 9. **Địa chỉ nội bộ khi cài on-premise:** đã xử lý — `Network:PrivateAllowlist` (host/CIDR theo mục đích INTEGRATION_CALLBACK, AI, WEBHOOK,
-   MESSAGING, SMTP; kiểm tra khi khởi động; xem `DEPLOYMENT_GUIDE.md` §1.1). Còn lại: cờ cũ `Messaging:AllowPrivateSmtpHosts` vẫn cho SMTP tới
-   mọi địa chỉ (chỉ cảnh báo trong log) — nên bỏ ở bản sau khi các bản cài đặt đã chuyển sang danh sách mới.
+   MESSAGING, SMTP; kiểm tra khi khởi động; xem `DEPLOYMENT_GUIDE.md` §1.1). Cờ cũ `Messaging:AllowPrivateSmtpHosts` chỉ còn hiệu lực ở Development/Testing; môi trường khác API từ chối khởi động và chỉ cách khai báo `Network:PrivateAllowlist` (đã xử lý).
 10. **SLA khi đổi ngày nghỉ lễ:** đã xử lý — thêm/dời/xoá ngày nghỉ tính lại hạn còn chưa tới của ticket đang mở theo giờ làm việc, giữ nguyên
    thời gian còn lại; nhiều ticket thì xếp hàng qua outbox (migration `0120`, `0870`). Ngày nghỉ mới rơi vào công việc đang mở
    của dự án đang chạy: quản lý dự án nhận thông báo `PROJECT_SCHEDULE_HOLIDAY` (mở thẳng tab Gantt); ngày của công việc không tự dời vì đó là
    cam kết do người lập — quản lý dự án quyết định. Các API instance khác kiểm tra phiên bản lịch (`core.HolidayChanges`) mỗi 15 giây và chỉ
-   tải lại khi có thay đổi (trước đây tối đa 5 phút); sửa trực tiếp trong database vẫn được nạp lại sau tối đa 5 phút.
+   tải lại khi có thay đổi (trước đây tối đa 5 phút); phiên bản là (số dòng, rowversion lớn nhất) của bảng ngày nghỉ nên cả sửa trực tiếp
+   trong database cũng được nhận trong 15 giây.
 11. **Mã lỗi tách bạch nhiệm vụ:** đã xử lý — tự duyệt/xác nhận/từ chối báo giá, hợp đồng, thanh toán, hoàn tiền đều trả 403 với mã
    `separation_of_duties` (trước đây xác nhận thanh toán, báo giá, hợp đồng trả mã chung `forbidden`), giao diện hiện thông điệp tiếng Việt riêng.
 

@@ -32,13 +32,12 @@ public sealed record HolidayRequest(DateTime? Date, string? Name, string? RowVer
 
 /// <summary>
 /// Cached view of core.PublicHolidays used by the SLA clock and the project calendar. Loaded on first use and reloaded after every
-/// change made through <see cref="HolidayService"/> on this instance. Other API instances see a change within
-/// <see cref="CheckIntervalMs"/>: every change writes a row to core.HolidayChanges, so a cheap check of its latest id tells whether the
-/// list must be reloaded. A full reload also runs every 5 minutes, which covers rows edited directly in the database.
+/// change made through <see cref="HolidayService"/> on this instance. Other API instances see any change — including rows edited
+/// directly in the database — within <see cref="CheckIntervalMs"/>: the version is (row count, highest rowversion) of
+/// core.PublicHolidays, which changes on every insert, update and delete, so a cheap check tells whether the list must be reloaded.
 /// </summary>
 public sealed class HolidayCalendar : IHolidayCalendar
 {
-    private static readonly long FullReloadMs = (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
     private readonly IDbConnectionFactory _db;
     private readonly ILogger<HolidayCalendar> _log;
     private volatile Snapshot? _snapshot;
@@ -47,7 +46,7 @@ public sealed class HolidayCalendar : IHolidayCalendar
     /// <summary>How often the change log is checked (default 15 s).</summary>
     public long CheckIntervalMs { get; set; } = (long)TimeSpan.FromSeconds(15).TotalMilliseconds;
 
-    private sealed record Snapshot(HashSet<DateOnly> Dates, long Version, long LoadedAtMs, long CheckedAtMs);
+    private sealed record Snapshot(HashSet<DateOnly> Dates, string Version, long CheckedAtMs);
 
     public HolidayCalendar(IDbConnectionFactory db, ILogger<HolidayCalendar> log) { _db = db; _log = log; }
 
@@ -68,14 +67,14 @@ public sealed class HolidayCalendar : IHolidayCalendar
 
     public async Task ReloadAsync(CancellationToken ct) => await LoadAsync(ct);
 
-    /// <summary>Reloads when the change log moved on (or the list is older than 5 minutes); otherwise only records the check.</summary>
+    /// <summary>Reloads when the holiday table changed since the last load; otherwise only records the check.</summary>
     public async Task RefreshAsync(CancellationToken ct)
     {
         var s = _snapshot;
         var now = Environment.TickCount64;
-        if (s is null || now - s.LoadedAtMs >= FullReloadMs) { await LoadAsync(ct); return; }
+        if (s is null) { await LoadAsync(ct); return; }
         await using var conn = await _db.OpenAsync(ct);
-        var version = await conn.ExecuteScalarAsync<long>(new CommandDefinition(VersionSql, cancellationToken: ct));
+        var version = await conn.ExecuteScalarAsync<string>(new CommandDefinition(VersionSql, cancellationToken: ct));
         if (version != s.Version)
         {
             _log.LogInformation("Public holiday calendar changed (version {Old} -> {New}); reloading", s.Version, version);
@@ -84,16 +83,16 @@ public sealed class HolidayCalendar : IHolidayCalendar
         else _snapshot = s with { CheckedAtMs = now };
     }
 
-    private const string VersionSql = "SELECT ISNULL(MAX(Id), 0) FROM core.HolidayChanges";
+    private const string VersionSql =
+        "SELECT CONCAT(COUNT_BIG(*), ':', CONVERT(VARCHAR(20), ISNULL(MAX(CAST(RowVersion AS BIGINT)), 0))) FROM core.PublicHolidays";
 
     private async Task<Snapshot> LoadAsync(CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct);
         // version first: a change committed between the two reads makes the next check reload again, never miss it
-        var version = await conn.ExecuteScalarAsync<long>(new CommandDefinition(VersionSql, cancellationToken: ct));
+        var version = await conn.ExecuteScalarAsync<string>(new CommandDefinition(VersionSql, cancellationToken: ct)) ?? "";
         var dates = await conn.QueryAsync<DateTime>(new CommandDefinition("SELECT HolidayDate FROM core.PublicHolidays", cancellationToken: ct));
-        var now = Environment.TickCount64;
-        var snapshot = new Snapshot(dates.Select(DateOnly.FromDateTime).ToHashSet(), version, now, now);
+        var snapshot = new Snapshot(dates.Select(DateOnly.FromDateTime).ToHashSet(), version, Environment.TickCount64);
         _snapshot = snapshot;
         return snapshot;
     }

@@ -12,7 +12,7 @@ namespace XFlow.Crm.Infrastructure.Messaging;
 
 /// <summary>SMTP via MailKit. Settings: core.Settings key messaging.email (password encrypted).
 /// The host must resolve to a public address (checked when connecting) or to a private address allowlisted for SMTP in
-/// Network:PrivateAllowlist (on-premise relay). The legacy switch Messaging:AllowPrivateSmtpHosts=true still lets SMTP connect to any host. Error messages never contain the server's response text; details go to the server log.</summary>
+/// Network:PrivateAllowlist (on-premise relay). The legacy switch Messaging:AllowPrivateSmtpHosts=true (any host) is honoured only in Development/Testing; elsewhere the API refuses to start with it. Error messages never contain the server's response text; details go to the server log.</summary>
 public sealed class SmtpEmailProvider : IEmailProvider
 {
     private readonly IProviderSettingsStore _settings;

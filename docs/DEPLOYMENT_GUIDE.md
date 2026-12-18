@@ -34,7 +34,7 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | behind a proxy | `true` so the API sees the client IP / scheme from `X-Forwarded-*` (audit log, rate limiting) |
 
-| `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` (kept for existing installs; logs a warning at startup) |
+| `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` — honoured only in `Development`; in any other environment the API refuses to start with it |
 | `Network__PrivateAllowlist__{i}__target`, `Network__PrivateAllowlist__{i}__purposes__{j}` | on-premise | private hosts/networks that outbound integrations may reach, per purpose — see 1.1 |
 | `Delivery__SlaRecalcInlineLimit`, `Delivery__SlaRecalcBatchSize` | – | defaults 200 / 100: open tickets re-timed inside a holiday change request; above the limit the work is queued for the outbox worker in batches |
 
@@ -101,8 +101,9 @@ Network__PrivateAllowlist__2__purposes__0=MESSAGING
 Network__PrivateAllowlist__2__purposes__1=INTEGRATION_CALLBACK
 ```
 
-`Messaging__AllowPrivateSmtpHosts=true` vẫn được giữ để tương thích ngược: SMTP được kết nối tới mọi địa chỉ (kể cả loopback) và log
-cảnh báo khi khởi động. Nên chuyển sang khai báo relay SMTP trong `Network:PrivateAllowlist` với purpose `SMTP` rồi tắt cờ này.
+`Messaging__AllowPrivateSmtpHosts=true` (SMTP tới mọi địa chỉ, kể cả loopback) chỉ còn dùng được ở môi trường `Development` (và test).
+Ở mọi môi trường khác API **từ chối khởi động** khi gặp cờ này và chỉ cách thay thế: khai báo relay SMTP trong `Network:PrivateAllowlist`
+với purpose `SMTP`, ví dụ `Network__PrivateAllowlist__0__target=10.0.5.25`, `Network__PrivateAllowlist__0__purposes__0=SMTP`.
 
 ## 2. Docker deployment (single host)
 

@@ -45,9 +45,13 @@ public sealed class NetworkAllowlistStartupLog : IHostedService
 {
     private readonly PrivateNetworkAllowlist _allowlist;
     private readonly IConfiguration _cfg;
+    private readonly IHostEnvironment _env;
     private readonly ILogger<NetworkAllowlistStartupLog> _log;
-    public NetworkAllowlistStartupLog(PrivateNetworkAllowlist allowlist, IConfiguration cfg, ILogger<NetworkAllowlistStartupLog> log)
-    { _allowlist = allowlist; _cfg = cfg; _log = log; }
+    public NetworkAllowlistStartupLog(PrivateNetworkAllowlist allowlist, IConfiguration cfg, IHostEnvironment env, ILogger<NetworkAllowlistStartupLog> log)
+    { _allowlist = allowlist; _cfg = cfg; _env = env; _log = log; }
+
+    /// <summary>The legacy switch (SMTP to any address, loopback included) is only honoured on developer machines and in tests.</summary>
+    public static bool LegacySmtpSwitchAllowed(IHostEnvironment env) => env.IsDevelopment() || env.IsEnvironment("Testing");
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -57,7 +61,14 @@ public sealed class NetworkAllowlistStartupLog : IHostedService
             _log.LogInformation("Network:PrivateAllowlist effective entries ({Count}): {Entries}. Loopback, link-local and metadata addresses stay blocked",
                 _allowlist.Entries.Count, string.Join("; ", _allowlist.Entries.Select(e => e.ToString())));
         if (_cfg.GetValue("Messaging:AllowPrivateSmtpHosts", false))
-            _log.LogWarning("Messaging:AllowPrivateSmtpHosts=true: SMTP may connect to any address (legacy switch). Prefer Network:PrivateAllowlist with purpose SMTP");
+        {
+            if (!LegacySmtpSwitchAllowed(_env))
+                throw new InvalidOperationException(
+                    "Messaging:AllowPrivateSmtpHosts=true is no longer supported outside Development: it let SMTP connect to any address, " +
+                    "including loopback and cloud metadata. Remove it and allowlist the on-premise relay instead, e.g. " +
+                    "Network__PrivateAllowlist__0__target=10.0.5.25 and Network__PrivateAllowlist__0__purposes__0=SMTP (DEPLOYMENT_GUIDE.md §1.1).");
+            _log.LogWarning("Messaging:AllowPrivateSmtpHosts=true ({Environment} only): SMTP may connect to any address", _env.EnvironmentName);
+        }
         return Task.CompletedTask;
     }
 

@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Net;
 using System.Text.Json;
 using Dapper;
@@ -34,7 +35,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
             code = "XFLOW-PLATFORM", name = "xFlow AI Platform", productLine = "XFLOW", licenseModel = "PERPETUAL",
             defaultMaintenanceRatePercent = 20m, features = new[] { "Workflow", "AI Agent" }, rowVersion = product.GetProperty("rowVersion").GetString()
         });
-        var pl = await PostAsync(admin, "/api/v1/price-lists", new { code = "PL-FLOW-1", name = "Bảng giá 2026", effectiveFrom = DateTime.UtcNow.Date.AddDays(-1) }, HttpStatusCode.Created);
+        var pl = await PostAsync(admin, "/api/v1/price-lists", new { code = "PL-FLOW-1", name = "Bảng giá 2026", effectiveFrom = VietnamTime.Today(DateTime.UtcNow).AddDays(-1) }, HttpStatusCode.Created);
         var plId = pl.GetProperty("id").GetInt64();
         await PutAsync(admin, $"/api/v1/price-lists/{plId}/items", new object[]
         {
@@ -46,7 +47,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         var q = await PostAsync(staff, "/api/v1/quotations", new
         {
             customerId, opportunityId = oppId, title = "Báo giá xFlow AI - Thép Việt Đức", headerDiscountPercent = 5m,
-            validUntil = DateTime.UtcNow.Date.AddDays(30),
+            validUntil = VietnamTime.Today(DateTime.UtcNow).AddDays(30),
             items = new object[]
             {
                 new { productId = licence, itemType = "LICENSE", phase = "Giai đoạn 1", quantity = 1m, discountPercent = 0m, vatPercent = 0m },
@@ -101,7 +102,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         (await _kit.EventCountAsync("contract.created", "CONTRACT", cid)).Should().Be(1);
         await PostAsync(staff, "/api/v1/contracts/from-quotation", new
         {
-            quotationId = qid, startDate = DateTime.UtcNow.Date, installments = new[] { new { name = "Một lần", percent = 100m, isDeploymentTrigger = true } }
+            quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), installments = new[] { new { name = "Một lần", percent = 100m, isDeploymentTrigger = true } }
         }, HttpStatusCode.Conflict); // one active contract per quotation
 
         await PostAsync(staff, $"/api/v1/contracts/{cid}/submit");
@@ -202,7 +203,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
 
         var contract = await PostAsync(manager, "/api/v1/contracts/from-quotation", new
         {
-            quotationId = qid, startDate = DateTime.UtcNow.Date, installments = new[] { new { name = "Một lần", percent = 100m, isDeploymentTrigger = true } }
+            quotationId = qid, startDate = VietnamTime.Today(DateTime.UtcNow), installments = new[] { new { name = "Một lần", percent = 100m, isDeploymentTrigger = true } }
         }, HttpStatusCode.Created);
         var cid = contract.GetProperty("id").GetInt64();
         await PostAsync(manager, $"/api/v1/contracts/{cid}/sign", new { signedAt = DateTime.UtcNow, signedByCustomer = "A", signedByCompany = "B" }, HttpStatusCode.UnprocessableEntity);

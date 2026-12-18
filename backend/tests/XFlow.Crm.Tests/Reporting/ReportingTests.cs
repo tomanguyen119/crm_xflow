@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
@@ -31,7 +32,7 @@ public class ReportingTests : IClassFixture<CrmApiFactory>
         var b = await f.CreateUserAsync($"sales-b-{Guid.NewGuid():N}@test.local", roles: new[] { "SALES_STAFF" }, fullName: "Sales B");
         var m = await f.CreateUserAsync($"manager-{Guid.NewGuid():N}@test.local", roles: new[] { "SALES_MANAGER" }, fullName: "Manager");
         await using var c = await f.OpenAsync();
-        var today = DateTime.UtcNow.Date;
+        var today = VietnamTime.Today(DateTime.UtcNow);
 
         async Task<long> Id(string sql, object p) => await c.ExecuteScalarAsync<long>(sql, p);
         long Product(string code) => c.ExecuteScalar<long>("SELECT Id FROM crm.Products WHERE Code = @code", new { code });

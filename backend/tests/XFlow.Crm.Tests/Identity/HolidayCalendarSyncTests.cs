@@ -39,6 +39,28 @@ public class HolidayCalendarSyncTests : IClassFixture<CrmApiFactory>
     }
 
     [Fact]
+    public async Task Rows_edited_directly_in_the_database_are_picked_up_on_the_next_check()
+    {
+        var other = new HolidayCalendar(_f.Services.GetRequiredService<IDbConnectionFactory>(), NullLogger<HolidayCalendar>.Instance);
+        var day = new DateOnly(2031, 9, 5);
+        var moved = new DateOnly(2031, 9, 8);
+        other.IsHoliday(day).Should().BeFalse();
+        await using var c = await _f.OpenAsync();
+        var id = await c.ExecuteScalarAsync<long>("INSERT INTO core.PublicHolidays (HolidayDate, Name) OUTPUT INSERTED.Id VALUES ('2031-09-05', N'Nhập tay')");
+        await other.RefreshAsync(CancellationToken.None);
+        other.IsHoliday(day).Should().BeTrue();
+
+        await c.ExecuteAsync("UPDATE core.PublicHolidays SET HolidayDate='2031-09-08' WHERE Id=@id", new { id });
+        await other.RefreshAsync(CancellationToken.None);
+        other.IsHoliday(day).Should().BeFalse();
+        other.IsHoliday(moved).Should().BeTrue();
+
+        await c.ExecuteAsync("DELETE FROM core.PublicHolidays WHERE Id=@id", new { id });
+        await other.RefreshAsync(CancellationToken.None);
+        other.IsHoliday(moved).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Lookups_trigger_the_background_check_once_the_interval_has_passed()
     {
         var other = new HolidayCalendar(_f.Services.GetRequiredService<IDbConnectionFactory>(), NullLogger<HolidayCalendar>.Instance) { CheckIntervalMs = 0 };

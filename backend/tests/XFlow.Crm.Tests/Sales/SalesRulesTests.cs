@@ -224,6 +224,7 @@ public class SalesRulesTests
             new ScheduleReversal(2, 200, 0, ScheduleStatuses.Pending), new ScheduleReversal(1, 100, 400, ScheduleStatuses.Partial)
         }, o => o.WithStrictOrdering());
         plan.AllocationReductions.Should().BeEmpty();
+        plan.UnallocatedReversals.Should().Equal((2L, 200m), (1L, 100m));
         FluentActions.Invoking(() => RefundAllocator.Reverse(schedules, Array.Empty<AllocationBalance>(), 701))
             .Should().Throw<BusinessRuleException>().Which.Code.Should().Be("refund_exceeds_payment");
     }

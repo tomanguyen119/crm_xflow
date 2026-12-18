@@ -70,7 +70,7 @@ Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DA
 | `ai` | apiKey*, model (`claude-sonnet-5-5`), baseUrl, maxTokens, fallbacks (`default`/`none`), timeoutSeconds |
 | `automation.webhook` | secret* (HMAC-SHA256 signing key, ≥16 chars) |
 
-Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchIntervalSeconds|ScanIntervalMinutes|TaskOverdueLookbackDays`, `Messaging:MarketingCapPerWeek|PublicBaseUrl|UnsubscribeSecret` (defaults to a key derived from `Security:DataEncryptionKey`), `Messaging:AllowPrivateSmtpHosts` (default false).
+Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchIntervalSeconds|ScanIntervalMinutes|TaskOverdueLookbackDays`, `Messaging:MarketingCapPerWeek|PublicBaseUrl|UnsubscribeSecret` (defaults to a key derived from `Security:DataEncryptionKey`), `Messaging:AllowPrivateSmtpHosts` (default false; Development/Testing only — elsewhere the API refuses to start with it).
 
 Provider security:
 - Endpoint fields (`ProviderField.Endpoint`): SMTP `host`/`port`, Zalo and SMS `apiUrl`, AI `baseUrl`. Changing one (compared by effective value, so

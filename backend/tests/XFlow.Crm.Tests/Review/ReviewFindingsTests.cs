@@ -199,7 +199,7 @@ public class ReviewSchedulerFindings : IClassFixture<AutomationApiFactory>
         var owner = await _f.CreateUserAsync($"am-{Guid.NewGuid():N}@t.local", roles: new[] { "SALES_STAFF" });
         var email = $"renewed-{Guid.NewGuid():N}@congty.vn";
         var customerId = await TestData.CustomerAsync(c, "Công ty Đã Gia Hạn", email, owner);
-        var end = DateTime.UtcNow.Date.AddDays(25);
+        var end = VietnamTime.Today(DateTime.UtcNow).AddDays(25);
         var parentId = await TestData.ContractAsync(c, customerId, owner, end);
         // maintenance already renewed: RENEWAL contract signed, covering the next 12 months
         await c.ExecuteAsync(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, ContractType, ParentContractId, StartDate, MaintenanceStartDate, MaintenanceEndDate, OwnerUserId, TotalAmount, SignedAt)
@@ -219,7 +219,7 @@ VALUES (@customerId, N'Gia hạn bảo trì', 'SIGNED', 'RENEWAL', @parentId, @s
     {
         await using var c = await _f.OpenAsync();
         var customerId = await TestData.CustomerAsync(c, "Công ty Múi Giờ", null, null);
-        var end = DateTime.UtcNow.Date.AddDays(300);                 // maintenance ends on this (Vietnam) calendar day
+        var end = VietnamTime.Today(DateTime.UtcNow).AddDays(300);                 // maintenance ends on this (Vietnam) calendar day
         var contractId = await TestData.ContractAsync(c, customerId, null, end);
         var now = end.AddDays(-1).AddHours(18);                      // = end-day 01:00 in Asia/Ho_Chi_Minh
 
@@ -238,7 +238,7 @@ VALUES (@customerId, N'Gia hạn bảo trì', 'SIGNED', 'RENEWAL', @parentId, @s
         await using var c = await _f.OpenAsync();
         var customerId = await TestData.CustomerAsync(c, "Công ty Chưa Ký", null, null);
         var contractId = await TestData.ContractAsync(c, customerId, null, null, status: "PENDING_SIGNATURE");
-        var scheduleId = await TestData.ScheduleAsync(c, contractId, 30000000m, DateTime.UtcNow.Date.AddDays(-3));
+        var scheduleId = await TestData.ScheduleAsync(c, contractId, 30000000m, VietnamTime.Today(DateTime.UtcNow).AddDays(-3));
 
         await ScanAsync(DateTime.UtcNow);
 
@@ -326,7 +326,7 @@ public class ReviewSalesFindings : IClassFixture<XFlow.Crm.Tests.Sales.SalesConf
         await XFlow.Crm.Tests.Sales.SalesTestKit.PostAsync(manager, $"/api/v1/quotations/{q1}/approve", new { note = "OK" });
         var installments = new[] { new { name = "Đợt 1", percent = 100m, isDeploymentTrigger = true } };
         await XFlow.Crm.Tests.Sales.SalesTestKit.PostAsync(staff, "/api/v1/contracts/from-quotation",
-            new { quotationId = q1, startDate = DateTime.UtcNow.Date, installments }, HttpStatusCode.Created);
+            new { quotationId = q1, startDate = VietnamTime.Today(DateTime.UtcNow), installments }, HttpStatusCode.Created);
 
         // revise the quotation that already produced a live contract
         var v2 = await staff.PostAsync($"/api/v1/quotations/{q1}/new-version", null);
@@ -335,7 +335,7 @@ public class ReviewSalesFindings : IClassFixture<XFlow.Crm.Tests.Sales.SalesConf
             var q2 = (await v2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt64();
             await XFlow.Crm.Tests.Sales.SalesTestKit.PostAsync(staff, $"/api/v1/quotations/{q2}/submit");
             await XFlow.Crm.Tests.Sales.SalesTestKit.PostAsync(manager, $"/api/v1/quotations/{q2}/approve", new { note = "OK" });
-            await staff.PostAsJsonAsync("/api/v1/contracts/from-quotation", new { quotationId = q2, startDate = DateTime.UtcNow.Date, installments });
+            await staff.PostAsJsonAsync("/api/v1/contracts/from-quotation", new { quotationId = q2, startDate = VietnamTime.Today(DateTime.UtcNow), installments });
         }
 
         await using var c = await _f.OpenAsync();

@@ -212,6 +212,27 @@ public class PaymentRefundTests : IClassFixture<CrmApiFactory>
     }
 
     [Fact]
+    public async Task Refund_of_an_imported_payment_without_allocation_rows_still_shows_as_refunded_in_receivables()
+    {
+        var s = await SetupAsync("Công ty Dữ Liệu Nhập Ngoài");
+        var paymentId = await PaidAsync(s, s.Amounts[0]);
+        await using (var c = await _f.OpenAsync())
+            await c.ExecuteAsync("DELETE FROM sales.PaymentAllocations WHERE PaymentId=@paymentId", new { paymentId }); // as if imported without history
+        var refundId = (await PostAsync(s.Accountant1, $"/api/v1/payments/{paymentId}/refunds", RefundBody(3_000_000m), HttpStatusCode.Created))
+            .GetProperty("id").GetInt64();
+        await PostAsync(s.Accountant2, $"/api/v1/payments/refunds/{refundId}/approve", new { });
+
+        await using var check = await _f.OpenAsync();
+        var row = await check.QuerySingleAsync<(decimal PaidAmount, decimal RefundedAmount)>(
+            "SELECT PaidAmount, RefundedAmount FROM sales.vReceivables WHERE PaymentScheduleId=@id", new { id = s.ScheduleIds[0] });
+        row.RefundedAmount.Should().Be(3_000_000m);
+        row.PaidAmount.Should().Be(s.Amounts[0] - 3_000_000m);
+        (await check.QuerySingleAsync<(decimal Amount, decimal RefundedAmount)>(
+            "SELECT Amount, RefundedAmount FROM sales.PaymentAllocations WHERE PaymentId=@paymentId", new { paymentId }))
+            .Should().Be((3_000_000m, 3_000_000m));
+    }
+
+    [Fact]
     public async Task Confirming_your_own_payment_is_refused_with_the_separation_of_duties_code()
     {
         var s = await SetupAsync("Công ty Tự Xác Nhận");

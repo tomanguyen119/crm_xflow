@@ -265,6 +265,14 @@ WHERE PaymentId=@paymentId", new { paymentId = payment.Id }, tx, cancellationTok
             await conn.ExecuteAsync(new CommandDefinition(
                 "UPDATE sales.PaymentAllocations SET RefundedAmount=RefundedAmount+@amount WHERE PaymentId=@paymentId AND PaymentScheduleId=@scheduleId",
                 new { amount, paymentId = payment.Id, scheduleId }, tx, cancellationToken: ct));
+        // payments without allocation history (imported data): keep a record of what was reversed from each installment
+        foreach (var (scheduleId, amount) in plan.UnallocatedReversals)
+            await conn.ExecuteAsync(new CommandDefinition(@"
+MERGE sales.PaymentAllocations WITH (HOLDLOCK) AS t
+USING (SELECT @paymentId AS PaymentId, @scheduleId AS PaymentScheduleId) AS s ON t.PaymentId = s.PaymentId AND t.PaymentScheduleId = s.PaymentScheduleId
+WHEN MATCHED THEN UPDATE SET Amount = t.Amount + @amount, RefundedAmount = t.RefundedAmount + @amount
+WHEN NOT MATCHED THEN INSERT (PaymentId, PaymentScheduleId, Amount, RefundedAmount) VALUES (@paymentId, @scheduleId, @amount, @amount);",
+                new { amount, paymentId = payment.Id, scheduleId }, tx, cancellationToken: ct));
 
         var newRefunded = payment.RefundedAmount + refund.Amount;
         var fully = newRefunded >= payment.Amount;

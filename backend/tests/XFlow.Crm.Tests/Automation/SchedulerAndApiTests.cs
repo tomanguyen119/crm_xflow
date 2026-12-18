@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -27,7 +28,7 @@ public class SchedulerTests : IClassFixture<AutomationApiFactory>
         var owner = await _f.CreateUserAsync($"am-{Guid.NewGuid():N}@t.local", roles: new[] { "SALES_STAFF" });
         var email = $"it-{Guid.NewGuid():N}@congtyx.vn";
         var customerId = await TestData.CustomerAsync(c, "Công ty Bảo Trì", email, owner);
-        var today = DateTime.UtcNow.Date;
+        var today = VietnamTime.Today(DateTime.UtcNow);
         var contractId = await TestData.ContractAsync(c, customerId, owner, today.AddDays(25));
 
         int Count(string type) => c.ExecuteScalar<int>("SELECT COUNT(*) FROM wf.DomainEvents WHERE EventType=@type AND EntityType='CONTRACT' AND EntityId=@contractId",
@@ -68,7 +69,7 @@ public class SchedulerTests : IClassFixture<AutomationApiFactory>
         var owner = await _f.CreateUserAsync($"acc-{Guid.NewGuid():N}@t.local", roles: new[] { "SALES_STAFF" });
         var customerId = await TestData.CustomerAsync(c, "Công ty Nợ", null, owner);
         var contractId = await TestData.ContractAsync(c, customerId, owner, null, status: "IN_PROGRESS");
-        var scheduleId = await TestData.ScheduleAsync(c, contractId, 30000000m, DateTime.UtcNow.Date.AddDays(-3));
+        var scheduleId = await TestData.ScheduleAsync(c, contractId, 30000000m, VietnamTime.Today(DateTime.UtcNow).AddDays(-3));
 
         await ScanAsync(DateTime.UtcNow);
         await ScanAsync(DateTime.UtcNow);
@@ -88,7 +89,7 @@ public class SchedulerTests : IClassFixture<AutomationApiFactory>
         await using var c = await _f.OpenAsync();
         var customerId = await TestData.CustomerAsync(c, "Công ty Báo Giá", null, null);
         var qId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Quotations (CustomerId, Title, Status, IssueDate, ValidUntil) OUTPUT INSERTED.Id
-VALUES (@customerId, N'Báo giá HrOnline', 'SENT', '2026-01-01', @vu)", new { customerId, vu = DateTime.UtcNow.Date.AddDays(-1) });
+VALUES (@customerId, N'Báo giá HrOnline', 'SENT', '2026-01-01', @vu)", new { customerId, vu = VietnamTime.Today(DateTime.UtcNow).AddDays(-1) });
         var taskId = await c.ExecuteScalarAsync<long>("INSERT INTO crm.Tasks (Title, DueAt) OUTPUT INSERTED.Id VALUES (N'Gọi lại', @due)", new { due = DateTime.UtcNow.AddHours(-2) });
         var oppId = await c.ExecuteScalarAsync<long>("INSERT INTO crm.Opportunities (Name, CustomerId, LastActivityAt) OUTPUT INSERTED.Id VALUES (N'Cơ hội cũ', @customerId, @la)",
             new { customerId, la = DateTime.UtcNow.AddDays(-8) });
