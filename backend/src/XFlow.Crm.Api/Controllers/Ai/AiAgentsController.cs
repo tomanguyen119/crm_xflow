@@ -72,10 +72,16 @@ public sealed class AiActionsController : ControllerBase
     private readonly AgentActionService _svc;
     public AiActionsController(AgentActionService svc) => _svc = svc;
 
+    /// <summary>
+    /// Actions the caller may see (own proposals, or proposals of users in the caller's data scope), newest first, filtered and paged on the
+    /// server: status, agentType (SALES/MARKETING/PROJECT/SUPPORT/MANAGEMENT), conversationId, actionType, mineOnly.
+    /// </summary>
+    /// <remarks>The paging parameter is deliberately not called "page": a query key equal to the parameter name makes MVC bind the record
+    /// with that prefix, and ?page=2&amp;pageSize=10 would then ignore pageSize.</remarks>
     [HttpGet, HasPermission(AiPermissions.Use)]
-    public Task<PagedResult<AgentActionDto>> List([FromQuery] PageRequest page, [FromQuery] string? status, [FromQuery] long? conversationId,
-        [FromQuery] string? actionType, [FromQuery] bool? mineOnly, CancellationToken ct) =>
-        _svc.ListAsync(new AgentActionQuery(status, conversationId, actionType, mineOnly), page, ct);
+    public Task<PagedResult<AgentActionDto>> List([FromQuery] PageRequest paging, [FromQuery] string? status, [FromQuery] long? conversationId,
+        [FromQuery] string? actionType, [FromQuery] bool? mineOnly, [FromQuery] string? agentType, CancellationToken ct) =>
+        _svc.ListAsync(new AgentActionQuery(status, conversationId, actionType, mineOnly, agentType), paging, ct);
 
     [HttpGet("{id:long}"), HasPermission(AiPermissions.Use)]
     public Task<AgentActionDto> Get(long id, CancellationToken ct) => _svc.GetAsync(id, ct);
