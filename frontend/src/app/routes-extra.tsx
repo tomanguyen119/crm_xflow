@@ -69,6 +69,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/sla-policies', perm: P.TicketsView, element: named(support, 'SlaPoliciesPage') },
   { path: '/kb', perm: P.TicketsView, element: named(support, 'KbListPage') },
   { path: '/kb/:id', perm: P.TicketsView, element: named(support, 'KbArticlePage') },
+  { path: '/customer-success', perm: P.CustomerSuccessView, element: named(() => import('@/pages/customerSuccess/CustomerSuccessPage') as unknown as Promise<Mod>, 'CustomerSuccessPage') },
 ];
 
 const portal = () => import('@/pages/portal/PortalPages') as unknown as Promise<Mod>;

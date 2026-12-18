@@ -102,6 +102,7 @@ public static class AutomationCatalog
         ["ticket.sla_escalated"] = "Ticket vi phạm SLA được báo lên quản lý hỗ trợ", ["ticket.agreed_due_overdue"] = "Ticket quá hạn đã thống nhất với khách",
         ["ticket.customer_replied"] = "Khách phản hồi ticket", ["ticket.closed"] = "Ticket đã đóng", ["change_request.created"] = "Yêu cầu thay đổi mới", ["change_request.status_changed"] = "Yêu cầu thay đổi đổi trạng thái",
         ["change_request.billing_changed"] = "Yêu cầu thay đổi đổi tính phí/miễn phí",
+        ["customer.health_changed"] = "Sức khỏe khách hàng đổi mức (khỏe mạnh / có rủi ro / nguy cấp)",
         [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",
     };
 

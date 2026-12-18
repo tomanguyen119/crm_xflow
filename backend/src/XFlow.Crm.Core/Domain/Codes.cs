@@ -77,6 +77,7 @@ public static class EventTypes
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
         "ticket.sla_escalated", "ticket.agreed_due_overdue",
         "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
+        "customer.health_changed",
         CampaignSent, CampaignLinkClicked
     };
 }

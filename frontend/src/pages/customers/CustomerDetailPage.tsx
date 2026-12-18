@@ -18,6 +18,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { CustomerTrainingHistory } from '@/components/delivery/CustomerTrainingHistory';
+import { Customer360Panel } from '@/components/customerSuccess/Customer360Panel';
 import { TasksPanel } from '@/components/shared/TasksPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { OpportunityFormDialog } from '@/pages/opportunities/OpportunityFormDialog';
@@ -61,6 +62,7 @@ export default function CustomerDetailPage() {
             />
             <Tabs active={tab} onChange={setTab} tabs={[
               { key: 'overview', label: t('customers.overview') },
+              { key: 'success360', label: t('customerSuccess.tab360') },
               { key: 'contacts', label: t('customers.contacts'), count: c.contacts?.length },
               { key: 'opportunities', label: t('customers.opportunities'), count: c.opportunities?.length, hidden: !can(P.OpportunitiesView) },
               { key: 'quotations', label: t('customers.quotations'), hidden: !can(P.QuotationsView) },
@@ -142,6 +144,7 @@ export default function CustomerDetailPage() {
               </Card>
             )}
             {tab === 'activities' && <ActivityTimeline entityType="CUSTOMER" entityId={c.id} customerId={c.id} byCustomer />}
+            {tab === 'success360' && <Customer360Panel customerId={c.id} />}
             {tab === 'trainings' && <CustomerTrainingHistory customerId={c.id} />}
             {tab === 'files' && <FilesPanel entityType="CUSTOMER" entityId={c.id} canUpload={can(P.CustomersUpdate)} />}
             <CustomerFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} customer={c} />
