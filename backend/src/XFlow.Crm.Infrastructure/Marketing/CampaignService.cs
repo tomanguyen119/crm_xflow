@@ -29,9 +29,11 @@ public sealed partial class CampaignService
     private readonly PublicUrlResolver _urls;
     private readonly ILogger<CampaignService> _log;
 
+    private readonly Email.SendingDomainStore? _domains;
+
     public CampaignService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, MarketingOptions opt, PublicUrlResolver urls,
-        ILogger<CampaignService> log)
-    { _db = db; _user = user; _audit = audit; _clock = clock; _opt = opt; _urls = urls; _log = log; }
+        ILogger<CampaignService> log, Email.SendingDomainStore? domains = null)
+    { _db = db; _user = user; _audit = audit; _clock = clock; _opt = opt; _urls = urls; _log = log; _domains = domains; }
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9_\-]{2,49}$")] private static partial Regex CodeRegex();
     [GeneratedRegex(@"^[A-Z0-9]{1,10}$")] private static partial Regex VariantKeyRegex();
@@ -518,6 +520,8 @@ WHERE Id=@id", new { id, uid = _user.UserId, now = _clock.UtcNow, note }, tx, ca
             .Concat((await VariantsAsync(c, tx, id, ct)).SelectMany(v => UndefinedLinkPlaceholders(v.Subject, "", links.Select(l => l.Key).ToList()))).Distinct().ToList();
         if (undefined.Count > 0)
             throw new BusinessRuleException("undefined_link_placeholder", $"The template uses links that the campaign does not define: {string.Join(", ", undefined)}.");
+        if (r.Channel == Channels.Email && _domains is not null && await _domains.MarketingBlockAsync(ct) is { } domainProblem)
+            throw new BusinessRuleException("sending_domain_unverified", domainProblem);
         var baseUrl = await _urls.GetAsync(ct);
         if ((r.Channel == Channels.Email || links.Count > 0) && baseUrl is null)
             throw new BusinessRuleException("public_base_url_required",

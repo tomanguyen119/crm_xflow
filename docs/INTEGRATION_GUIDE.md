@@ -558,3 +558,70 @@ hạn mức của nhà cung cấp (ví dụ 100/ngày cho gói miễn phí Googl
 tỉnh/thành, điện thoại, email, website, ngành nghề, số nhân sự, URL nguồn), xem trước 50 dòng đầu với lỗi từng ô và kết quả kiểm tra trùng
 (khách hàng, lead, kết quả discovery trước đó, dòng lặp trong file) → **Nhập**. Dòng lỗi bị loại và liệt kê theo số dòng; dòng hợp lệ
 thành kết quả chờ duyệt (nguồn `FILE_IMPORT`), nhập lại cùng file không tạo trùng.
+
+---
+
+## 17. Email platform: nhà cung cấp gửi email và webhook sự kiện gửi
+
+Phần này dành cho quản trị viên CRM (không phải nhóm website). Màn hình: **Tự động hóa > Nền tảng email** (`/email`, quyền `messaging.manage`).
+
+### 17.1. Nhà cung cấp
+
+| Nhà cung cấp | Kênh cấu hình (`messaging/providers/{channel}`) | Trường | Cách gửi |
+|---|---|---|---|
+| SMTP | `email` | host, port, security, username, password, fromEmail … | MimeKit qua SMTP |
+| SendGrid | `email_sendgrid` | `apiKey` (bí mật), `webhookVerificationKey` (public key ECDSA của Signed Event Webhook), `baseUrl` (mặc định `https://api.sendgrid.com`) | `POST /v3/mail/send`, mã log gửi trong `custom_args.xflow_id` |
+| Amazon SES | `email_ses` | `accessKeyId`, `secretAccessKey` (bí mật), `region` (mặc định `ap-southeast-1`), `configurationSet`, `snsTopicArn` | SES v2 `POST /v2/email/outbound-emails` (raw MIME), ký AWS Signature V4, tag `xflow_id` |
+| Mailgun | `email_mailgun` | `apiKey` (bí mật), `webhookSigningKey` (bí mật), `baseUrl` (`https://api.mailgun.net` hoặc `https://api.eu.mailgun.net`) | `POST /v3/{domain}/messages`, biến `v:xflow_id` |
+
+Khóa được mã hóa AES-GCM trong `core.Settings` như các nhà cung cấp khác; đổi trường endpoint (`baseUrl`, `region`) cần quyền
+`settings.manage` và xóa các bí mật đã lưu. Nhà cung cấp dùng cho một email được chọn theo **tên miền gửi mặc định**: chưa có
+tên miền gửi nào thì hệ thống dùng SMTP như trước. Nút *Gửi thử* của SendGrid/SES/Mailgun cần một tên miền gửi dùng nhà cung cấp đó.
+
+### 17.2. Tên miền gửi và DNS
+
+1. *Tên miền gửi > Thêm tên miền*: tên miền (ví dụ `mail.xflow.vn`), nhà cung cấp, email người gửi (thuộc tên miền), tên người gửi, reply-to.
+   Với SMTP nhập thêm SPF include của máy chủ gửi (ví dụ `_spf.google.com`) và DKIM selector.
+2. SendGrid/SES/Mailgun: bấm **Đồng bộ với nhà cung cấp** — CRM đăng ký tên miền ở nhà cung cấp (SendGrid domain authentication,
+   SES email identity với Easy DKIM, Mailgun domain) và lưu các bản ghi DKIM/return-path nhà cung cấp yêu cầu.
+3. Khai báo tại DNS các bản ghi hiển thị (nút sao chép tên và giá trị). Hệ thống luôn yêu cầu:
+   - **SPF** (TXT tại tên miền): một bản ghi `v=spf1` duy nhất chứa `include:` của máy chủ SMTP, `include:sendgrid.net`, `include:amazonses.com` hoặc `include:mailgun.org`;
+   - **DKIM**: CNAME/TXT do nhà cung cấp cấp (hoặc `{selector}._domainkey` với SMTP);
+   - **DMARC** (TXT tại `_dmarc.{tên miền}`): gợi ý `v=DMARC1; p=none; rua=mailto:dmarc-reports@{tên miền}` rồi nâng dần lên `quarantine`/`reject`.
+4. **Kiểm tra DNS**: tra cứu DNS thật (DnsClient, không cache; máy chủ DNS cấu hình bằng `Email:DnsServers`) từng bản ghi và
+   hỏi lại nhà cung cấp; tất cả bản ghi bắt buộc đúng (và nhà cung cấp xác nhận) thì tên miền chuyển `VERIFIED`, ngược lại `FAILED` với cột *Đang có* hiển thị giá trị tìm thấy.
+5. **Chặn gửi marketing**: khi `Email:RequireVerifiedDomainForMarketing=true` (mặc định) email MARKETING (chiến dịch, workflow
+   marketing) chỉ được gửi khi tên miền gửi mặc định đã `VERIFIED`: lên lịch chiến dịch trả `422 sending_domain_unverified`, chiến dịch đang chạy
+   bị tạm dừng với lý do, các lần gửi khác được ghi nhật ký `BLOCKED` / `DOMAIN_UNVERIFIED`. Email giao dịch không bị chặn.
+
+### 17.3. Webhook sự kiện gửi (delivered / bounce / complaint)
+
+URL công khai (không cần đăng nhập, xác thực bằng chữ ký của nhà cung cấp; giới hạn kích thước `Email:WebhookMaxBodyBytes`):
+
+| Nhà cung cấp | URL | Cấu hình ở nhà cung cấp | Xác thực |
+|---|---|---|---|
+| SendGrid | `https://{máy chủ CRM}/api/public/email-events/sendgrid` | Settings > Mail Settings > Event Webhook: chọn delivered, bounce, dropped, deferred, spamreport, open, click, unsubscribe; bật **Signed Event Webhook** và dán *Verification Key* vào `webhookVerificationKey` | ECDSA P-256/SHA-256 trên `timestamp + body` (header `X-Twilio-Email-Event-Webhook-Signature`, `X-Twilio-Email-Event-Webhook-Timestamp`), lệch giờ tối đa `Email:WebhookToleranceMinutes` |
+| Amazon SES | `https://{máy chủ CRM}/api/public/email-events/ses` | Configuration set > Event destination **Amazon SNS** (Delivery, Bounce, Complaint, Open, Click, Reject); tạo subscription HTTPS của topic tới URL — CRM tự xác nhận subscription; nhập ARN của topic vào `snsTopicArn` | Chữ ký SNS (SignatureVersion 1 SHA1withRSA / 2 SHA256withRSA) bằng chứng chỉ tải từ `https://sns.{region}.amazonaws.com/…`; `TopicArn` phải trùng `snsTopicArn` |
+| Mailgun | `https://{máy chủ CRM}/api/public/email-events/mailgun` | Sending > Webhooks: delivered, permanent_fail, temporary_fail, complained, unsubscribed, opened, clicked; nhập *HTTP webhook signing key* vào `webhookSigningKey` | HMAC-SHA256(`timestamp + token`) dạng hex, lệch giờ tối đa `Email:WebhookToleranceMinutes` |
+
+Chữ ký sai hoặc thiếu khóa → `401`; nội dung không đọc được → `400`; thành công → `200 {received, applied, duplicates}`.
+Mỗi sự kiện được lưu một lần (`mkt.EmailProviderEvents`, khóa trùng theo nhà cung cấp + mã sự kiện), ghép với nhật ký gửi
+(`xflow_id` hoặc message id của nhà cung cấp) để cập nhật `DELIVERED` / `OPENED` / `CLICKED` / `BOUNCED`, thời điểm tương ứng và loại bounce.
+
+### 17.4. Bounce và danh sách chặn
+
+- **Hard bounce** và **khiếu nại spam** → địa chỉ vào danh sách chặn ngay (`mkt.EmailSuppressions`, lý do `HARD_BOUNCE` / `COMPLAINT`).
+- **Soft bounce** được đếm theo địa chỉ (mỗi email gửi tính một lần); đạt giới hạn (mặc định 3, chỉnh 1–20 ở *Chính sách bounce*) → chặn với lý do `SOFT_BOUNCE_LIMIT`.
+- Sự kiện *unsubscribe* từ nhà cung cấp được ghi vào danh sách hủy đăng ký của CRM.
+- Quản trị viên có thể chặn thủ công (`MANUAL`) hoặc bỏ chặn (bắt buộc nhập lý do); mọi thao tác ghi `core.AuditLogs`.
+- Mọi email (giao dịch, marketing, gửi thử) tới địa chỉ bị chặn đều **không gửi** và được ghi nhật ký `BLOCKED` / `SUPPRESSED`.
+
+### 17.5. Trình thiết kế email và AI
+
+- Mẫu EMAIL có thể soạn bằng khối (tiêu đề, văn bản, ảnh, nút, cột, đường kẻ, khoảng trống, chân trang bắt buộc có liên kết hủy đăng ký
+  `{{unsubscribeUrl}}`) tại `/email/templates/{id}`. Máy chủ sinh HTML dạng bảng responsive và bản văn bản thuần (multipart/alternative) từ thiết kế
+  (`DesignJson`); HTML do client gửi lên không được dùng. Trường dữ liệu dùng cú pháp `{{tenTruong}}` (danh sách: `GET /api/v1/email/merge-fields`).
+- Trợ lý AI (soạn mới / viết lại / rút gọn / dịch Việt↔Anh) dùng nhà cung cấp AI đã cấu hình (Anthropic), kiểm tra hạn mức AI ngày của tổ chức và ghi
+  `ai.UsageLedger` với nguồn `EMAIL_TEMPLATE`. Câu trả lời tự thêm trường dữ liệu không có trong nội dung gốc bị từ chối (`ai_invalid_answer`).
+- Migration `1041_Email_Template_Seeds.sql` thêm các mẫu ví dụ (giới thiệu HRONLINE/CONBASE/LANDCORE, mời demo, nhắc lịch tư vấn,
+  nhắc ký hợp đồng, nhắc thanh toán, hướng dẫn triển khai, chăm sóc sau nghiệm thu; tiếng Việt và tiếng Anh) nếu mã mẫu chưa tồn tại.

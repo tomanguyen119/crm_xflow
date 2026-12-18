@@ -25,10 +25,15 @@ public sealed class TemplateInput
     public string? ProviderTemplateId { get; set; }
     public string? ProductLine { get; set; }
     public bool? IsActive { get; set; }
+    /// <summary>EMAIL: block design of the email designer. When present, Body (HTML) and TextBody are generated from it; null = HTML mode.</summary>
+    public JsonElement? Design { get; set; }
+    /// <summary>EMAIL in HTML mode: optional plain-text alternative.</summary>
+    public string? TextBody { get; set; }
+    internal string? DesignJson { get; set; }
 }
 
 public sealed record TemplateItem(long Id, string Code, string Channel, string Purpose, string Language, string Name, string? Subject, string Body,
-    string? ProviderTemplateId, string? ProductLine, bool IsActive, DateTime CreatedAt, DateTime? UpdatedAt);
+    string? ProviderTemplateId, string? ProductLine, bool IsActive, DateTime CreatedAt, DateTime? UpdatedAt, string? DesignJson, string? TextBody);
 
 public sealed class PreviewInput
 {
@@ -74,18 +79,22 @@ public sealed class MessagingAdminService
     private readonly EntityContextLoader _loader;
     private readonly UnsubscribeKey _unsubKey;
     private readonly Ai.AiUsageLedger? _aiUsage;
+    private readonly SmtpEmailProvider? _smtp;
+    private readonly IEnumerable<Email.IEmailApiProvider> _emailApis;
     private readonly ILogger<MessagingAdminService> _log;
 
     public MessagingAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IProviderSettingsStore settings, IEmailProvider email,
         IZaloProvider zalo, ISmsProvider sms, IAiTextGenerator ai, EntityContextLoader loader, UnsubscribeKey unsubKey,
-        ILogger<MessagingAdminService> log, Ai.AiUsageLedger? aiUsage = null)
+        ILogger<MessagingAdminService> log, Ai.AiUsageLedger? aiUsage = null, SmtpEmailProvider? smtp = null,
+        IEnumerable<Email.IEmailApiProvider>? emailApis = null)
     {
-        _aiUsage = aiUsage; _log = log;
+        _aiUsage = aiUsage; _log = log; _smtp = smtp; _emailApis = emailApis ?? Array.Empty<Email.IEmailApiProvider>();
         _db = db; _audit = audit; _user = user; _settings = settings; _email = email; _zalo = zalo; _sms = sms; _ai = ai; _loader = loader; _unsubKey = unsubKey;
     }
 
     // ------------------------------------------------------------------ templates
-    private const string TemplateSelect = @"SELECT Id, Code, Channel, Purpose, Language, Name, Subject, Body, ProviderTemplateId, ProductLine, IsActive, CreatedAt, UpdatedAt
+    private const string TemplateSelect = @"SELECT Id, Code, Channel, Purpose, Language, Name, Subject, Body, ProviderTemplateId, ProductLine, IsActive, CreatedAt, UpdatedAt,
+    DesignJson, TextBody
 FROM mkt.MessageTemplates";
 
     public async Task<PagedResult<TemplateItem>> ListTemplatesAsync(PageRequest page, string? channel, string? purpose, CancellationToken ct)
@@ -118,9 +127,9 @@ FROM mkt.MessageTemplates";
         try
         {
             id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO mkt.MessageTemplates (Code, Channel, Purpose, Language, Name, Subject, Body, ProviderTemplateId, ProductLine, IsActive, CreatedBy)
-OUTPUT INSERTED.Id VALUES (@Code, @Channel, @Purpose, @Language, @Name, @Subject, @Body, @ProviderTemplateId, @ProductLine, @IsActive, @uid)",
-                new { t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.ProductLine, t.IsActive, uid = _user.UserId }, tx, cancellationToken: ct));
+INSERT INTO mkt.MessageTemplates (Code, Channel, Purpose, Language, Name, Subject, Body, ProviderTemplateId, ProductLine, IsActive, CreatedBy, DesignJson, TextBody)
+OUTPUT INSERTED.Id VALUES (@Code, @Channel, @Purpose, @Language, @Name, @Subject, @Body, @ProviderTemplateId, @ProductLine, @IsActive, @uid, @DesignJson, @TextBody)",
+                new { t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.ProductLine, t.IsActive, uid = _user.UserId, t.DesignJson, t.TextBody }, tx, cancellationToken: ct));
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
@@ -141,14 +150,16 @@ OUTPUT INSERTED.Id VALUES (@Code, @Channel, @Purpose, @Language, @Name, @Subject
         {
             await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE mkt.MessageTemplates SET Code=@Code, Channel=@Channel, Purpose=@Purpose, Language=@Language, Name=@Name, Subject=@Subject, Body=@Body,
-    ProviderTemplateId=@ProviderTemplateId, ProductLine=@ProductLine, IsActive=@IsActive, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id",
-                new { id, t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.ProductLine, t.IsActive, uid = _user.UserId }, tx, cancellationToken: ct));
+    ProviderTemplateId=@ProviderTemplateId, ProductLine=@ProductLine, IsActive=@IsActive, DesignJson=@DesignJson, TextBody=@TextBody,
+    UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id",
+                new { id, t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.ProductLine, t.IsActive, t.DesignJson, t.TextBody, uid = _user.UserId }, tx, cancellationToken: ct));
         }
         catch (SqlException ex) when (ex.Number is 2601 or 2627)
         {
             throw new ConflictException($"Template {t.Code} / {t.Channel} / {t.Language} already exists.");
         }
-        await _audit.WriteAsync(conn, tx, "UPDATE", "MESSAGE_TEMPLATE", id, new { old.Code, old.Subject, old.Body, old.IsActive }, new { t.Code, t.Subject, t.Body, t.IsActive }, ct);
+        await _audit.WriteAsync(conn, tx, "UPDATE", "MESSAGE_TEMPLATE", id, new { old.Code, old.Subject, old.Body, old.IsActive, designed = old.DesignJson is not null },
+            new { t.Code, t.Subject, t.Body, t.IsActive, designed = t.DesignJson is not null }, ct);
         await tx.CommitAsync(ct);
         return await GetTemplateAsync(conn, null, id, ct);
     }
@@ -180,11 +191,11 @@ WHERE IsDeleted=0 AND Status='ACTIVE' AND DefinitionJson LIKE @pattern", new { p
         if (input.Context is { ValueKind: JsonValueKind.Object } c)
             foreach (var p in c.EnumerateObject()) ctx[p.Name] = p.Value.Clone();
         ctx.TryAdd("unsubscribeUrl", "#unsubscribe");
-        var row = new MessageTemplateRow(t.Id, t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.IsActive);
+        var row = new MessageTemplateRow(t.Id, t.Code, t.Channel, t.Purpose, t.Language, t.Name, t.Subject, t.Body, t.ProviderTemplateId, t.IsActive) { TextBody = t.TextBody };
         try
         {
             var r = MessageRenderer.Render(row, ctx);
-            return new { subject = r.Subject, body = r.Body, channel = t.Channel, missing = MissingPlaceholders(t, ctx) };
+            return new { subject = r.Subject, body = r.Body, text = r.Text, channel = t.Channel, missing = MissingPlaceholders(t, ctx) };
         }
         catch (Exception ex) when (ex is JsonException or FormatException)
         {
@@ -222,6 +233,21 @@ WHERE IsDeleted=0 AND Status='ACTIVE' AND DefinitionJson LIKE @pattern", new { p
                 catch (Exception ex) when (ex is JsonException or FormatException) { e["body"] = new[] { "Zalo body must be a JSON object of ZNS parameters, e.g. {\"customer_name\":\"{{customerName}}\"}" }; }
         }
         if (i.Channel == Channels.Sms && i.Body is { Length: > 612 }) e["body"] = new[] { "SMS body is too long (max 612 characters)" };
+        i.DesignJson = null;
+        if (i.Design is { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } design)
+        {
+            if (i.Channel != Channels.Email) e["design"] = new[] { "Only EMAIL templates use the designer" };
+            else if (e.Count == 0 || (e.Count == 1 && e.ContainsKey("body")))
+            {
+                // the designer is the source of truth: HTML and plain text are generated, never accepted from the client
+                var r = Email.EmailDesigner.Render(design, i.Language!);
+                i.Body = r.Html; i.TextBody = r.Text; i.DesignJson = r.DesignJson;
+                e.Remove("body");
+            }
+        }
+        else if (i.Channel != Channels.Email) i.TextBody = null;
+        if (string.IsNullOrWhiteSpace(i.TextBody)) i.TextBody = null;
+        if (i.TextBody is { Length: > 100_000 }) e["textBody"] = new[] { "Plain text is too long" };
         if (e.Count > 0) throw new ValidationException("Template is invalid", e);
         return i;
     }
@@ -365,6 +391,8 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
             { return new ProviderTestResult(DeliveryStatuses.Failed, "ANTHROPIC", null, SafeTestError(schema, ex), null); }
         }
+        var emailApi = _emailApis.FirstOrDefault(a => a.Schema == schema);
+        if (ProviderSchemas.EmailApi.Contains(schema)) return await TestEmailApiAsync(schema, emailApi, input, ct);
         var recipient = RecipientNormalizer.Normalize(schema.Channel, input.Recipient) ?? throw ValidationException.For("recipient", "Invalid recipient");
         const string subject = "xFlow AI CRM - kiểm tra kênh gửi";
         var text = input.Message ?? "Đây là tin nhắn kiểm tra cấu hình kênh gửi từ xFlow AI CRM.";
@@ -381,7 +409,8 @@ OUTPUT INSERTED.Id VALUES (@ch, 'TRANSACTIONAL', @recipient, @subject, @body, 'Q
         {
             ProviderSendResult r = schema.Channel switch
             {
-                Channels.Email => await _email.SendAsync(new EmailEnvelope(recipient, null, subject, body, new Dictionary<string, string>()), ct),
+                // the SMTP card tests SMTP itself, whatever provider the default sending domain uses
+                Channels.Email => await (_smtp ?? _email).SendAsync(new EmailEnvelope(recipient, null, subject, body, new Dictionary<string, string>(), DeliveryLogId: logId), ct),
                 Channels.Zalo => await _zalo.SendAsync(new ZaloEnvelope(recipient, input.TemplateId!, input.TemplateData ?? new(), $"xflow-test-{logId}"), ct),
                 _ => await _sms.SendAsync(new SmsEnvelope(recipient, text, $"xflow-test-{logId}"), ct)
             };
@@ -393,6 +422,37 @@ OUTPUT INSERTED.Id VALUES (@ch, 'TRANSACTIONAL', @recipient, @subject, @body, 'Q
         await conn.ExecuteAsync(new CommandDefinition(@"UPDATE mkt.MessageDeliveryLogs SET Status=@Status, Provider=@Provider, ProviderMessageId=@ProviderMessageId,
     Error=@Error, BlockReason=CASE WHEN @Status='BLOCKED' THEN 'NO_PROVIDER' END, SentAt=CASE WHEN @Status='SENT' THEN SYSUTCDATETIME() END WHERE Id=@logId",
             new { result.Status, result.Provider, result.ProviderMessageId, Error = result.Error is { Length: > 1900 } ? result.Error[..1900] : result.Error, logId }));
+        return result;
+    }
+
+    /// <summary>Test of an email API provider: one real email from a sending domain that uses the provider (default domain first).</summary>
+    private async Task<ProviderTestResult> TestEmailApiAsync(ProviderSchema schema, Email.IEmailApiProvider? api, ProviderTestInput input, CancellationToken ct)
+    {
+        var recipient = RecipientNormalizer.NormalizeEmail(input.Recipient ?? "") ?? throw ValidationException.For("recipient", "Invalid recipient");
+        await using var conn = await _db.OpenAsync(ct);
+        var domain = await conn.QueryFirstOrDefaultAsync<(string FromEmail, string? FromName, string? ReplyTo)>(new CommandDefinition(@"SELECT TOP 1 FromEmail, FromName, ReplyTo
+FROM mkt.EmailSendingDomains WHERE Provider=@p AND IsDeleted=0 ORDER BY IsDefault DESC, CASE WHEN Status='VERIFIED' THEN 0 ELSE 1 END, Id", new { p = schema.Provider }, cancellationToken: ct));
+        if (domain.FromEmail is null || api is null)
+            throw new BusinessRuleException("email_domain_required", $"Register a sending domain that uses {schema.Provider} first (Email platform > Sending domains).");
+        const string subject = "xFlow AI CRM - kiểm tra kênh gửi";
+        var text = input.Message ?? "Đây là tin nhắn kiểm tra cấu hình kênh gửi từ xFlow AI CRM.";
+        var body = $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>";
+        var logId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"INSERT INTO mkt.MessageDeliveryLogs (Channel, Purpose, Recipient, Subject, Body, Status, Error, FromEmail)
+OUTPUT INSERTED.Id VALUES ('EMAIL', 'TRANSACTIONAL', @recipient, @subject, @body, 'QUEUED', @note, @from)",
+            new { recipient, subject, body, note = $"Provider test by user {_user.UserId}", from = domain.FromEmail }, cancellationToken: ct));
+        ProviderTestResult result;
+        try
+        {
+            var r = await api.SendAsync(new EmailEnvelope(recipient, null, subject, body, new Dictionary<string, string>(), FromEmail: domain.FromEmail,
+                FromName: domain.FromName, ReplyTo: domain.ReplyTo, DeliveryLogId: logId), ct);
+            result = new ProviderTestResult(DeliveryStatuses.Sent, r.Provider, r.ProviderMessageId, null, logId);
+        }
+        catch (ProviderNotConfiguredException ex) { result = new ProviderTestResult(DeliveryStatuses.Blocked, schema.Provider, null, ex.Message, logId); }
+        catch (Exception ex) when (ex is not OperationCanceledException || ex is TaskCanceledException && !ct.IsCancellationRequested)
+        { result = new ProviderTestResult(DeliveryStatuses.Failed, schema.Provider, null, SafeTestError(schema, ex), logId); }
+        await conn.ExecuteAsync(new CommandDefinition(@"UPDATE mkt.MessageDeliveryLogs SET Status=@Status, Provider=@Provider, ProviderMessageId=@ProviderMessageId,
+    Error=@Error, BlockReason=CASE WHEN @Status='BLOCKED' THEN 'NO_PROVIDER' END, SentAt=CASE WHEN @Status='SENT' THEN SYSUTCDATETIME() END WHERE Id=@logId",
+            new { result.Status, result.Provider, result.ProviderMessageId, Error = result.Error is { Length: > 1900 } ? result.Error[..1900] : result.Error, logId }, cancellationToken: ct));
         return result;
     }
 }

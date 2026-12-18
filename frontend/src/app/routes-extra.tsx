@@ -37,6 +37,8 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/messaging/logs', perm: P.MessagingManage, element: named(messaging, 'MessageLogsPage') },
   { path: '/messaging/providers', perm: P.MessagingManage, element: named(messaging, 'ProvidersPage') },
   { path: '/messaging/unsubscribes', perm: P.MessagingManage, element: named(messaging, 'UnsubscribesPage') },
+  { path: '/email', perm: P.MessagingManage, element: page(() => import('@/pages/email/EmailPlatformPage')) },
+  { path: '/email/templates/:id', perm: P.MessagingManage, element: page(() => import('@/pages/email/EmailDesignerPage')) },
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
   { path: '/discovery/campaigns/:id', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignDetailPage') },
   { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
