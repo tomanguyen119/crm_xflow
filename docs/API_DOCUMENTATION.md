@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **299 endpoint** trong 50 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **304 endpoint** trong 51 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -215,6 +215,16 @@
 | GET | `/api/v1/files/{id}` |  |
 | DELETE | `/api/v1/files/{id}` |  |
 | GET | `/api/v1/files/{id}/download` |  |
+
+## Holidays
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/settings/holidays` |  |
+| POST | `/api/v1/settings/holidays` |  |
+| GET | `/api/v1/settings/holidays/{id}` |  |
+| PUT | `/api/v1/settings/holidays/{id}` |  |
+| DELETE | `/api/v1/settings/holidays/{id}` |  |
 
 ## IntegrationAdmin
 

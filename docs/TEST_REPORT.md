@@ -8,9 +8,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 |---|---|---|
 | Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **607 / 607 pass**, 0 skip, ~41 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **86 / 86 pass** (13 file) |
+| Frontend unit | Vitest | **131 / 131 pass** (23 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
-| E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 29 màn hình nhân viên, Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
+| E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
 | CI GitHub Actions (`.github/workflows/ci.yml`, Node 22) | GitHub | **3 / 3 job xanh** (backend, frontend, Docker image + compose) |
 
@@ -45,6 +45,7 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 
 | Lỗi | Phát hiện bởi | Sửa |
 |---|---|---|
+| [Giao diện] Trình tạo workflow trắng trang (sự kiện kích hoạt là object); dashboard điều hành/kinh doanh hiện tên trường API thô; hộp chuyển đổi lead mất kết quả và cho chuyển đổi lại; trang kết quả discovery luôn lỗi (trạng thái PENDING không tồn tại); không tạo được tài khoản cổng khách hàng; ô chọn nhân viên lẫn người dùng cổng khách hàng; lỗi trường của form cơ hội bị nuốt; nút xác nhận thanh toán hiện cho chính người ghi nhận; nhóm menu rỗng; lỗi nghiệp vụ hiện tiếng Anh; mã thô trên màn hình; trang cài đặt nhà cung cấp gửi sai định dạng | Rà soát giao diện trên hệ thống thật theo 7 vai trò | Sửa từng lỗi + error boundary toàn ứng dụng; 94 mã lỗi được dịch; smoke E2E thêm các màn hình liên quan; 45 test frontend mới |
 | AI: bấm Dừng rồi hỏi lại ngay có thể nhận 409 (khoá lượt chưa kịp nhả); huỷ giữa chừng đôi khi ghi ERROR thay vì CANCELLED (huỷ lộ ra dưới dạng SqlException/IOException) | CI trên GitHub (test chập chờn) | Lượt mới chờ khoá tối đa 3 giây; mọi ngoại lệ khi yêu cầu đã bị huỷ được xử lý là huỷ; test lặp 10 lần ổn định |
 | Sắp xếp lead/khách hàng theo "Mã" trả lỗi 500 (cột `Id` lặp trong ORDER BY với cột phụ) | Rà soát giao diện trên hệ thống thật | Sắp xếp theo cột `Code`; test `Leads_and_customers_sort_by_code_in_both_directions` |
 | Lỗi nghiệp vụ trả `Content-Type: application/json` thay vì `application/problem+json` như tài liệu | Rà soát khi thêm SSE cho AI | Bộ xử lý lỗi ghi `application/problem+json`; test `Business_errors_are_rfc7807_problem_json` |
