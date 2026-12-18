@@ -2,10 +2,10 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
-import { P } from '@/lib/permissions';
+import { LeadNurturePerms, P } from '@/lib/permissions';
 
 export interface MenuItem {
   key: string;
@@ -40,6 +40,7 @@ export const menu: MenuGroup[] = [
       { key: 'results', label: 'discoveryResults', to: '/discovery/results', icon: ListChecks, perm: DISCOVERY_VIEW },
       { key: 'sources', label: 'discoverySources', to: '/discovery/sources', icon: Database, perm: P.DiscoveryManage },
       { key: 'leadScoring', label: 'leadScoring', to: '/settings/lead-scoring', icon: SlidersHorizontal, perm: P.SettingsManage },
+      { key: 'leadAssignment', label: 'leadAssignment', to: '/settings/lead-assignment', icon: Shuffle, perm: LeadNurturePerms.LeadRulesManage },
     ],
   },
   {
@@ -47,6 +48,7 @@ export const menu: MenuGroup[] = [
       { key: 'leads', label: 'leads', to: '/leads', icon: Target, perm: P.LeadsView },
       { key: 'mktCampaigns', label: 'campaigns', to: '/marketing/campaigns', icon: Megaphone, perm: P.CampaignsView },
       { key: 'segments', label: 'segments', to: '/marketing/segments', icon: Filter, perm: P.SegmentsManage },
+      { key: 'nurture', label: 'nurtureSequences', to: '/marketing/nurture', icon: Repeat, perm: LeadNurturePerms.NurtureView },
       { key: 'mktTags', label: 'tags', to: '/marketing/tags', icon: Tag, perm: P.SegmentsManage },
       { key: 'templates', label: 'messageTemplates', to: '/messaging/templates', icon: Mail, perm: P.MessagingManage },
       { key: 'msgLogs', label: 'messageLogs', to: '/messaging/logs', icon: Send, perm: P.MessagingManage },

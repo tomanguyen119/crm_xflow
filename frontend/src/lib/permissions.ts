@@ -28,6 +28,11 @@ export const P = {
   UsersView: 'users.view', UsersManage: 'users.manage', RolesManage: 'roles.manage', AuditView: 'audit.view', SettingsManage: 'settings.manage',
 } as const;
 
+/** Lead intake enrichment, merge, assignment rules and nurture sequences (backend LeadNurturePermissions). */
+export const LeadNurturePerms = {
+  LeadsMerge: 'leads.merge', LeadRulesManage: 'leads.rules.manage', NurtureView: 'nurture.view', NurtureManage: 'nurture.manage', NurtureEnroll: 'nurture.enroll',
+} as const;
+
 export type PermissionCode = (typeof P)[keyof typeof P];
 
 export type PermissionRequirement = string | string[] | { anyOf: string[] } | undefined;
