@@ -1,0 +1,62 @@
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Core.Domain;
+using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Infrastructure.Projects;
+using XFlow.Crm.Infrastructure.Support;
+
+namespace XFlow.Crm.Infrastructure.Delivery;
+
+/// <summary>
+/// contract.deployment_ready (raised by Sales once the contract is signed AND the required payment is confirmed)
+/// → creates the deployment project from the product's checklist template. Idempotent: one project per contract.
+/// </summary>
+public sealed class DeploymentReadyHandler : IDomainEventHandler
+{
+    private readonly ProjectService _projects;
+    private readonly ILogger<DeploymentReadyHandler> _log;
+    public DeploymentReadyHandler(ProjectService projects, ILogger<DeploymentReadyHandler> log) { _projects = projects; _log = log; }
+
+    public string Name => "delivery.create_project";
+    public bool CanHandle(string eventType) => eventType == EventTypes.ContractDeploymentReady;
+
+    public async Task HandleAsync(DomainEventEnvelope evt, CancellationToken ct)
+    {
+        var projectId = await _projects.CreateFromContractAsync(evt.EntityId, ct);
+        _log.LogInformation("Deployment project {ProjectId} ensured for contract {ContractId}", projectId, evt.EntityId);
+    }
+}
+
+public sealed class DeliveryOptions
+{
+    public int SlaScanIntervalMinutes { get; set; } = 5;
+}
+
+/// <summary>Periodically raises SLA warning / breach events for open tickets (each at most once per ticket and kind).</summary>
+public sealed class SlaScanWorker : BackgroundService
+{
+    private readonly IServiceProvider _root;
+    private readonly DeliveryOptions _opt;
+    private readonly ILogger<SlaScanWorker> _log;
+    public SlaScanWorker(IServiceProvider root, DeliveryOptions opt, ILogger<SlaScanWorker> log) { _root = root; _opt = opt; _log = log; }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken); } catch (OperationCanceledException) { return; }
+        var interval = TimeSpan.FromMinutes(Math.Max(1, _opt.SlaScanIntervalMinutes));
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await using var scope = ActorScope.Create(_root, ActorScope.Scheduler);
+                var n = await scope.ServiceProvider.GetRequiredService<SupportService>().ScanSlaAsync(stoppingToken);
+                if (n > 0) _log.LogInformation("SLA scan raised {Count} warning/breach events", n);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex) { _log.LogError(ex, "SLA scan failed"); }
+            try { await Task.Delay(interval, stoppingToken); } catch (OperationCanceledException) { break; }
+        }
+    }
+}

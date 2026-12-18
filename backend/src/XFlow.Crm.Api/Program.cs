@@ -39,6 +39,7 @@ builder.Services.AddSalesModule(cfg);
 builder.Services.AddIntegrationModule(cfg);
 builder.Services.AddAutomationModule(cfg);
 builder.Services.AddReportingModule(cfg);
+builder.Services.AddDeliveryModule(cfg);
 
 // ---- AuthN / AuthZ -------------------------------------------------------------------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
@@ -62,7 +63,13 @@ builder.Services.AddCors(o => o.AddPolicy("web", p => p
     .AllowAnyHeader().AllowAnyMethod()));
 
 builder.Services.AddControllers().AddJsonOptions(o =>
-    o.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never);
+{
+    o.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never;
+    // Dapper rows (IDictionary) must follow the same camelCase contract as typed DTOs
+    o.JsonSerializerOptions.DictionaryKeyPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
+    // Vietnamese text stays readable in responses (JSON API, never embedded in HTML)
+    o.JsonSerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {

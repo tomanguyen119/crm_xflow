@@ -44,6 +44,34 @@ FROM crm.Tasks WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw NotFound(en
                 ctx["dueAt"] = FormatDateTime(t["dueAt"]);
                 await AddOwnerAsync(conn, ctx, t["assigneeUserId"], ct);
                 break;
+            case EntityTypes.Project:
+                var pj = await Row(conn, @"SELECT Id, Code, Name, CustomerId, ContractId, ProductLine, Status, StartDate, PlannedEndDate, ActualEndDate,
+    ProjectManagerId, ProgressPercent, HealthStatus, CreatedAt FROM prj.Projects WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw NotFound(entityType, entityId);
+                ctx["project"] = pj;
+                ctx["projectCode"] = pj["code"];
+                ctx["projectName"] = pj["name"];
+                ctx["plannedEndDate"] = FormatDate(pj["plannedEndDate"]);
+                await AddCustomerAsync(conn, ctx, pj["customerId"], null, ct);
+                await AddOwnerAsync(conn, ctx, pj["projectManagerId"], ct);
+                break;
+            case EntityTypes.Ticket:
+                var tk = await Row(conn, @"SELECT Id, Code, CustomerId, ContractId, ProjectId, ProductLine, TicketType, Title, Impact, Priority, Status, Channel,
+    AssigneeUserId, FirstResponseDueAt, ResolutionDueAt, ScopeDecision, ReopenCount, CreatedAt FROM sup.Tickets WHERE Id=@id AND IsDeleted=0", entityId, ct)
+                    ?? throw NotFound(entityType, entityId);
+                ctx["ticket"] = tk;
+                ctx["ticketCode"] = tk["code"];
+                ctx["ticketTitle"] = tk["title"];
+                ctx["resolutionDueAt"] = FormatDateTime(tk["resolutionDueAt"]);
+                await AddCustomerAsync(conn, ctx, tk["customerId"], null, ct);
+                await AddOwnerAsync(conn, ctx, tk["assigneeUserId"], ct);
+                break;
+            case EntityTypes.ChangeRequest:
+                var cr = await Row(conn, @"SELECT Id, Code, TicketId, CustomerId, ProjectId, Title, EstimatedEffortDays, EstimatedCost, IsBillable, Status, CreatedAt
+FROM sup.ChangeRequests WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw NotFound(entityType, entityId);
+                ctx["changeRequest"] = cr;
+                ctx["changeRequestCode"] = cr["code"];
+                await AddCustomerAsync(conn, ctx, cr["customerId"], null, ct);
+                break;
         }
         if (evt is not null) AddEvent(ctx, evt);
         if (ctx.TryGetValue("customer", out var cust) && cust is Dictionary<string, object?> cd) ctx.TryAdd("customerName", cd["name"]);

@@ -13,8 +13,10 @@ public sealed record TriggerEventMeta(string Code, string Label, string EntityTy
 public static class EntityTypes
 {
     public const string Lead = "LEAD", Customer = "CUSTOMER", Contact = "CONTACT", Opportunity = "OPPORTUNITY", Quotation = "QUOTATION",
-        Contract = "CONTRACT", Payment = "PAYMENT", PaymentSchedule = "PAYMENT_SCHEDULE", Task = "TASK", WebsiteEvent = "WEBSITE_EVENT";
-    public static readonly string[] All = { Lead, Customer, Contact, Opportunity, Quotation, Contract, Payment, PaymentSchedule, Task, WebsiteEvent };
+        Contract = "CONTRACT", Payment = "PAYMENT", PaymentSchedule = "PAYMENT_SCHEDULE", Task = "TASK", WebsiteEvent = "WEBSITE_EVENT",
+        Project = "PROJECT", Ticket = "TICKET", ChangeRequest = "CHANGE_REQUEST";
+    public static readonly string[] All = { Lead, Customer, Contact, Opportunity, Quotation, Contract, Payment, PaymentSchedule, Task, WebsiteEvent,
+        Project, Ticket, ChangeRequest };
 }
 
 /// <summary>Static metadata for the visual workflow builder and the semantic workflow validator.</summary>
@@ -45,6 +47,9 @@ public static class AutomationCatalog
         _ when eventType.StartsWith("payment.") => EntityTypes.Payment,
         _ when eventType.StartsWith("contract.") => EntityTypes.Contract,
         _ when eventType.StartsWith("task.") => EntityTypes.Task,
+        _ when eventType.StartsWith("project.") => EntityTypes.Project,
+        _ when eventType.StartsWith("ticket.") => EntityTypes.Ticket,
+        _ when eventType.StartsWith("change_request.") => EntityTypes.ChangeRequest,
         _ => EntityTypes.WebsiteEvent
     };
 
@@ -58,6 +63,9 @@ public static class AutomationCatalog
         EntityTypes.Payment => new[] { "payment", "contract", "customer", "contact", "owner", "event" },
         EntityTypes.PaymentSchedule => new[] { "receivable", "contract", "customer", "contact", "owner", "event" },
         EntityTypes.Task => new[] { "task", "owner", "event" },
+        EntityTypes.Project => new[] { "project", "customer", "contact", "owner", "event" },
+        EntityTypes.Ticket => new[] { "ticket", "customer", "contact", "owner", "event" },
+        EntityTypes.ChangeRequest => new[] { "changeRequest", "customer", "contact", "event" },
         _ => new[] { "event" }
     };
 
@@ -76,6 +84,15 @@ public static class AutomationCatalog
         [EventTypes.PaymentOverdue] = "Công nợ quá hạn", [EventTypes.ContractDeploymentReady] = "Đủ điều kiện triển khai",
         [EventTypes.MaintenanceExpiring] = "Bảo trì sắp hết hạn", [EventTypes.WarrantyExpiring] = "Bảo hành sắp hết hạn",
         [EventTypes.TaskOverdue] = "Công việc quá hạn", [EventTypes.WebsiteEventReceived] = "Sự kiện từ website",
+        ["quotation.accepted"] = "Khách chấp nhận báo giá", ["quotation.declined"] = "Khách từ chối báo giá",
+        ["quotation.version_created"] = "Tạo phiên bản báo giá mới", ["payment.rejected"] = "Thanh toán bị từ chối",
+        ["payment.bank_unmatched"] = "Giao dịch ngân hàng chưa khớp",
+        ["project.created"] = "Dự án triển khai mới", ["project.status_changed"] = "Dự án đổi giai đoạn",
+        ["project.approval_requested"] = "Gửi khách phê duyệt", ["project.approval_responded"] = "Khách phản hồi phê duyệt",
+        ["project.accepted"] = "Khách nghiệm thu dự án", ["project.customer_commented"] = "Khách bình luận dự án",
+        ["project.data_submitted"] = "Khách gửi dữ liệu", ["ticket.created"] = "Ticket mới", ["ticket.status_changed"] = "Ticket đổi trạng thái",
+        ["ticket.assigned"] = "Ticket được phân công", ["ticket.sla_warning"] = "Ticket sắp vi phạm SLA", ["ticket.sla_breached"] = "Ticket vi phạm SLA",
+        ["ticket.customer_replied"] = "Khách phản hồi ticket", ["ticket.closed"] = "Ticket đã đóng", ["change_request.created"] = "Yêu cầu thay đổi mới",
     };
 
     public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = EventTypes.Triggerable

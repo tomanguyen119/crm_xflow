@@ -516,7 +516,7 @@ WHEN NOT MATCHED THEN INSERT (Scope, LastUserId) VALUES (@scope, @next);", new {
 
         var entityRoot = exec.EntityType switch
         {
-            EntityTypes.PaymentSchedule => "receivable", EntityTypes.WebsiteEvent => "event", _ => exec.EntityType.ToLowerInvariant()
+            EntityTypes.PaymentSchedule => "receivable", EntityTypes.WebsiteEvent => "event", EntityTypes.ChangeRequest => "changeRequest", _ => exec.EntityType.ToLowerInvariant()
         };
         var body = JsonSerializer.SerializeToUtf8Bytes(new
         {

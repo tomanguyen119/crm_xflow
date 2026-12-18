@@ -21,8 +21,9 @@ namespace XFlow.Crm.Infrastructure.Identity;
 /// <param name="WritePermission">Permission required to upload/delete.</param>
 /// <param name="OwnerSql">SQL expression (alias e) of the owning user for data-scope checks; null = no data-scope check.</param>
 /// <param name="CustomerSql">SQL expression (alias e) of the customer id; null = never visible to customer-portal users.</param>
+/// <param name="CustomerCanUpload">Portal users of the owning customer may upload (e.g. project data, ticket evidence). Uploads are still virus-scanned.</param>
 public sealed record FileEntityDefinition(string EntityType, string Table, string ReadPermission, string WritePermission,
-    string? OwnerSql, string? CustomerSql);
+    string? OwnerSql, string? CustomerSql, bool CustomerCanUpload = false);
 
 public sealed partial class FileService
 {
@@ -76,7 +77,7 @@ public sealed partial class FileService
     {
         if (IsCustomerUser)
         {
-            if (write || def.CustomerSql is null || _user.CustomerId is null) throw new ForbiddenException();
+            if ((write && !def.CustomerCanUpload) || def.CustomerSql is null || _user.CustomerId is null) throw new ForbiddenException();
             var customerId = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
                 $"SELECT {def.CustomerSql} FROM {def.Table} e WHERE e.Id=@entityId AND e.IsDeleted=0", new { entityId }, cancellationToken: ct));
             if (customerId != _user.CustomerId) throw new NotFoundException(def.EntityType, entityId);
@@ -237,7 +238,7 @@ VALUES (@et, @EntityId, @category, @fileName, @contentType, @size, @sha, @storag
                 new
                 {
                     et = def.EntityType, cmd.EntityId, category, fileName, contentType, size, sha, storageKey, status = scan.Status, versionNo,
-                    cmd.PreviousFileId, cmd.IsCustomerVisible, now, actor = _user.UserId
+                    cmd.PreviousFileId, IsCustomerVisible = cmd.IsCustomerVisible || IsCustomerUser, now, actor = _user.UserId
                 }, tx, cancellationToken: ct));
             await _audit.WriteAsync(conn, tx, "file.uploaded", "FILE", id, null,
                 new { entityType = def.EntityType, cmd.EntityId, fileName, size, sha256 = sha, scanStatus = scan.Status, versionNo }, ct);
@@ -265,6 +266,7 @@ VALUES (@et, @EntityId, @category, @fileName, @contentType, @size, @sha, @storag
     public async Task DeleteAsync(long id, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
+        if (IsCustomerUser) throw new ForbiddenException("Khách hàng không thể xoá tệp đã gửi / Portal users cannot delete submitted files.");
         var (file, _) = await LoadAsync(conn, id, write: true, ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition("UPDATE core.Files SET IsDeleted=1 WHERE Id=@id", new { id }, tx, cancellationToken: ct));
