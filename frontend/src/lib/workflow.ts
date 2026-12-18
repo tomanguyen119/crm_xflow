@@ -1,3 +1,5 @@
+import { tx } from './i18n-helpers';
+
 /**
  * Workflow definition helpers mirroring backend XFlow.Crm.Core.Automation.WorkflowDefinition / WorkflowValidator.
  * DefinitionJson = { start, nodes: [{ id, type, config, next, else, x, y }] }
@@ -164,4 +166,49 @@ export function autoLayout(def: WfDefinition): WfDefinition {
       return { ...n, x: n.x ?? 80 + i * 260, y: n.y ?? 40 + l * 130 };
     }),
   };
+}
+
+/** One entry of `automation/meta` → `triggerEvents` (backend AutomationCatalog.TriggerEventMeta). */
+export interface TriggerEventMeta { code: string; label: string; entityType: string; contextRoots: string[] }
+
+/**
+ * Normalises `triggerEvents` from `automation/meta`. The API sends objects `{code,label,entityType,contextRoots}`;
+ * bare strings are accepted too (older payloads). Entries without a code are dropped.
+ */
+export function normalizeTriggerEvents(raw: unknown): TriggerEventMeta[] {
+  if (!Array.isArray(raw)) return [];
+  const out: TriggerEventMeta[] = [];
+  for (const e of raw) {
+    if (typeof e === 'string') {
+      if (e) out.push({ code: e, label: e, entityType: '', contextRoots: [] });
+      continue;
+    }
+    if (!e || typeof e !== 'object') continue;
+    const o = e as Record<string, unknown>;
+    const code = typeof o.code === 'string' ? o.code : '';
+    if (!code) continue;
+    out.push({
+      code,
+      label: typeof o.label === 'string' && o.label ? o.label : code,
+      entityType: typeof o.entityType === 'string' ? o.entityType : '',
+      contextRoots: Array.isArray(o.contextRoots) ? o.contextRoots.filter((r): r is string => typeof r === 'string') : [],
+    });
+  }
+  return out;
+}
+
+/** Translated trigger label (`automation.events.<code>`); falls back to the server's label, then the code. */
+export function triggerLabel(ev: Pick<TriggerEventMeta, 'code' | 'label'>): string {
+  return tx(`automation.events.${ev.code}`, { defaultValue: ev.label || ev.code });
+}
+
+/** Trigger options for the select: every known event plus the workflow's current one (kept even if no longer listed). */
+export function triggerOptions(events: TriggerEventMeta[], current: string): TriggerEventMeta[] {
+  if (!current || events.some((e) => e.code === current)) return events;
+  return [...events, { code: current, label: current, entityType: '', contextRoots: [] }];
+}
+
+/** `{{root.}}` placeholders the variable picker offers for a trigger (the data roots the engine loads into the context). */
+export function placeholderRoots(events: TriggerEventMeta[], code: string): string[] {
+  return events.find((e) => e.code === code)?.contextRoots ?? [];
 }
