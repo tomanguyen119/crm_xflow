@@ -1,0 +1,68 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using XFlow.Crm.Core.Ai;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Infrastructure.Ai;
+using XFlow.Crm.Infrastructure.Ai.Tools;
+using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Infrastructure.Projects;
+
+namespace XFlow.Crm.Infrastructure.Modules;
+
+/// <summary>AI Agent Center: tool-using agents over live CRM data, human-confirmed actions, daily management digest.</summary>
+public static class AiModule
+{
+    public static IServiceCollection AddAiModule(this IServiceCollection services, IConfiguration configuration)
+    {
+        var opt = configuration.GetSection("Ai:Agents").Get<AiAgentOptions>() ?? new AiAgentOptions();
+        services.AddSingleton(opt);
+
+        services.TryAddScoped<IAiChatClient, AnthropicChatClient>();
+        services.AddHttpClient(AnthropicChatClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10));
+
+        services.AddScoped<AgentPolicyStore>();
+        services.AddScoped<AgentActionService>();
+        services.AddScoped<AgentConversationService>();
+        services.AddScoped<ManagementDigestService>();
+        services.AddScoped<IDomainEventHandler, AgentActionMessageHandler>();
+
+        // tools (each runs as the calling user through the module services)
+        services.AddScoped<IAgentTool, SearchLeadsTool>();
+        services.AddScoped<IAgentTool, GetLeadTool>();
+        services.AddScoped<IAgentTool, StaleOpportunitiesTool>();
+        services.AddScoped<IAgentTool, GetOpportunityTool>();
+        services.AddScoped<IAgentTool, QuotationStatusTool>();
+        services.AddScoped<IAgentTool, GetCustomerTool>();
+        services.AddScoped<IAgentTool, ListTasksTool>();
+        services.AddScoped<IAgentTool, NextActionContextTool>();
+        services.AddScoped<IAgentTool, LeadSourceStatsTool>();
+        services.AddScoped<IAgentTool, MessageDeliveryStatsTool>();
+        services.AddScoped<IAgentTool, LeadSegmentStatsTool>();
+        services.AddScoped<IAgentTool, ListMessageTemplatesTool>();
+        services.AddScoped<IAgentTool, ExecutiveKpisTool>();
+        services.AddScoped<IAgentTool, SalesPerformanceTool>();
+        services.AddScoped<IAgentTool, RunReportTool>();
+        services.AddScoped<IAgentTool, ListProjectsTool>();
+        services.AddScoped<IAgentTool, ProjectHealthTool>();
+        services.AddScoped<IAgentTool>(sp => ProjectScheduleTool.Delayed(sp.GetRequiredService<ProjectService>()));
+        services.AddScoped<IAgentTool>(sp => ProjectScheduleTool.Critical(sp.GetRequiredService<ProjectService>()));
+        services.AddScoped<IAgentTool, SuggestStaffTool>();
+        services.AddScoped<IAgentTool, TicketsAtSlaRiskTool>();
+        services.AddScoped<IAgentTool, GetTicketTool>();
+        services.AddScoped<IAgentTool, SimilarResolvedTicketsTool>();
+        services.AddScoped<IAgentTool, SearchKbTool>();
+        services.AddScoped<IAgentTool, ProposeCreateTaskTool>();
+        services.AddScoped<IAgentTool, ProposeLeadStatusTool>();
+        services.AddScoped<IAgentTool, ProposeAssignOwnerTool>();
+        services.AddScoped<IAgentTool, ProposeActivityTool>();
+        services.AddScoped<IAgentTool, ProposeMessageTool>();
+        services.AddScoped<IAgentTool, ProposeQuotationNotesTool>();
+        services.AddScoped<AgentToolRegistry>();
+
+        services.AddActorOverride();
+        if (configuration.GetValue("Workers:Enabled", true))
+            services.AddHostedService<ManagementDigestWorker>();
+        return services;
+    }
+}
