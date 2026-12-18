@@ -108,6 +108,9 @@ public sealed class BankTransactionDto : VersionedDto
     public DateTime ReceivedAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
     public long? ResolvedBy { get; set; }
+    /// <summary>WEBHOOK (bank connector) or IMPORT (statement file uploaded by a user).</summary>
+    public string Source { get; set; } = "";
+    public long? ImportId { get; set; }
 }
 
 public sealed record MatchBankTransactionRequest(long ContractId, long? PaymentScheduleId, string? Note);
@@ -122,7 +125,7 @@ public interface IPaymentService
     Task<PaymentDto> RejectAsync(long id, string? reason, CancellationToken ct = default);
     Task<ReceivablesResult> ReceivablesAsync(ReceivableQuery q, PageRequest page, CancellationToken ct = default);
     Task<BankWebhookResult> ProcessBankTransactionAsync(BankWebhookRequest r, string rawPayload, CancellationToken ct = default);
-    Task<PagedResult<BankTransactionDto>> ListBankTransactionsAsync(string? status, PageRequest page, CancellationToken ct = default);
+    Task<PagedResult<BankTransactionDto>> ListBankTransactionsAsync(string? status, PageRequest page, CancellationToken ct = default, string? source = null);
     Task<PaymentDto> MatchBankTransactionAsync(long id, MatchBankTransactionRequest r, CancellationToken ct = default);
     Task<BankTransactionDto> IgnoreBankTransactionAsync(long id, string? reason, CancellationToken ct = default);
 }
@@ -527,7 +530,7 @@ SELECT b.Id, b.Status, b.PaymentId, b.ContractId, b.MatchNote FROM sales.BankTra
     }
 
     private const string BankColumns = @"b.Id, b.ExternalTransactionId, b.Amount, b.Currency, b.TransactionAt, b.Description, b.AccountNumber, b.ReferenceNo,
-b.Status, b.MatchNote, b.ContractId, c.Code AS ContractCode, b.PaymentId, b.ReceivedAt, b.ResolvedAt, b.ResolvedBy, b.RowVersion AS RowVersionRaw";
+b.Status, b.MatchNote, b.ContractId, c.Code AS ContractCode, b.PaymentId, b.ReceivedAt, b.ResolvedAt, b.ResolvedBy, b.Source, b.ImportId, b.RowVersion AS RowVersionRaw";
 
     /// <summary>
     /// Visibility of bank transactions (finance data): users with the ALL data scope see every transaction; other users see only
@@ -536,10 +539,11 @@ b.Status, b.MatchNote, b.ContractId, c.Code AS ContractCode, b.PaymentId, b.Rece
     /// </summary>
     private (string Sql, DynamicParameters Params) BankScope() => DataScopeFilter.For(_user, "c.OwnerUserId");
 
-    public async Task<PagedResult<BankTransactionDto>> ListBankTransactionsAsync(string? status, PageRequest page, CancellationToken ct = default)
+    public async Task<PagedResult<BankTransactionDto>> ListBankTransactionsAsync(string? status, PageRequest page, CancellationToken ct = default, string? source = null)
     {
         var (where, p) = BankScope();
         if (!string.IsNullOrWhiteSpace(status)) { where += " AND b.Status=@status"; p.Add("status", status); }
+        if (!string.IsNullOrWhiteSpace(source)) { where += " AND b.Source=@source"; p.Add("source", source); }
         if (!string.IsNullOrWhiteSpace(page.Search))
         { where += " AND (b.ExternalTransactionId LIKE @s OR b.Description LIKE @s OR b.ReferenceNo LIKE @s)"; p.Add("s", SqlSort.Like(page.Search)); }
         p.Add("offset", page.Offset); p.Add("size", page.SafePageSize);
@@ -582,9 +586,10 @@ b.Status, b.MatchNote, b.ContractId, c.Code AS ContractCode, b.PaymentId, b.Rece
         var paymentId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO sales.Payments (ContractId, PaymentScheduleId, CustomerId, Amount, Currency, PaidAt, Method, ReferenceNo, Source, ExternalTransactionId, Status, Note, CreatedBy)
 OUTPUT INSERTED.Id
-VALUES (@contractId, @PaymentScheduleId, @customerId, @Amount, @Currency, @TransactionAt, 'BANK_TRANSFER', @ReferenceNo, 'BANK_WEBHOOK', @ExternalTransactionId,
+VALUES (@contractId, @PaymentScheduleId, @customerId, @Amount, @Currency, @TransactionAt, 'BANK_TRANSFER', @ReferenceNo, @source, @ExternalTransactionId,
   'PENDING_CONFIRMATION', @note, @userId)",
             new { contractId = contract.Id, r.PaymentScheduleId, customerId = contract.CustomerId, bt.Amount, bt.Currency, bt.TransactionAt, bt.ReferenceNo,
+                source = bt.Source == BankTransactionSources.Import ? PaymentSources.BankImport : PaymentSources.BankWebhook,
                 bt.ExternalTransactionId, note = r.Note ?? bt.Description, userId = _user.UserId }, tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.BankTransactions SET Status='RESOLVED', ContractId=@contractId, PaymentId=@paymentId, ResolvedAt=SYSUTCDATETIME(), ResolvedBy=@userId,

@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **337 endpoint** trong 58 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **365 endpoint** trong 65 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -142,8 +142,6 @@
 | POST | `/api/v1/contracts/{id}/sign` |  |
 | POST | `/api/v1/contracts/{id}/status` |  |
 | POST | `/api/v1/contracts/{id}/renewal-quotation` |  |
-| GET | `/api/v1/contracts/esign/status` |  |
-| POST | `/api/v1/contracts/{id}/esign` |  |
 
 ## Customers
 
@@ -640,3 +638,67 @@
 | POST | `/api/v1/workflows/{id}/pause` |  |
 | POST | `/api/v1/workflows/{id}/test-run` |  |
 
+## QuotationShare
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/quotations/email-templates` |  |
+| POST | `/api/v1/quotations/{id}/email` |  |
+| POST | `/api/v1/quotations/{id}/links` |  |
+| POST | `/api/v1/quotations/{id}/links/{linkId}/revoke` |  |
+| GET | `/api/v1/quotations/{id}/tracking` |  |
+
+## PublicQuotation
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/public/quotations/view` |  |
+| GET | `/api/public/quotations/pdf` |  |
+
+## ContractDocuments
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contracts/esign/status` |  |
+| GET | `/api/v1/contracts/{id}/esign` |  |
+| POST | `/api/v1/contracts/{id}/esign` |  |
+| POST | `/api/v1/contracts/{id}/esign/{requestId}/refresh` |  |
+| GET | `/api/v1/contracts/{id}/appendices` |  |
+| POST | `/api/v1/contracts/{id}/appendices` |  |
+| GET | `/api/v1/contract-appendices/{appendixId}` |  |
+| PUT | `/api/v1/contract-appendices/{appendixId}` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/submit` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/approve` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/reject` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/cancel` |  |
+
+## ESignCallback
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/integration/v1/esign/callback` |  |
+
+## PaymentProofs
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/payment-proofs` |  |
+| GET | `/api/v1/payment-proofs/{id}` |  |
+| POST | `/api/v1/payment-proofs/{id}/record` |  |
+| POST | `/api/v1/payment-proofs/{id}/reject` |  |
+
+## PortalPaymentProofs
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/payment-proofs` |  |
+| POST | `/api/v1/portal/payment-proofs` |  |
+
+## BankStatements
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/payments/bank-statements/preview` |  |
+| POST | `/api/v1/payments/bank-statements/import` |  |
+| GET | `/api/v1/payments/bank-statements` |  |
+| GET | `/api/v1/payments/bank-transactions/{id}/suggestions` |  |

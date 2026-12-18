@@ -17,6 +17,8 @@ public sealed class SalesOptions
     public string? CompanyTaxCode { get; set; }
     public string? CompanyPhone { get; set; }
     public string? CompanyEmail { get; set; }
+    /// <summary>ESign:CallbackSecret – HMAC secret of e-signature status callbacks. Empty = callback endpoint disabled (503).</summary>
+    public string? ESignCallbackSecret { get; set; }
 }
 
 /// <summary>Base for DTOs carrying an optimistic concurrency token.</summary>

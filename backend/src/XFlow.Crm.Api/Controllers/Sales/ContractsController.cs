@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using XFlow.Crm.Api.Security;
 using XFlow.Crm.Core.Common;
@@ -51,23 +50,5 @@ public sealed class ContractsController : ControllerBase
 
     [HttpPost("{id:long}/renewal-quotation"), HasPermission(Permissions.QuotationsCreate)]
     public Task<QuotationDto> RenewalQuotation(long id, [FromBody] RenewalQuotationRequest body, CancellationToken ct) => _svc.CreateRenewalQuotationAsync(id, body, ct);
-
-    [HttpGet("esign/status"), HasPermission(Permissions.ContractsView)]
-    public ESignStatusDto ESignStatus() => _svc.GetESignStatus();
-
-    /// <summary>Sends the final contract document (PDF) to the configured eContract provider. multipart: file, signers (JSON array).</summary>
-    [HttpPost("{id:long}/esign"), HasPermission(Permissions.ContractsSign)]
-    [RequestSizeLimit(20 * 1024 * 1024)]
-    public async Task<ContractDto> ESign(long id, IFormFile? file, [FromForm] string? signers, CancellationToken ct)
-    {
-        if (!_svc.GetESignStatus().Configured)
-            throw new BusinessRuleException("esign_not_configured", "No electronic signature (eContract) provider is configured.");
-        if (file is null || file.Length == 0) throw ValidationException.For("file", "The contract document is required.");
-        List<ESignSigner>? list;
-        try { list = JsonSerializer.Deserialize<List<ESignSigner>>(signers ?? "[]", new JsonSerializerOptions(JsonSerializerDefaults.Web)); }
-        catch (JsonException) { throw ValidationException.For("signers", "signers must be a JSON array."); }
-        using var ms = new MemoryStream();
-        await file.CopyToAsync(ms, ct);
-        return await _svc.RequestESignatureAsync(id, ms.ToArray(), Path.GetFileName(file.FileName), list ?? new List<ESignSigner>(), ct);
-    }
+    // e-signature and appendix endpoints: see ContractDocumentsController
 }

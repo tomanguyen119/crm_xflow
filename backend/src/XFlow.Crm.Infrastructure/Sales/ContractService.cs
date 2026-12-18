@@ -93,7 +93,6 @@ public sealed record SignContractRequest(DateTime? SignedAt, string? SignedByCus
 public sealed record ContractStatusRequest(string? Status, string? Reason);
 public sealed record RenewalQuotationRequest(int Months, DateTime? ValidUntil);
 public sealed record ContractQuery(string? Status, long? CustomerId, long? OwnerUserId);
-public sealed record ESignStatusDto(bool Configured, string? Provider);
 
 // ------------------------------ Service ------------------------------
 public interface IContractService
@@ -108,8 +107,6 @@ public interface IContractService
     Task<ContractDto> SignAsync(long id, SignContractRequest r, CancellationToken ct = default);
     Task<ContractDto> ChangeStatusAsync(long id, ContractStatusRequest r, CancellationToken ct = default);
     Task<QuotationDto> CreateRenewalQuotationAsync(long id, RenewalQuotationRequest r, CancellationToken ct = default);
-    ESignStatusDto GetESignStatus();
-    Task<ContractDto> RequestESignatureAsync(long id, byte[] document, string fileName, IReadOnlyList<ESignSigner> signers, CancellationToken ct = default);
 }
 
 public sealed class ContractService : IContractService
@@ -120,13 +117,12 @@ public sealed class ContractService : IContractService
     private readonly ICurrentUser _user;
     private readonly IClock _clock;
     private readonly IQuotationService _quotations;
-    private readonly IESignProvider _esign;
     private readonly ILogger<ContractService> _log;
 
     public ContractService(IDbConnectionFactory db, IAuditWriter audit, IEventPublisher events, ICurrentUser user, IClock clock,
-        IQuotationService quotations, IESignProvider esign, ILogger<ContractService> log)
+        IQuotationService quotations, ILogger<ContractService> log)
     {
-        _db = db; _audit = audit; _events = events; _user = user; _clock = clock; _quotations = quotations; _esign = esign; _log = log;
+        _db = db; _audit = audit; _events = events; _user = user; _clock = clock; _quotations = quotations; _log = log;
     }
 
     internal const string HeaderColumns = @"c.Id, c.Code, c.ContractNumber, c.ContractType, c.ParentContractId, c.CustomerId, cu.Code AS CustomerCode,
@@ -512,29 +508,6 @@ WHERE ContractId=@id AND Status='PENDING_CONFIRMATION'", new { id, reason = "Há»
         await tx.CommitAsync(ct);
         _log.LogInformation("Renewal quotation {QuotationId} created from contract {ContractId} by {UserId}", qid, id, _user.UserId);
         return dto;
-    }
-
-    // ------------------------------ e-signature ------------------------------
-    public ESignStatusDto GetESignStatus() => new(_esign.IsConfigured, _esign.Code);
-
-    public async Task<ContractDto> RequestESignatureAsync(long id, byte[] document, string fileName, IReadOnlyList<ESignSigner> signers, CancellationToken ct = default)
-    {
-        if (!_esign.IsConfigured)
-            throw new BusinessRuleException("esign_not_configured", "No electronic signature (eContract) provider is configured.");
-        new Validator().When(document.Length == 0, "file", "The contract document is required.")
-            .When(signers.Count == 0, "signers", "At least one signer is required.").ThrowIfInvalid();
-        await using var conn = await _db.OpenAsync(ct);
-        var c = await LoadAsync(conn, null, id, false, ct);
-        if (c.Status != ContractStatuses.PendingSignature)
-            throw new BusinessRuleException("invalid_status_transition", "Only contracts pending signature can be sent for e-signature.");
-        var envelope = await _esign.SendForSignatureAsync(new ESignRequest(c.Id, c.Code, c.Title, document, fileName, signers, null), ct);
-        await using var tx = await conn.BeginTransactionAsync(ct);
-        await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE sales.Contracts SET ESignProvider=@Provider, ESignDocumentId=@DocumentId, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@userId WHERE Id=@id",
-            new { id, envelope.Provider, envelope.DocumentId, userId = _user.UserId }, tx, cancellationToken: ct));
-        await _audit.WriteAsync(conn, tx, "CONTRACT_ESIGN_REQUESTED", SalesEntityTypes.Contract, id, null, new { envelope.Provider, envelope.DocumentId }, ct);
-        await tx.CommitAsync(ct);
-        return await GetAsync(id, ct);
     }
 }
 

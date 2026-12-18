@@ -37,7 +37,7 @@ Sự kiện hoàn tiền và điều kiện triển khai dùng được làm tri
 `payment.refunded` (payload `paymentId, refundId, contractId, amount, fullyRefunded, paymentCode, contractCode, customerName, currency` và các
 object `refund`, `payment`, `contract`, `customer`), `payment.refund_rejected`, `contract.deployment_condition_lost`,
 `contract.deployment_condition_restored`. Context `payment` có `payment.refundedAmount`; `contract` có `contract.deploymentReadyAt`,
-`contract.deploymentConditionLostAt`. Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
+`contract.deploymentConditionLostAt`. Chứng từ bán hàng: `quotation.viewed` (khách mở liên kết báo giá lần đầu; payload: object `quotation`, `customer`, `contact`, `view {linkId, viewedAt, recipientEmail}`, `quotationCode`, `customerName`), `contract.appendix_approved`, `contract.esign_failed` (yêu cầu ký điện tử bị từ chối/hết hạn/lỗi), `contract.payment_proof_submitted` (khách gửi chứng từ chuyển khoản qua portal). Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
 | `vars` | kết quả node trước | `vars.summary` (ai_generate), `vars.e1_status` |
 | Bí danh phẳng cho mẫu tin | | `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, Copy, FileDown, FileSignature, Pencil, Send, ThumbsDown, ThumbsUp, Upload, X } from 'lucide-react';
+import { Check, Copy, FileDown, FileSignature, Mail, Pencil, Send, ThumbsDown, ThumbsUp, Upload, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -20,6 +20,7 @@ import { QueryView } from '@/components/ui/states';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
+import { QuotationSendEmailDialog, QuotationTrackingCard, SHAREABLE_QUOTATION_STATUSES } from '@/components/salesDocs/QuotationShare';
 
 type Action = 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'new-version';
 
@@ -35,6 +36,7 @@ export default function QuotationDetailPage() {
   const q = useApiQuery<Quotation>(['quotations', qid], `quotations/${qid}`);
   const [confirm, setConfirm] = useState<Action | null>(null);
   const [prompt, setPrompt] = useState<'approve' | 'reject' | null>(null);
+  const [emailOpen, setEmailOpen] = useState(false);
   const act = useApiMutation({
     fn: ({ action, note }: { action: Action; note?: string }) => api.post<Quotation>(`quotations/${qid}/${action}`, action === 'approve' || action === 'reject' ? { note: note || null } : undefined),
     invalidate: [['quotations'], ['opportunities']],
@@ -56,7 +58,8 @@ export default function QuotationDetailPage() {
           editable && can({ anyOf: [P.QuotationsUpdate, P.QuotationsCreate] }) && <Button key="submit" icon={<Upload className="h-4 w-4" />} onClick={() => setConfirm('submit')}>{t('quotations.submit')}</Button>,
           s === 'PENDING_APPROVAL' && can(P.QuotationsApprove) && <Button key="approve" variant="accent" icon={<Check className="h-4 w-4" />} onClick={() => setPrompt('approve')}>{t('quotations.approve')}</Button>,
           s === 'PENDING_APPROVAL' && can(P.QuotationsApprove) && <Button key="reject" variant="danger" icon={<X className="h-4 w-4" />} onClick={() => setPrompt('reject')}>{t('quotations.reject')}</Button>,
-          s === 'APPROVED' && can(P.QuotationsSend) && <Button key="send" icon={<Send className="h-4 w-4" />} onClick={() => setConfirm('send')}>{t('quotations.send')}</Button>,
+          SHAREABLE_QUOTATION_STATUSES.includes(s) && can(P.QuotationsSend) && <Button key="email" icon={<Mail className="h-4 w-4" />} onClick={() => setEmailOpen(true)}>{t('salesDocs.quotation.sendEmail')}</Button>,
+          s === 'APPROVED' && can(P.QuotationsSend) && <Button key="send" variant="secondary" icon={<Send className="h-4 w-4" />} onClick={() => setConfirm('send')}>{t('quotations.send')}</Button>,
           s === 'SENT' && can({ anyOf: [P.QuotationsSend, P.QuotationsUpdate] }) && <Button key="accept" variant="accent" icon={<ThumbsUp className="h-4 w-4" />} onClick={() => setConfirm('accept')}>{t('quotations.accept')}</Button>,
           s === 'SENT' && can({ anyOf: [P.QuotationsSend, P.QuotationsUpdate] }) && <Button key="decline" variant="secondary" icon={<ThumbsDown className="h-4 w-4" />} onClick={() => setConfirm('decline')}>{t('quotations.decline')}</Button>,
           ['APPROVED', 'SENT', 'REJECTED', 'DECLINED', 'EXPIRED'].includes(s) && can(P.QuotationsCreate) && <Button key="nv" variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setConfirm('new-version')}>{t('quotations.newVersion')}</Button>,
@@ -111,6 +114,7 @@ export default function QuotationDetailPage() {
                     { label: t('quotations.sentAt'), value: formatDateTime(x.sentAt) },
                   ]} />
                 </Card>
+                <QuotationTrackingCard quotation={x} />
                 <Card title={t('quotations.versions')}>
                   {(x.versions ?? []).length === 0 ? <p className="text-sm text-slate-500">—</p> : (
                     <ul className="space-y-2">
@@ -127,6 +131,7 @@ export default function QuotationDetailPage() {
               </div>
             </div>
             <ConfirmDialog open={!!confirm} onClose={() => setConfirm(null)} loading={act.isPending} message={confirm ? t(({ submit: 'quotations.submit', send: 'quotations.send', accept: 'quotations.accept', decline: 'quotations.decline', 'new-version': 'quotations.newVersion', approve: 'quotations.approve', reject: 'quotations.reject' } as const)[confirm]) + '?' : ''} onConfirm={() => confirm && act.mutate({ action: confirm })} />
+            <QuotationSendEmailDialog quotation={x} open={emailOpen} onClose={() => setEmailOpen(false)} />
             <PromptDialog open={!!prompt} onClose={() => setPrompt(null)} loading={act.isPending} danger={prompt === 'reject'} required={prompt === 'reject'}
               title={prompt === 'reject' ? t('quotations.reject') : t('quotations.approve')} label={t('quotations.approvalNote')} onSubmit={(note) => prompt && act.mutate({ action: prompt, note })} />
           </div>

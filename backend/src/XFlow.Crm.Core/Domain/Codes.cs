@@ -72,6 +72,7 @@ public static class EventTypes
         ContractDeploymentReady, MaintenanceExpiring, WarrantyExpiring, TaskOverdue, WebsiteEventReceived,
         "quotation.accepted", "quotation.declined", "quotation.version_created", "payment.rejected", "payment.bank_unmatched",
         "payment.refund_requested", "payment.refunded", "payment.refund_rejected", "contract.deployment_condition_lost", "contract.deployment_condition_restored",
+        "quotation.viewed", "contract.appendix_approved", "contract.esign_failed", "contract.payment_proof_submitted",
         "project.created", "project.status_changed", "project.approval_requested", "project.approval_responded", "project.accepted",
         "project.customer_commented", "project.data_submitted", "project.meeting_scheduled", "project.meeting_completed", "project.task_overdue",
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",

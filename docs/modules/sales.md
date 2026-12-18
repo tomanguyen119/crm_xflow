@@ -11,6 +11,9 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 | `Payments:BankWebhookSecret` | empty | HMAC secret shared with the bank connector. Empty ⇒ webhook answers `503 bank_webhook_not_configured`. |
 | `Sales:CompanyName`, `CompanyAddress`, `CompanyTaxCode`, `CompanyPhone`, `CompanyEmail` | empty | Seller block printed on quotation PDFs (falls back to "xFlow AI"). |
 | `Workers:Enabled` | `true` | Enables the hourly quotation-expiry worker. |
+| `Sales:QuotationLinkSecret` | empty | Key for signing public quotation links. Empty ⇒ derived from `Security:DataEncryptionKey` (≥ 16 chars, required). Changing it invalidates every link already sent. |
+| `ESign:CallbackSecret` | empty | HMAC secret of the e-signature status callback. Empty ⇒ callback answers `503 esign_callback_not_configured` and status is only refreshed manually. |
+| `Messaging:PublicBaseUrl` (or email provider setting `publicBaseUrl`) | empty | Public base URL used in quotation links and the e-sign callback URL. Empty ⇒ e-mailing / creating links → 422 `public_base_url_missing`. |
 
 ## Product catalog
 - `products` CRUD (`products.view` / `products.manage`), `features` is any JSON array/object, `licenseModel` defaults to `PERPETUAL`,
@@ -52,9 +55,7 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 - `PUT contracts/{id}` (DRAFT only, rowVersion) · `PUT contracts/{id}/payment-schedule` (until any non-rejected payment exists).
 - `POST contracts/{id}/renewal-quotation {months, validUntil?}` → DRAFT RENEWAL quotation, one MAINTENANCE line per licence line:
   `licence net (after discounts) × product.defaultMaintenanceRatePercent × months/12`, VAT copied from the licence line. 422 when a rate is missing.
-- e-signature: `Core.Sales.IESignProvider` (send document / get status). Default registration is `NotConfiguredESignProvider`
-  (`GET contracts/esign/status` → `{configured:false}`, `POST contracts/{id}/esign` → 422 `esign_not_configured`). A real eContract provider registers
-  its own `IESignProvider` before `AddSalesModule` (`TryAdd`).
+- e-signature: see "Sales documents" below (`ContractESignService`).
 
 ## Payments & receivables
 - `POST payments` (`payments.record`) → PENDING_CONFIRMATION, only on SIGNED/IN_PROGRESS/COMPLETED contracts; over-payment is rejected (422 `overpayment`)
@@ -111,6 +112,86 @@ Body `{transactionId, amount, currency?, transactionAt, description?, accountNum
   second project (the restore handler calls the idempotent project creation, then notifies the PMs).
 - Reporting: collected revenue = Σ(`Amount − RefundedAmount`) of CONFIRMED/REFUNDED payments; `sales.vReceivables` (recreated with every former column)
   adds `RefundedAmount`, `PaidAmount` is already net.
+
+## Sales documents (migration 0980, `Infrastructure/Sales/{QuotationShare,ContractESign,ContractAppendix,PaymentProof,BankStatement}Service.cs`)
+Controllers: `Api/Controllers/Sales/SalesDocumentsControllers.cs`. Core helpers (token, statement parser, match scorer): `Core/Sales/SalesDocuments.cs`.
+UI: `frontend/src/components/salesDocs/**`, `pages/payments/BankTransactionsPage.tsx` (i18n namespace `salesDocs`).
+
+### Quotation e-mail and view tracking
+- `GET quotations/email-templates` (`quotations.send`): active EMAIL/TRANSACTIONAL templates whose code starts with `QUOTATION` (seeded `QUOTATION_SEND`
+  vi + en, editable in Messaging › Templates; placeholders `contactName customerName companyName quotationCode quotationTitle totalAmount validUntil
+  message viewUrl linkExpiresAt senderName`).
+- `POST quotations/{id}/email` `{contactIds[1..20], templateCode, language vi|en, subject?, message?, attachPdf=true, linkValidDays=30 (1–180)}`:
+  only APPROVED/SENT/ACCEPTED, not past `ValidUntil` (422 `quotation_not_shareable` / `quotation_expired`); contacts must belong to the quotation's
+  customer and have an email (400). One message per contact through `IMessageDispatcher` (template render, consent/suppression rules, delivery log,
+  `SendOptions.Attachments` = the PDF rendered once); each contact gets its own signed link (revoked automatically when the message is not SENT).
+  Rows in `sales.QuotationEmails`; audit `QUOTATION_EMAILED`. When at least one email is SENT and the quotation is APPROVED it goes through the normal
+  `send` (→ SENT, opportunity QUOTE_SENT, `quotation.sent`).
+- `POST quotations/{id}/links {validDays, language, contactId?}` → `{id, url, expiresAt}` (manual link to paste elsewhere); `POST quotations/{id}/links/{linkId}/revoke`.
+- Public, anonymous: `GET /api/public/quotations/view?t=` (server-rendered HTML in the link's language: items, totals, payment terms, notes,
+  PDF button; notice when the quotation is no longer current) and `GET /api/public/quotations/pdf?t=`. Token =
+  `b64url("{linkId}.{expUnix}.{nonce}").b64url(HMAC-SHA256)`; the signature, the expiry in the token and in the row, the nonce hash and revocation
+  are all checked (400 invalid, 410 expired/revoked). Each open inserts `sales.QuotationViews` (time, `IpHash` = HMAC of the IP – the address is never
+  stored –, user agent, kind VIEW|PDF). The first VIEW of a quotation (serialised by an update lock) publishes **`quotation.viewed`** and notifies
+  the owner (`QUOTATION_VIEWED`).
+- `GET quotations/{id}/tracking` (data scope) → `viewCount, pdfDownloadCount, firstViewedAt, lastViewedAt, links[], emails[], recentViews[]`.
+  UI: "Gửi email" button and tracking card on the quotation page.
+
+### Contract e-signature (`IESignProvider`)
+- No provider is bundled: the default `NotConfiguredESignProvider` makes `GET contracts/esign/status` return `configured:false` plus the list of
+  required settings, and every action answers 422 `esign_not_configured`. Nothing is simulated. To go live, implement `IESignProvider` for the chosen
+  vendor (VNPT eContract / Viettel CA (vContract) / FPT.eSign / MISA AMIS WeSign…) and register it before `AddSalesModule`. **Credentials to obtain from
+  the vendor**: API base URL, client id + client secret (or API key), account / organisation code, the company signing certificate (HSM / remote
+  signing account or USB token serial) for the COMPANY signature, and a webhook registration pointing to `{PublicBaseUrl}/api/integration/v1/esign/callback`
+  with `ESign:CallbackSecret` (or the vendor's own signature scheme, adapted in the provider).
+- `POST contracts/{id}/esign` (`contracts.sign`) `{fileId, signers[{fullName,email,phone?,role CUSTOMER|COMPANY}]}`: contract PENDING_SIGNATURE; the file
+  must be a PDF attached to this contract whose scan is CLEAN/SKIPPED (422 `file_not_clean`); 1–10 signers with at least one of each role; one open
+  request at a time (422 `esign_request_open`); provider exceptions → 422 `esign_provider_error`. Row in `sales.ContractESignRequests`, audit
+  `CONTRACT_ESIGN_REQUESTED`.
+- Status updates: `POST contracts/{id}/esign/{requestId}/refresh` or the HMAC callback `POST /api/integration/v1/esign/callback {documentId}`
+  (`X-Timestamp`/`X-Signature` as the bank webhook). The status is **always re-read from the provider** (callback body is not trusted). SIGNED → the
+  contract is signed through `ContractService.SignAsync` (same rules/events as manual signing, signer names from the request); DECLINED/EXPIRED/
+  CANCELLED/FAILED → event **`contract.esign_failed`** + notification to the owner and requester. Manual "Xác nhận ký" remains available.
+
+### Contract appendices
+- `GET|POST contracts/{id}/appendices`, `GET|PUT contract-appendices/{id}` (rowVersion), `POST contract-appendices/{id}/submit|cancel`
+  (`contracts.update`), `approve|reject` (`contracts.approve`, approver ≠ creator/submitter → 403 `separation_of_duties`; reject/cancel need a note).
+- Fields: number (unique per contract, 409), title, effective date, reason, items `{itemDescription, oldValue?, newValue, amountDelta}` (1–50),
+  `ValueDelta` = Σ amountDelta. Only on SIGNED/IN_PROGRESS/COMPLETED contracts (422 `contract_not_active`); editable in DRAFT/REJECTED
+  (422 `appendix_not_editable`, editing returns to DRAFT). Approval publishes **`contract.appendix_approved`** and notifies the creator.
+  An appendix is the legal record only: contract totals and the payment schedule are not changed. Files: entity `CONTRACT_APPENDIX` (staff only).
+
+### Payment proofs (customer transfer receipts)
+- Portal: `POST /api/v1/portal/payment-proofs` (multipart `paymentScheduleId, amount, paidAt?, referenceNo?, note?, files[1..5]`, `portal.access`):
+  only the customer's own open installment (another customer's → 404; 422 `installment_not_open` / `overpayment`); files go through `FileService`
+  (entity `PAYMENT_PROOF`, virus-scanned, infected files refused; any failure removes the proof). Publishes **`contract.payment_proof_submitted`**
+  and notifies the contract owner. `GET /api/v1/portal/payment-proofs` = own proofs.
+- Staff: `GET payment-proofs?contractId&status&paymentId` (`payments.view`, contract data scope), `POST payment-proofs/{id}/record`
+  `{amount?, method?, paymentScheduleId?, note?}` (`payments.record`) records a **PENDING_CONFIRMATION** payment through `PaymentService` (a different
+  person confirms – unchanged separation of duties); `POST payment-proofs/{id}/reject {note}` (reason shown to the customer).
+- Staff can also attach receipts / payment orders directly to a payment (FilesPanel entity `PAYMENT` on the payment page).
+
+### Bank statements and matching
+- `POST payments/bank-statements/preview` (multipart `file`, .csv/.xlsx ≤ 10 MB, ≤ 5,000 rows) → headers, 10 sample rows, suggested mapping
+  (vi/en header aliases), date formats. `POST payments/bank-statements/import` (multipart `file`, `mapping` JSON
+  `{transactionAt, amount | credit[, debit], description?, referenceNo?, transactionId?, accountNumber?, dateFormat?, currency?}` – 0-based column
+  indexes, `accountNumber?`). Credits only (debits counted as skipped); dates are Vietnam local time; amounts in vi/intl formats. Rows become
+  `sales.BankTransactions` (Source `IMPORT`, UNMATCHED, `ImportId`); the external id is `IMP-{transactionId}` or a hash of
+  date|amount|description|reference|account, so re-importing a statement only reports duplicates. History in `sales.BankStatementImports`
+  (`GET payments/bank-statements`), audit `BANK_STATEMENT_IMPORTED`. All four endpoints need `payments.record`.
+- Imported lines **never confirm money** (an uploaded file is not a verified source): `GET payments/bank-transactions/{id}/suggestions` ranks open
+  installments in scope with the same currency (remaining amount 40, installment amount 25, contract code/number in text 40, tax code 25, customer
+  name 15, due date ±15 days 10); `POST payments/bank-transactions/{id}/match` creates a PENDING_CONFIRMATION payment with Source `BANK_IMPORT`
+  (webhook lines keep `BANK_WEBHOOK`), confirmed by another person. `GET payments/bank-transactions?source=IMPORT|WEBHOOK`.
+- UI: Payments › "Giao dịch ngân hàng" tab (`/payments/bank-transactions`): filters, import wizard with column mapping, match dialog with suggestions, ignore.
+
+### Events added to `EventTypes.Triggerable` / AutomationCatalog
+`quotation.viewed` (QUOTATION), `contract.appendix_approved`, `contract.esign_failed`, `contract.payment_proof_submitted` (CONTRACT).
+
+## Migration 0980 (`0980_Sales_Documents.sql`)
+Tables `sales.QuotationShareLinks`, `sales.QuotationViews`, `sales.QuotationEmails`, `sales.ContractESignRequests`, `sales.ContractAppendices`,
+`sales.ContractAppendixItems`, `sales.PaymentProofs`, `sales.BankStatementImports`; `sales.BankTransactions.Source` (WEBHOOK|IMPORT) + `ImportId`;
+payment source `BANK_IMPORT`; seed templates `QUOTATION_SEND` (vi, en).
 
 ## Additional events (`Core/Sales/SalesEvents.cs`)
 `quotation.accepted`, `quotation.declined`, `quotation.version_created`, `payment.rejected`, `payment.bank_unmatched` (not yet in `EventTypes.Triggerable`).
