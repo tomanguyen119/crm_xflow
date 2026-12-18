@@ -92,7 +92,9 @@ public sealed class MessagingProvidersController : ControllerBase
     [HttpGet, HasPermission(Permissions.MessagingManage)]
     public Task<IReadOnlyList<object>> List(CancellationToken ct) => _svc.ListProvidersAsync(ct);
 
-    /// <summary>Saves settings. Secrets left empty or "********" keep their stored value. ai/webhook also need settings.manage.</summary>
+    /// <summary>Saves settings. Secrets left empty or "********" keep their stored value. ai/webhook, and any change of an endpoint
+    /// field (Zalo/SMS apiUrl, SMTP host/port, AI baseUrl), also need settings.manage (403 endpoint_change_forbidden).
+    /// Changing an endpoint field clears the provider's stored secrets unless new values are sent in the same request.</summary>
     [HttpPut("{channel}"), HasPermission(Permissions.MessagingManage)]
     public Task<object> Save(string channel, [FromBody] Dictionary<string, string?> settings, CancellationToken ct)
     {

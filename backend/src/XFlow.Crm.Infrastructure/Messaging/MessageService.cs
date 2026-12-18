@@ -17,6 +17,8 @@ public sealed class MessagingOptions
 {
     public int MarketingCapPerWeek { get; set; } = 3;
     public string? PublicBaseUrl { get; set; }
+    /// <summary>Allow the SMTP host to resolve to a private / loopback address (on-premise mail relay). Default false: only public hosts.</summary>
+    public bool AllowPrivateSmtpHosts { get; set; }
 }
 
 /// <summary>HMAC key for unsubscribe links (Messaging:UnsubscribeSecret, or derived from Security:DataEncryptionKey).</summary>

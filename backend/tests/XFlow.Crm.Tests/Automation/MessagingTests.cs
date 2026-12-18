@@ -222,10 +222,10 @@ public class RealProviderTests : IClassFixture<CrmApiFactory>
 }
 
 /// <summary>Real SmtpEmailProvider (MailKit) against an in-process SMTP server; own database because it configures messaging.email.</summary>
-public class SmtpProviderTests : IClassFixture<CrmApiFactory>
+public class SmtpProviderTests : IClassFixture<OnPremSmtpFactory>
 {
-    private readonly CrmApiFactory _f;
-    public SmtpProviderTests(CrmApiFactory f) => _f = f;
+    private readonly OnPremSmtpFactory _f;
+    public SmtpProviderTests(OnPremSmtpFactory f) => _f = f;
 
     [Fact]
     public async Task Smtp_provider_delivers_through_mailkit_with_headers()
@@ -244,12 +244,19 @@ public class SmtpProviderTests : IClassFixture<CrmApiFactory>
         server.Messages[0].Should().Contain("RCPT TO:<ops@kh.vn>").And.Contain("Subject:");
 
         await using var scope = _f.Services.CreateAsyncScope();
-        var provider = new SmtpEmailProvider(scope.ServiceProvider.GetRequiredService<IProviderSettingsStore>());
+        var provider = new SmtpEmailProvider(scope.ServiceProvider.GetRequiredService<IProviderSettingsStore>(),
+            new MessagingOptions { AllowPrivateSmtpHosts = true }, Microsoft.Extensions.Logging.Abstractions.NullLogger<SmtpEmailProvider>.Instance);
         await provider.SendAsync(new EmailEnvelope("kh@kh.vn", "Khách", "Chào", "<p>Xin chào</p>",
             new Dictionary<string, string> { ["List-Unsubscribe"] = "<https://crm/u?token=abc>" }));
         server.Messages.Should().HaveCount(2);
         server.Messages[1].Should().Contain("List-Unsubscribe: <https://crm/u?token=abc>");
     }
+}
+
+/// <summary>On-premise deployment whose SMTP relay is on a private address (the in-process server listens on loopback).</summary>
+public sealed class OnPremSmtpFactory : CrmApiFactory
+{
+    protected override IDictionary<string, string?> ExtraSettings => new Dictionary<string, string?> { ["Messaging:AllowPrivateSmtpHosts"] = "true" };
 }
 
 /// <summary>Minimal in-process SMTP server (EHLO/MAIL/RCPT/DATA/QUIT) capturing the transcript of each message.</summary>

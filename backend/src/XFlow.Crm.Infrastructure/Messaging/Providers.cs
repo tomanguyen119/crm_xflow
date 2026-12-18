@@ -2,16 +2,25 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using Microsoft.Extensions.Logging;
 using MimeKit;
 using XFlow.Crm.Core.Messaging;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Messaging;
 
-/// <summary>SMTP via MailKit. Settings: core.Settings key messaging.email (password encrypted).</summary>
+/// <summary>SMTP via MailKit. Settings: core.Settings key messaging.email (password encrypted).
+/// The host must resolve to a public address (checked when connecting) unless Messaging:AllowPrivateSmtpHosts is true
+/// (on-premise relay). Error messages never contain the server's response text; details go to the server log.</summary>
 public sealed class SmtpEmailProvider : IEmailProvider
 {
     private readonly IProviderSettingsStore _settings;
-    public SmtpEmailProvider(IProviderSettingsStore settings) => _settings = settings;
+    private readonly MessagingOptions _options;
+    private readonly ILogger<SmtpEmailProvider> _log;
+    public SmtpEmailProvider(IProviderSettingsStore settings, MessagingOptions options, ILogger<SmtpEmailProvider> log)
+    {
+        _settings = settings; _options = options; _log = log;
+    }
 
     public async Task<ProviderSendResult> SendAsync(EmailEnvelope email, CancellationToken ct = default)
     {
@@ -31,10 +40,24 @@ public sealed class SmtpEmailProvider : IEmailProvider
             "NONE" => SecureSocketOptions.None, "SSL" => SecureSocketOptions.SslOnConnect,
             "STARTTLS" => SecureSocketOptions.StartTls, _ => SecureSocketOptions.Auto
         };
+        var host = s["host"]!.Trim();
+        var port = int.Parse(s["port"]!);
         using var client = new SmtpClient { Timeout = 30_000 };
         try
         {
-            await client.ConnectAsync(s["host"]!, int.Parse(s["port"]!), security, ct);
+            if (_options.AllowPrivateSmtpHosts) await client.ConnectAsync(host, port, security, ct);
+            else
+            {
+                var addresses = await PublicNetworkGuard.ResolvePublicAsync(host, ct);
+                if (addresses is null)
+                {
+                    _log.LogWarning("SMTP host {Host} does not resolve to a public address; connection refused", host);
+                    throw new ProviderNotConfiguredException(
+                        "SMTP host does not resolve to a public address (set Messaging:AllowPrivateSmtpHosts=true for an on-premise relay)");
+                }
+                var socket = await PublicNetworkGuard.ConnectAsync(addresses, port, ct);
+                await client.ConnectAsync(socket, host, port, security, ct);
+            }
             if (!string.IsNullOrWhiteSpace(s["username"])) await client.AuthenticateAsync(s["username"]!, s["password"] ?? "", ct);
             var response = await client.SendAsync(new MailKit.SendRequest(msg), ct);
             await client.DisconnectAsync(true, ct);
@@ -44,11 +67,13 @@ public sealed class SmtpEmailProvider : IEmailProvider
         catch (SmtpCommandException ex) when (ex.ErrorCode is SmtpErrorCode.RecipientNotAccepted or SmtpErrorCode.SenderNotAccepted
                                               || (int)ex.StatusCode >= 500)
         {
-            throw new ProviderRejectedException($"SMTP rejected the message: {ex.StatusCode} {ex.Message}");
+            _log.LogWarning(ex, "SMTP server {Host} rejected the message: {StatusCode} {Response}", host, ex.StatusCode, ex.Message);
+            throw new ProviderRejectedException($"SMTP rejected the message (status {(int)ex.StatusCode})");
         }
         catch (AuthenticationException ex)
         {
-            throw new ProviderRejectedException("SMTP authentication failed: " + ex.Message);
+            _log.LogWarning(ex, "SMTP authentication failed on {Host}", host);
+            throw new ProviderRejectedException("SMTP authentication failed");
         }
     }
 
@@ -70,7 +95,11 @@ public sealed class ZaloZnsProvider : IZaloProvider
     public const string HttpClientName = "zalo-zns";
     private readonly IProviderSettingsStore _settings;
     private readonly IHttpClientFactory _http;
-    public ZaloZnsProvider(IProviderSettingsStore settings, IHttpClientFactory http) { _settings = settings; _http = http; }
+    private readonly ILogger<ZaloZnsProvider> _log;
+    public ZaloZnsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<ZaloZnsProvider> log)
+    {
+        _settings = settings; _http = http; _log = log;
+    }
 
     public async Task<ProviderSendResult> SendAsync(ZaloEnvelope m, CancellationToken ct = default)
     {
@@ -83,12 +112,28 @@ public sealed class ZaloZnsProvider : IZaloProvider
         req.Headers.Add("access_token", s["accessToken"]);
         using var res = await _http.CreateClient(HttpClientName).SendAsync(req, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) throw new HttpRequestException($"Zalo ZNS HTTP {(int)res.StatusCode}: {Trim(body)}");
-        using var doc = JsonDocument.Parse(body);
-        var root = doc.RootElement;
+        if (!res.IsSuccessStatusCode)
+        {
+            _log.LogWarning("Zalo ZNS HTTP {Status} from {Host}: {Body}", (int)res.StatusCode, req.RequestUri?.Host, Trim(body));
+            throw new HttpRequestException($"Zalo ZNS HTTP {(int)res.StatusCode}", null, res.StatusCode);
+        }
+        JsonElement root;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            root = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            _log.LogWarning("Zalo ZNS returned a non-JSON response from {Host}: {Body}", req.RequestUri?.Host, Trim(body));
+            throw new ProviderRejectedException("Zalo ZNS returned an unexpected response");
+        }
         var error = root.TryGetProperty("error", out var e) && e.TryGetInt32(out var code) ? code : -1;
         if (error != 0)
-            throw new ProviderRejectedException($"Zalo ZNS error {error}: {(root.TryGetProperty("message", out var msg) ? msg.GetString() : Trim(body))}");
+        {
+            _log.LogWarning("Zalo ZNS error {Error}: {Message}", error, root.TryGetProperty("message", out var msg) ? msg.ToString() : Trim(body));
+            throw new ProviderRejectedException($"Zalo ZNS error {error}");
+        }
         var msgId = root.TryGetProperty("data", out var data) && data.TryGetProperty("msg_id", out var id) ? id.GetString() : null;
         return new ProviderSendResult("ZALO_ZNS", msgId);
     }
@@ -105,7 +150,11 @@ public sealed class EsmsSmsProvider : ISmsProvider
     public const string HttpClientName = "esms";
     private readonly IProviderSettingsStore _settings;
     private readonly IHttpClientFactory _http;
-    public EsmsSmsProvider(IProviderSettingsStore settings, IHttpClientFactory http) { _settings = settings; _http = http; }
+    private readonly ILogger<EsmsSmsProvider> _log;
+    public EsmsSmsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<EsmsSmsProvider> log)
+    {
+        _settings = settings; _http = http; _log = log;
+    }
 
     public async Task<int?> GetDailyLimitAsync(CancellationToken ct = default)
     {
@@ -125,12 +174,28 @@ public sealed class EsmsSmsProvider : ISmsProvider
         };
         using var res = await _http.CreateClient(HttpClientName).PostAsJsonAsync(s["apiUrl"], payload, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
-        if (!res.IsSuccessStatusCode) throw new HttpRequestException($"eSMS HTTP {(int)res.StatusCode}");
-        using var doc = JsonDocument.Parse(body);
-        var root = doc.RootElement;
+        if (!res.IsSuccessStatusCode)
+        {
+            _log.LogWarning("eSMS HTTP {Status}: {Body}", (int)res.StatusCode, body.Length > 500 ? body[..500] : body);
+            throw new HttpRequestException($"eSMS HTTP {(int)res.StatusCode}", null, res.StatusCode);
+        }
+        JsonElement root;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            root = doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            _log.LogWarning("eSMS returned a non-JSON response: {Body}", body.Length > 500 ? body[..500] : body);
+            throw new ProviderRejectedException("eSMS returned an unexpected response");
+        }
         var code = root.TryGetProperty("CodeResult", out var c) ? (c.ValueKind == JsonValueKind.String ? c.GetString() : c.GetRawText()) : null;
         if (code != "100")
-            throw new ProviderRejectedException($"eSMS error {code}: {(root.TryGetProperty("ErrorMessage", out var em) ? em.GetString() : "unknown")}");
+        {
+            _log.LogWarning("eSMS error {Code}: {Message}", code, root.TryGetProperty("ErrorMessage", out var em) ? em.ToString() : "unknown");
+            throw new ProviderRejectedException($"eSMS error {(code is { Length: <= 20 } ? code : "unknown")}");
+        }
         return new ProviderSendResult("ESMS", root.TryGetProperty("SMSID", out var id) ? id.GetString() : null);
     }
 }

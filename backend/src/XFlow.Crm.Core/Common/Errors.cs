@@ -30,6 +30,8 @@ public sealed class ConflictException : AppException
 public sealed class ForbiddenException : AppException
 {
     public ForbiddenException(string message = "You do not have permission to perform this action.") : base("forbidden", message) { }
+    /// <summary>403 with a specific stable code (e.g. target_has_more_permissions) so clients can explain the refusal.</summary>
+    public ForbiddenException(string code, string message) : base(code, message) { }
 }
 
 public sealed class BusinessRuleException : AppException

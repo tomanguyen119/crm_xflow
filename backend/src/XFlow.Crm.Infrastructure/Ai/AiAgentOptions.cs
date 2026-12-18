@@ -93,7 +93,7 @@ public sealed class AgentPolicyStore
         if (input.DigestEnabled is { } d) values["digestEnabled"] = d ? "true" : "false";
         if (input.DailyTokenBudgetOrg is { } o) values["dailyTokenBudgetOrg"] = o.ToString(CultureInfo.InvariantCulture);
         if (grounding is not null) values["groundingMode"] = grounding;
-        if (values.Count > 0) await _settings.SaveAsync(Schema, values, ct);
+        if (values.Count > 0) await _settings.SaveAsync(Schema, values, canChangeEndpoints: false, ct); // policy schema has no endpoint fields
         return await GetAsync(ct);
     }
 

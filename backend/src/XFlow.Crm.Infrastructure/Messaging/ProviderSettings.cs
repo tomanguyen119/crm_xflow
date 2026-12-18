@@ -6,7 +6,9 @@ using XFlow.Crm.Infrastructure.Data;
 
 namespace XFlow.Crm.Infrastructure.Messaging;
 
-public sealed record ProviderField(string Name, bool Secret, bool Required, string? Default = null);
+/// <param name="Endpoint">The field decides where the provider's secrets are sent (URL, host, port). Changing it requires
+/// settings.manage and clears the stored secrets of the provider unless new ones are supplied in the same request.</param>
+public sealed record ProviderField(string Name, bool Secret, bool Required, string? Default = null, bool Endpoint = false);
 
 /// <summary>Schema of a provider settings group stored as one core.Settings row (secrets encrypted with ISecretProtector).</summary>
 public sealed record ProviderSchema(string Channel, string SettingsKey, string Provider, IReadOnlyList<ProviderField> Fields)
@@ -20,23 +22,23 @@ public static class ProviderSchemas
     public const string Mask = "********";
     public static readonly ProviderSchema Email = new("EMAIL", "messaging.email", "SMTP", new ProviderField[]
     {
-        new("host", false, true), new("port", false, true, "587"), new("security", false, false, "AUTO"),
+        new("host", false, true, Endpoint: true), new("port", false, true, "587", Endpoint: true), new("security", false, false, "AUTO"),
         new("username", false, false), new("password", true, false), new("fromEmail", false, true), new("fromName", false, false, "xFlow AI"),
         new("replyTo", false, false), new("publicBaseUrl", false, false),
     });
     public static readonly ProviderSchema Zalo = new("ZALO", "messaging.zalo", "ZALO_ZNS", new ProviderField[]
     {
-        new("accessToken", true, true), new("apiUrl", false, false, "https://business.openapi.zalo.me/message/template"), new("oaName", false, false),
+        new("accessToken", true, true), new("apiUrl", false, false, "https://business.openapi.zalo.me/message/template", Endpoint: true), new("oaName", false, false),
     });
     public static readonly ProviderSchema Sms = new("SMS", "messaging.sms", "ESMS", new ProviderField[]
     {
         new("apiKey", true, true), new("secretKey", true, true), new("brandname", false, true), new("smsType", false, false, "2"),
         new("dailyLimit", false, false, "500"),
-        new("apiUrl", false, false, "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/"),
+        new("apiUrl", false, false, "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/", Endpoint: true),
     });
     public static readonly ProviderSchema Ai = new("AI", "ai", "ANTHROPIC", new ProviderField[]
     {
-        new("apiKey", true, true), new("model", false, false, "claude-sonnet-5-5"), new("baseUrl", false, false, "https://api.anthropic.com"),
+        new("apiKey", true, true), new("model", false, false, "claude-sonnet-5-5"), new("baseUrl", false, false, "https://api.anthropic.com", Endpoint: true),
         new("maxTokens", false, false, "1024"), new("fallbacks", false, false, "default"), new("timeoutSeconds", false, false, "60"),
     });
     public static readonly ProviderSchema Webhook = new("WEBHOOK", "automation.webhook", "HMAC_SHA256", new ProviderField[]
@@ -56,9 +58,13 @@ public interface IProviderSettingsStore
     Task<IReadOnlyDictionary<string, string?>> GetAsync(ProviderSchema schema, CancellationToken ct = default);
     /// <summary>Settings for display: secrets replaced by a mask, plus "configured".</summary>
     Task<object> GetMaskedAsync(ProviderSchema schema, CancellationToken ct = default);
-    /// <summary>Merges values; a secret left empty or equal to the mask keeps its stored value.</summary>
-    Task SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, CancellationToken ct = default);
+    /// <summary>Merges values; a secret left empty or equal to the mask keeps its stored value – unless an endpoint field changes:
+    /// then every secret not re-entered in the same request is cleared, so a stored secret is never sent to a new destination.
+    /// Changing an endpoint field without <paramref name="canChangeEndpoints"/> throws 403 endpoint_change_forbidden.</summary>
+    Task<ProviderSaveResult> SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, bool canChangeEndpoints, CancellationToken ct = default);
 }
+
+public sealed record ProviderSaveResult(IReadOnlyList<string> ChangedFields, IReadOnlyList<string> ChangedEndpoints, IReadOnlyList<string> ClearedSecrets);
 
 public sealed class ProviderSettingsStore : IProviderSettingsStore
 {
@@ -120,7 +126,8 @@ public sealed class ProviderSettingsStore : IProviderSettingsStore
         };
     }
 
-    public async Task SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, CancellationToken ct = default)
+    public async Task<ProviderSaveResult> SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, bool canChangeEndpoints,
+        CancellationToken ct = default)
     {
         var unknown = values.Keys.Where(k => schema.Fields.All(f => !string.Equals(f.Name, k, StringComparison.OrdinalIgnoreCase))).ToList();
         if (unknown.Count > 0) throw ValidationException.For("settings", $"Unknown settings: {string.Join(", ", unknown)}");
@@ -131,20 +138,34 @@ public sealed class ProviderSettingsStore : IProviderSettingsStore
         var currentJson = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = schema.SettingsKey }, tx, cancellationToken: ct));
         var current = Parse(currentJson);
+
+        // endpoint fields compared by effective value (an omitted value means the default)
+        var endpointChanges = new Dictionary<string, object?>();
+        foreach (var f in schema.Fields.Where(f => f.Endpoint))
+        {
+            if (!TryGet(values, f.Name, out var nv)) continue;
+            var before = Effective(f, current.GetValueOrDefault(f.Name));
+            var after = Effective(f, nv);
+            if (!string.Equals(before, after, StringComparison.Ordinal)) endpointChanges[f.Name] = new { from = before, to = after };
+        }
+        if (endpointChanges.Count > 0 && !canChangeEndpoints)
+            throw new ForbiddenException("endpoint_change_forbidden",
+                "Thay đổi địa chỉ máy chủ của nhà cung cấp cần quyền settings.manage / Changing a provider endpoint requires settings.manage: " +
+                string.Join(", ", endpointChanges.Keys));
+
         var merged = new Dictionary<string, string?>();
         var changed = new List<string>();
+        var cleared = new List<string>();
         foreach (var f in schema.Fields)
         {
             var hasNew = TryGet(values, f.Name, out var nv);
             string? stored = current.GetValueOrDefault(f.Name);
-            if (hasNew)
+            if (f.Secret)
             {
-                if (f.Secret)
-                {
-                    if (!string.IsNullOrEmpty(nv) && nv != ProviderSchemas.Mask) { stored = EncPrefix + _protector.Protect(nv); changed.Add(f.Name); }
-                }
-                else if (nv != stored) { stored = string.IsNullOrWhiteSpace(nv) ? null : nv.Trim(); changed.Add(f.Name); }
+                if (hasNew && !string.IsNullOrEmpty(nv) && nv != ProviderSchemas.Mask) { stored = EncPrefix + _protector.Protect(nv); changed.Add(f.Name); }
+                else if (endpointChanges.Count > 0 && !string.IsNullOrEmpty(stored)) { stored = null; changed.Add(f.Name); cleared.Add(f.Name); }
             }
+            else if (hasNew && nv != stored) { stored = string.IsNullOrWhiteSpace(nv) ? null : nv.Trim(); changed.Add(f.Name); }
             merged[f.Name] = stored;
         }
         var json = JsonSerializer.Serialize(merged);
@@ -154,8 +175,14 @@ WHEN MATCHED THEN UPDATE SET ValueJson=@json, IsSecret=1, UpdatedAt=SYSUTCDATETI
 WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 1, @uid);",
             new { k = schema.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, null, new { key = schema.SettingsKey, changedFields = changed }, ct);
+        if (endpointChanges.Count > 0)
+            await _audit.WriteAsync(conn, tx, "provider.endpoint_changed", "SETTINGS", null, null,
+                new { key = schema.SettingsKey, endpoints = endpointChanges, clearedSecrets = cleared }, ct);
         await tx.CommitAsync(ct);
+        return new ProviderSaveResult(changed, endpointChanges.Keys.ToList(), cleared);
     }
+
+    private static string? Effective(ProviderField f, string? v) => string.IsNullOrWhiteSpace(v) ? f.Default : v.Trim();
 
     private static bool TryGet(IReadOnlyDictionary<string, string?> d, string key, out string? v)
     {

@@ -53,8 +53,8 @@ public sealed class AnthropicTextGenerator : IAiTextGenerator
         var json = await res.Content.ReadAsStringAsync(cts.Token);
         if (!res.IsSuccessStatusCode)
         {
-            var msg = TryError(json) ?? json[..Math.Min(json.Length, 300)];
-            throw new HttpRequestException($"Anthropic API {(int)res.StatusCode}: {msg}");
+            var msg = TryError(json) ?? "unexpected response";
+            throw new HttpRequestException($"Anthropic API {(int)res.StatusCode}: {msg}", null, res.StatusCode);
         }
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;

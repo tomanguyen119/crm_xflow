@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Dapper;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
 using XFlow.Crm.Core.Automation;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
@@ -73,12 +74,13 @@ public sealed class MessagingAdminService
     private readonly EntityContextLoader _loader;
     private readonly UnsubscribeKey _unsubKey;
     private readonly Ai.AiUsageLedger? _aiUsage;
+    private readonly ILogger<MessagingAdminService> _log;
 
     public MessagingAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IProviderSettingsStore settings, IEmailProvider email,
         IZaloProvider zalo, ISmsProvider sms, IAiTextGenerator ai, EntityContextLoader loader, UnsubscribeKey unsubKey,
-        Ai.AiUsageLedger? aiUsage = null)
+        ILogger<MessagingAdminService> log, Ai.AiUsageLedger? aiUsage = null)
     {
-        _aiUsage = aiUsage;
+        _aiUsage = aiUsage; _log = log;
         _db = db; _audit = audit; _user = user; _settings = settings; _email = email; _zalo = zalo; _sms = sms; _ai = ai; _loader = loader; _unsubKey = unsubKey;
     }
 
@@ -318,11 +320,31 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
     public static ProviderSchema SchemaOf(string channel) =>
         ProviderSchemas.ForChannel(channel) ?? throw new NotFoundException("Provider channel", channel);
 
+    /// <summary>Saves provider settings. Endpoint fields (URL/host/port) need settings.manage; changing one clears the provider's
+    /// stored secrets unless they are re-entered in the same request (see <see cref="IProviderSettingsStore.SaveAsync"/>).</summary>
     public async Task<object> SaveProviderAsync(string channel, Dictionary<string, string?> values, CancellationToken ct)
     {
         var schema = SchemaOf(channel);
-        await _settings.SaveAsync(schema, values, ct);
+        var r = await _settings.SaveAsync(schema, values, _user.Has(Permissions.SettingsManage), ct);
+        if (r.ChangedEndpoints.Count > 0)
+            _log.LogWarning("Provider {Channel} endpoint changed by user {UserId}: {Fields}; secrets cleared: {Cleared}",
+                schema.Channel, _user.UserId, string.Join(",", r.ChangedEndpoints), string.Join(",", r.ClearedSecrets));
         return await _settings.GetMaskedAsync(schema, ct);
+    }
+
+    /// <summary>Error text returned to the client for a failed provider test: status code and a generic message only.
+    /// Remote response bodies and server banners are never echoed (SSRF read-back); details are logged server-side.</summary>
+    private string SafeTestError(ProviderSchema schema, Exception ex)
+    {
+        _log.LogWarning(ex, "Provider test for {Channel} failed (user {UserId})", schema.Channel, _user.UserId);
+        return ex switch
+        {
+            HttpRequestException { StatusCode: { } status } => $"Nhà cung cấp trả về HTTP {(int)status} / Provider returned HTTP {(int)status}. Chi tiết trong log máy chủ / See the server log.",
+            HttpRequestException => "Không kết nối được tới nhà cung cấp / Could not reach the provider endpoint. Chi tiết trong log máy chủ / See the server log.",
+            ProviderRejectedException => $"Nhà cung cấp từ chối tin nhắn / Provider rejected the message ({ex.Message}).",
+            TaskCanceledException => "Hết thời gian chờ nhà cung cấp / Provider request timed out.",
+            _ => "Kiểm tra nhà cung cấp thất bại / Provider test failed. Chi tiết trong log máy chủ / See the server log."
+        };
     }
 
     /// <summary>Synchronous provider check requested by an administrator (sends one real test message and logs it).</summary>
@@ -341,7 +363,7 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
             }
             catch (AiNotConfiguredException ex) { return new ProviderTestResult(DeliveryStatuses.Blocked, "ANTHROPIC", null, ex.Message, null); }
             catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
-            { return new ProviderTestResult(DeliveryStatuses.Failed, "ANTHROPIC", null, ex.Message, null); }
+            { return new ProviderTestResult(DeliveryStatuses.Failed, "ANTHROPIC", null, SafeTestError(schema, ex), null); }
         }
         var recipient = RecipientNormalizer.Normalize(schema.Channel, input.Recipient) ?? throw ValidationException.For("recipient", "Invalid recipient");
         const string subject = "xFlow AI CRM - kiểm tra kênh gửi";
@@ -366,7 +388,8 @@ OUTPUT INSERTED.Id VALUES (@ch, 'TRANSACTIONAL', @recipient, @subject, @body, 'Q
             result = new ProviderTestResult(DeliveryStatuses.Sent, r.Provider, r.ProviderMessageId, null, logId);
         }
         catch (ProviderNotConfiguredException ex) { result = new ProviderTestResult(DeliveryStatuses.Blocked, schema.Provider, null, ex.Message, logId); }
-        catch (Exception ex) when (ex is not OperationCanceledException) { result = new ProviderTestResult(DeliveryStatuses.Failed, schema.Provider, null, ex.Message, logId); }
+        catch (Exception ex) when (ex is not OperationCanceledException || ex is TaskCanceledException && !ct.IsCancellationRequested)
+        { result = new ProviderTestResult(DeliveryStatuses.Failed, schema.Provider, null, SafeTestError(schema, ex), logId); }
         await conn.ExecuteAsync(new CommandDefinition(@"UPDATE mkt.MessageDeliveryLogs SET Status=@Status, Provider=@Provider, ProviderMessageId=@ProviderMessageId,
     Error=@Error, BlockReason=CASE WHEN @Status='BLOCKED' THEN 'NO_PROVIDER' END, SentAt=CASE WHEN @Status='SENT' THEN SYSUTCDATETIME() END WHERE Id=@logId",
             new { result.Status, result.Provider, result.ProviderMessageId, Error = result.Error is { Length: > 1900 } ? result.Error[..1900] : result.Error, logId }));
