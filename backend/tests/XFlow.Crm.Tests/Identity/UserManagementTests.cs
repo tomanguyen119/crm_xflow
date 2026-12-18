@@ -168,6 +168,52 @@ public class UserManagementTests : IClassFixture<IdentityApiFactory>
     }
 
     [Fact]
+    public async Task Users_manage_cannot_act_on_accounts_holding_more_permissions()
+    {
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var code = "HELPDESK_" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
+        await admin.PostAsJsonAsync("/api/v1/roles", new { code, name = "Helpdesk", dataScope = "OWN", permissionCodes = new[] { "users.view", "users.manage", "leads.view" } })
+            .ShouldBe(HttpStatusCode.Created);
+        var (helpdeskId, helpdesk) = await _f.LoginAsAsync(code);
+        var adminEmail = Email("victim-admin");
+        var adminId = await _f.CreateUserAsync(adminEmail, roles: new[] { "ADMIN" });
+        var victim = await admin.GetAsync($"/api/v1/users/{adminId}").ShouldBe(HttpStatusCode.OK);
+
+        async Task Denied(Task<HttpResponseMessage> call)
+        {
+            var problem = await call.ShouldBe(HttpStatusCode.Forbidden);
+            problem.GetProperty("code").GetString().Should().Be("target_has_more_permissions");
+        }
+        await Denied(helpdesk.PostAsJsonAsync($"/api/v1/users/{adminId}/reset-password", new { newPassword = "Owned-Admin-2026" }));
+        await Denied(helpdesk.PostAsync($"/api/v1/users/{adminId}/reset-2fa", null));
+        await Denied(helpdesk.PutAsJsonAsync($"/api/v1/users/{adminId}", new
+        {
+            email = Email("attacker"), fullName = "x", rowVersion = victim.GetProperty("rowVersion").GetString()
+        }));
+        await Denied(helpdesk.PutAsJsonAsync($"/api/v1/users/{adminId}/active", new { isActive = false }));
+        await Denied(helpdesk.PutAsJsonAsync($"/api/v1/users/{adminId}/roles", new { roleCodes = Array.Empty<string>() }));
+        await Denied(helpdesk.PutAsJsonAsync($"/api/v1/users/{adminId}/skills", Array.Empty<object>()));
+        await Denied(helpdesk.DeleteAsync($"/api/v1/users/{adminId}"));
+
+        // nothing changed: the administrator still signs in with the original password and keeps the role
+        var anon = _f.CreateClient();
+        (await anon.PostAsJsonAsync("/api/v1/auth/login", new { email = adminEmail, password = "P@ssw0rd!2026" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        var after = await admin.GetAsync($"/api/v1/users/{adminId}").ShouldBe(HttpStatusCode.OK);
+        after.GetProperty("isActive").GetBoolean().Should().BeTrue();
+        after.GetProperty("roles").EnumerateArray().Select(r => r.GetString()).Should().Contain("ADMIN");
+
+        // a target whose permissions are a subset of the actor's can still be administered
+        var juniorId = await _f.CreateUserAsync(Email("junior"));
+        await helpdesk.PutAsJsonAsync($"/api/v1/users/{juniorId}/roles", new { roleCodes = new[] { code } }).ShouldBe(HttpStatusCode.OK);
+        await helpdesk.PostAsJsonAsync($"/api/v1/users/{juniorId}/reset-password", new { newPassword = "Junior-Reset-2026" }).ShouldBe(HttpStatusCode.NoContent);
+        await helpdesk.PutAsJsonAsync($"/api/v1/users/{juniorId}/active", new { isActive = false }).ShouldBe(HttpStatusCode.OK);
+        // and the actor's own account is not affected by the rule
+        await helpdesk.PostAsJsonAsync($"/api/v1/users/{helpdeskId}/reset-2fa", new { }).ShouldBe(HttpStatusCode.NoContent);
+        // administrators keep full control
+        await admin.PostAsJsonAsync($"/api/v1/users/{adminId}/reset-2fa", new { }).ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
     public async Task Role_management()
     {
         var (_, admin) = await _f.LoginAsAsync("ADMIN");

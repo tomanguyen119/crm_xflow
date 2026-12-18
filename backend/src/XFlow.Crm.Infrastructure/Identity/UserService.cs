@@ -191,6 +191,7 @@ VALUES (@email, @norm, @fullName, @phone, @hash, @userType, @customerId, @depart
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var old = await GetAsync(conn, tx, id, ct);
+        await EnsureCanManageAsync(conn, tx, id, "update", ct);
         await ValidateLinksAsync(conn, tx, old.UserType, req.CustomerId, req.DepartmentId, ct);
         if (await conn.ExecuteScalarAsync<int>(new CommandDefinition(
                 "SELECT COUNT(*) FROM sec.Users WHERE NormalizedEmail=@n AND IsDeleted=0 AND Id<>@id", new { n = IdentityRules.Normalize(email!), id }, tx, cancellationToken: ct)) > 0)
@@ -225,6 +226,7 @@ WHERE Id=@id AND IsDeleted=0 AND RowVersion=@rowVersion",
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var old = await GetAsync(conn, tx, id, ct);
+        await EnsureCanManageAsync(conn, tx, id, "set_roles", ct);
         var roleIds = await ResolveRolesAsync(conn, tx, codes, old.UserType, ct, previous: old.Roles);
         if (old.Roles.Contains("ADMIN") && !codes.Contains("ADMIN") && old.IsActive)
             await EnsureAnotherAdminAsync(conn, tx, id, ct);
@@ -247,6 +249,7 @@ WHERE Id=@id AND IsDeleted=0 AND RowVersion=@rowVersion",
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var old = await GetAsync(conn, tx, id, ct);
+        await EnsureCanManageAsync(conn, tx, id, isActive ? "activate" : "deactivate", ct);
         if (!isActive && old.IsActive && old.Roles.Contains("ADMIN")) await EnsureAnotherAdminAsync(conn, tx, id, ct);
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sec.Users SET IsActive=@isActive, SecurityStamp=NEWID(), UpdatedAt=@now, UpdatedBy=@actor,
@@ -269,6 +272,7 @@ WHERE Id=@id", new { id, isActive, now, actor = _user.UserId }, tx, cancellation
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, ct);
         var old = await GetAsync(conn, tx, id, ct);
+        await EnsureCanManageAsync(conn, tx, id, "delete", ct);
         if (old.IsActive && old.Roles.Contains("ADMIN")) await EnsureAnotherAdminAsync(conn, tx, id, ct);
         await conn.ExecuteAsync(new CommandDefinition(
             "UPDATE sec.Users SET IsDeleted=1, IsActive=0, SecurityStamp=NEWID(), UpdatedAt=@now, UpdatedBy=@actor WHERE Id=@id",
@@ -286,6 +290,7 @@ WHERE Id=@id", new { id, isActive, now, actor = _user.UserId }, tx, cancellation
         var now = _clock.UtcNow;
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await EnsureCanManageAsync(conn, tx, id, "reset_password", ct);
         var n = await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sec.Users SET PasswordHash=@h, SecurityStamp=NEWID(), FailedLoginCount=0, LockoutEndAt=NULL, UpdatedAt=@now, UpdatedBy=@actor
 WHERE Id=@id AND IsDeleted=0", new { id, h = _hasher.HashPassword(new object(), newPassword!), now, actor = _user.UserId }, tx, cancellationToken: ct));
@@ -302,6 +307,7 @@ WHERE Id=@id AND IsDeleted=0", new { id, h = _hasher.HashPassword(new object(), 
         var now = _clock.UtcNow;
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await EnsureCanManageAsync(conn, tx, id, "reset_2fa", ct);
         var n = await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sec.Users SET TwoFactorEnabled=0, TwoFactorSecretEnc=NULL, TwoFactorLastStep=NULL, SecurityStamp=NEWID(), UpdatedAt=@now, UpdatedBy=@actor
 WHERE Id=@id AND IsDeleted=0", new { id, now, actor = _user.UserId }, tx, cancellationToken: ct));
@@ -359,6 +365,29 @@ JOIN sec.Permissions p ON p.Id=rp.PermissionId WHERE rp.RoleId IN @granted", new
         return roles.Select(r => r.Id).ToArray();
     }
 
+    /// <summary>
+    /// Anti-takeover rule for every administrative action on another account (profile/e-mail change, roles, activation, deletion,
+    /// password and 2FA reset, skills): the target's effective permissions must be a subset of the actor's – the same rule
+    /// <see cref="ResolveRolesAsync"/> applies when granting roles. Otherwise a users.manage holder could reset the password of an
+    /// administrator and sign in as them. Actions on one's own account are not restricted here (self-service rules apply).
+    /// </summary>
+    private async Task EnsureCanManageAsync(IDbConnection conn, IDbTransaction tx, long targetUserId, string action, CancellationToken ct)
+    {
+        if (_user.Permissions.Contains("*") || targetUserId == _user.UserId) return;
+        var targetPermissions = await conn.QueryAsync<string>(new CommandDefinition(@"
+SELECT DISTINCT p.Code FROM sec.UserRoles ur
+JOIN sec.RolePermissions rp ON rp.RoleId = ur.RoleId
+JOIN sec.Permissions p ON p.Id = rp.PermissionId
+WHERE ur.UserId = @targetUserId", new { targetUserId }, tx, cancellationToken: ct));
+        var lacking = targetPermissions.Where(p => !_user.Permissions.Contains(p)).OrderBy(p => p, StringComparer.Ordinal).ToArray();
+        if (lacking.Length == 0) return;
+        _log.LogWarning("User {ActorId} refused {Action} on user {TargetId}: target holds permissions the actor lacks ({Lacking})",
+            _user.UserId, action, targetUserId, string.Join(",", lacking.Take(10)));
+        throw new ForbiddenException("target_has_more_permissions",
+            "Không thể thao tác trên tài khoản có quyền mà bạn không có / You cannot manage an account that holds permissions you do not have: " +
+            string.Join(", ", lacking.Take(10)));
+    }
+
     private static async Task EnsureAnotherAdminAsync(IDbConnection conn, IDbTransaction tx, long excludingUserId, CancellationToken ct)
     {
         var others = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"
@@ -401,6 +430,7 @@ WHERE r.Code='ADMIN' AND u.IsActive=1 AND u.IsDeleted=0 AND u.Id<>@excludingUser
         var userType = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT UserType FROM sec.Users WHERE Id=@userId AND IsDeleted=0", new { userId }, tx, cancellationToken: ct))
             ?? throw new NotFoundException("User", userId);
+        await EnsureCanManageAsync(conn, tx, userId, "set_skills", ct);
         if (userType != "STAFF") throw new BusinessRuleException("not_staff", "Chỉ nhân viên mới có ma trận kỹ năng / Only staff users have skills.");
         var old = (await conn.QueryAsync<SkillDto>(new CommandDefinition(
             "SELECT SkillCode, Level, YearsOfExperience, Note FROM sec.EmployeeSkills WHERE UserId=@userId", new { userId }, tx, cancellationToken: ct))).ToList();
