@@ -29,6 +29,36 @@ public sealed class DeploymentReadyHandler : IDomainEventHandler
     }
 }
 
+/// <summary>
+/// contract.deployment_condition_lost (a refund left the deployment-trigger installment unpaid) → notify the PMs of the projects
+/// created from the contract; the project is not stopped automatically. contract.deployment_condition_restored → notify them again
+/// and make sure the deployment project exists (idempotent: if the refund happened before the project was created, it is created
+/// now; never a second project).
+/// </summary>
+public sealed class DeploymentConditionHandler : IDomainEventHandler
+{
+    private readonly ProjectService _projects;
+    private readonly ILogger<DeploymentConditionHandler> _log;
+    public DeploymentConditionHandler(ProjectService projects, ILogger<DeploymentConditionHandler> log) { _projects = projects; _log = log; }
+
+    public string Name => "delivery.deployment_condition";
+    public bool CanHandle(string eventType) =>
+        eventType is XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionLost or XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionRestored;
+
+    public async Task HandleAsync(DomainEventEnvelope evt, CancellationToken ct)
+    {
+        var lost = evt.EventType == XFlow.Crm.Core.Sales.SalesEvents.ContractDeploymentConditionLost;
+        if (!lost)
+        {
+            var projectId = await _projects.CreateFromContractAsync(evt.EntityId, ct);
+            _log.LogInformation("Deployment condition restored for contract {ContractId}; project {ProjectId}", evt.EntityId, projectId);
+        }
+        var notified = await _projects.NotifyDeploymentConditionAsync(evt.EntityId, lost, ct);
+        _log.LogInformation("Deployment condition {State} for contract {ContractId}: {Count} project manager(s) notified",
+            lost ? "lost" : "restored", evt.EntityId, notified);
+    }
+}
+
 public sealed class DeliveryOptions
 {
     public int SlaScanIntervalMinutes { get; set; } = 5;

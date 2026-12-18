@@ -64,8 +64,23 @@ public static class ContractTypes
 
 public static class PaymentStatuses
 {
-    public const string PendingConfirmation = "PENDING_CONFIRMATION", Confirmed = "CONFIRMED", Rejected = "REJECTED";
-    public static readonly string[] All = { PendingConfirmation, Confirmed, Rejected };
+    /// <summary>REFUNDED = a confirmed payment whose whole amount was refunded (partial refunds keep CONFIRMED, see RefundedAmount).</summary>
+    public const string PendingConfirmation = "PENDING_CONFIRMATION", Confirmed = "CONFIRMED", Rejected = "REJECTED", Refunded = "REFUNDED";
+    public static readonly string[] All = { PendingConfirmation, Confirmed, Rejected, Refunded };
+}
+
+/// <summary>Status of a refund / reversal of a confirmed payment (CHECK CK_PaymentRefunds_Status of migration 0320).</summary>
+public static class RefundStatuses
+{
+    public const string PendingApproval = "PENDING_APPROVAL", Confirmed = "CONFIRMED", Rejected = "REJECTED";
+    public static readonly string[] All = { PendingApproval, Confirmed, Rejected };
+}
+
+/// <summary>How the money goes back to the customer. OFFSET = netted against a later invoice (no cash moves).</summary>
+public static class RefundMethods
+{
+    public const string BankTransfer = "BANK_TRANSFER", Cash = "CASH", Offset = "OFFSET";
+    public static readonly string[] All = { BankTransfer, Cash, Offset };
 }
 
 public static class ScheduleStatuses
@@ -218,6 +233,69 @@ public static class PaymentAllocator
     }
 }
 
+/// <summary>Part of a confirmed payment applied to one installment (sales.PaymentAllocations) and how much of it was already refunded.</summary>
+public sealed record AllocationBalance(long ScheduleId, decimal Allocated, decimal Refunded)
+{
+    public decimal Refundable => Math.Max(0, Allocated - Refunded);
+}
+
+/// <summary>Effect of a refund on one installment: its paid amount goes down by <paramref name="Reversed"/>.</summary>
+public sealed record ScheduleReversal(long ScheduleId, decimal Reversed, decimal NewPaidAmount, string NewStatus);
+
+/// <summary>Reversal plan of a refund: per installment, and per allocation row of the refunded payment.</summary>
+public sealed record RefundPlan(IReadOnlyList<ScheduleReversal> Schedules, IReadOnlyList<(long ScheduleId, decimal Amount)> AllocationReductions);
+
+/// <summary>
+/// Reverses (part of) a confirmed payment's allocation. The refund is taken from the installments the payment was applied to,
+/// latest installment first, never more than what the payment put there and never more than an installment's paid amount.
+/// Payments confirmed before allocations were recorded (no or incomplete allocation rows) fall back to the contract's paid
+/// installments, latest first. Throws 422 refund_exceeds_payment when the installments do not hold enough paid money.
+/// </summary>
+public static class RefundAllocator
+{
+    public static RefundPlan Reverse(IReadOnlyList<ScheduleBalance> schedules, IReadOnlyList<AllocationBalance> allocations, decimal amount)
+    {
+        if (amount <= 0) throw ValidationException.For("amount", "Amount must be greater than 0.");
+        var byId = schedules.ToDictionary(s => s.Id);
+        var reversed = schedules.ToDictionary(s => s.Id, _ => 0m);
+        var reductions = new List<(long, decimal)>();
+        var left = amount;
+        decimal Room(long id) => byId.TryGetValue(id, out var s) ? Math.Max(0, s.PaidAmount - reversed[id]) : 0;
+
+        foreach (var a in allocations.Where(a => byId.ContainsKey(a.ScheduleId)).OrderByDescending(a => byId[a.ScheduleId].InstallmentNo))
+        {
+            if (left <= 0) break;
+            var take = Math.Min(left, Math.Min(a.Refundable, Room(a.ScheduleId)));
+            if (take <= 0) continue;
+            reversed[a.ScheduleId] += take;
+            reductions.Add((a.ScheduleId, take));
+            left -= take;
+        }
+        // legacy payments without (complete) allocation rows: reverse from the latest paid installments
+        if (left > 0)
+            foreach (var s in schedules.OrderByDescending(s => s.InstallmentNo))
+            {
+                if (left <= 0) break;
+                var take = Math.Min(left, Room(s.Id));
+                if (take <= 0) continue;
+                reversed[s.Id] += take;
+                left -= take;
+            }
+        if (left > 0)
+            throw new BusinessRuleException("refund_exceeds_payment",
+                $"The installments paid by this payment only hold {amount - left:0.##}; the refund of {amount:0.##} cannot be reversed.");
+
+        var result = schedules.Where(s => reversed[s.Id] > 0).OrderByDescending(s => s.InstallmentNo).Select(s =>
+        {
+            var newPaid = s.PaidAmount - reversed[s.Id];
+            var status = s.Status == ScheduleStatuses.Cancelled ? ScheduleStatuses.Cancelled
+                : newPaid <= 0 ? ScheduleStatuses.Pending : newPaid >= s.Amount ? ScheduleStatuses.Paid : ScheduleStatuses.Partial;
+            return new ScheduleReversal(s.Id, reversed[s.Id], newPaid, status);
+        }).ToList();
+        return new RefundPlan(result, reductions);
+    }
+}
+
 public static class DeploymentReadiness
 {
     /// <summary>
@@ -229,6 +307,17 @@ public static class DeploymentReadiness
         if (contractStatus is not (ContractStatuses.Signed or ContractStatuses.InProgress)) return false;
         var triggers = schedules.Where(s => s.IsDeploymentTrigger && s.Status != ScheduleStatuses.Cancelled).ToList();
         return triggers.Count > 0 && triggers.All(s => s.Status == ScheduleStatuses.Paid);
+    }
+
+    /// <summary>
+    /// After a refund: the deployment condition that was met is lost when the contract is still SIGNED/IN_PROGRESS and at least
+    /// one (non-cancelled) deployment-trigger installment is no longer fully paid.
+    /// </summary>
+    public static bool IsConditionLost(string contractStatus, IEnumerable<(bool IsDeploymentTrigger, string Status)> schedules)
+    {
+        if (contractStatus is not (ContractStatuses.Signed or ContractStatuses.InProgress)) return false;
+        var triggers = schedules.Where(s => s.IsDeploymentTrigger && s.Status != ScheduleStatuses.Cancelled).ToList();
+        return triggers.Count > 0 && triggers.Any(s => s.Status != ScheduleStatuses.Paid);
     }
 }
 

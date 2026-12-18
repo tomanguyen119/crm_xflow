@@ -55,6 +55,8 @@ public sealed class ContractDto : VersionedDto
     public string? OwnerName { get; set; }
     public string? CancelReason { get; set; }
     public DateTime? DeploymentReadyAt { get; set; }
+    /// <summary>Set when a refund left a deployment-trigger installment unpaid after the contract was ready for deployment; cleared when paid in full again.</summary>
+    public DateTime? DeploymentConditionLostAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public long? CreatedBy { get; set; }
     public DateTime? UpdatedAt { get; set; }
@@ -133,7 +135,7 @@ c.SubTotal, c.DiscountAmount, c.VatAmount, c.TotalAmount,
 (SELECT COALESCE(SUM(ps.PaidAmount),0) FROM sales.PaymentSchedules ps WHERE ps.ContractId = c.Id) AS PaidAmount,
 c.StartDate, c.EndDate, c.WarrantyMonths, c.WarrantyEndDate, c.MaintenanceMonths, c.MaintenanceStartDate, c.MaintenanceEndDate, c.Status,
 c.SubmittedAt, c.SubmittedBy, c.ApprovedAt, c.ApprovedBy, c.SignedAt, c.SignedByCustomer, c.SignedByCompany, c.ESignProvider, c.ESignDocumentId,
-c.OwnerUserId, u.FullName AS OwnerName, c.CancelReason, c.DeploymentReadyAt, c.CreatedAt, c.CreatedBy, c.UpdatedAt, c.RowVersion AS RowVersionRaw";
+c.OwnerUserId, u.FullName AS OwnerName, c.CancelReason, c.DeploymentReadyAt, c.DeploymentConditionLostAt, c.CreatedAt, c.CreatedBy, c.UpdatedAt, c.RowVersion AS RowVersionRaw";
 
     internal const string HeaderFrom = @"sales.Contracts c
 JOIN crm.Customers cu ON cu.Id = c.CustomerId
@@ -546,12 +548,14 @@ internal static class ContractDeployment
     /// </summary>
     public static async Task<(bool Ready, string? Reason)> CheckReadinessAsync(IDbConnection conn, IDbTransaction tx, long contractId, CancellationToken ct)
     {
-        var c = await conn.QuerySingleOrDefaultAsync<(string Code, string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(
-            "SELECT Code, Status, DeploymentReadyAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId AND IsDeleted=0",
+        var c = await conn.QuerySingleOrDefaultAsync<(string Code, string Status, DateTime? DeploymentReadyAt, DateTime? DeploymentConditionLostAt)>(new CommandDefinition(
+            "SELECT Code, Status, DeploymentReadyAt, DeploymentConditionLostAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId AND IsDeleted=0",
             new { contractId }, tx, cancellationToken: ct));
         if (c.Code is null) return (false, $"Contract {contractId} was not found.");
         if (c.Status is not (ContractStatuses.Signed or ContractStatuses.InProgress))
             return (false, $"Contract {c.Code} is {c.Status}: deployment starts only after the contract is signed and the deployment installment is paid.");
+        if (c.DeploymentConditionLostAt is not null)
+            return (false, $"Contract {c.Code}: the deployment condition was lost after a refund; the deployment-trigger installment must be paid in full again.");
         if (c.DeploymentReadyAt is not null) return (true, null);
         var schedules = await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct);
         return DeploymentReadiness.IsReady(c.Status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))
@@ -580,11 +584,22 @@ internal static class ContractDeployment
         return true;
     }
 
+    /// <summary>
+    /// Publishes contract.deployment_ready once (guard DeploymentReadyAt). When the condition had been lost after a refund
+    /// (DeploymentConditionLostAt) and is met again, the flag is cleared and contract.deployment_condition_restored is published
+    /// instead: deployment_ready is never raised twice, so no second project is created.
+    /// </summary>
     public static async Task<bool> TryPublishAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit, long contractId, CancellationToken ct)
     {
-        var c = await conn.QuerySingleOrDefaultAsync<(string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(
-            "SELECT Status, DeploymentReadyAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId", new { contractId }, tx, cancellationToken: ct));
-        if (c.Status is null || c.DeploymentReadyAt is not null) return false;
+        var c = await conn.QuerySingleOrDefaultAsync<(string Status, DateTime? DeploymentReadyAt, DateTime? DeploymentConditionLostAt)>(new CommandDefinition(
+            "SELECT Status, DeploymentReadyAt, DeploymentConditionLostAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId",
+            new { contractId }, tx, cancellationToken: ct));
+        if (c.Status is null) return false;
+        if (c.DeploymentReadyAt is not null)
+        {
+            if (c.DeploymentConditionLostAt is not null) await TryRestoreAsync(conn, tx, events, audit, contractId, c.Status, ct);
+            return false;
+        }
         var schedules = (await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct)).ToList();
         if (!DeploymentReadiness.IsReady(c.Status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))) return false;
 
@@ -600,6 +615,67 @@ internal static class ContractDeployment
         });
         await audit.WriteAsync(conn, tx, "CONTRACT_DEPLOYMENT_READY", SalesEntityTypes.Contract, contractId, null, new { dto.Status, dto.PaidAmount }, ct);
         await events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.ContractDeploymentReady, SalesEntityTypes.Contract, contractId, payload), ct);
+        return true;
+    }
+
+    private static async Task<(ContractDto Contract, List<PaymentScheduleDto> Schedules, object Payload)> ConditionPayloadAsync(IDbConnection conn,
+        IDbTransaction tx, long contractId, object? cause, CancellationToken ct)
+    {
+        var dto = await conn.QuerySingleAsync<ContractDto>(new CommandDefinition(
+            $"SELECT {ContractService.HeaderColumns} FROM {ContractService.HeaderFrom} WHERE c.Id=@contractId", new { contractId }, tx, cancellationToken: ct));
+        var schedules = (await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct)).ToList();
+        var payload = await ContractService.EventPayloadAsync(conn, tx, dto, ct, new
+        {
+            paidAmount = dto.PaidAmount,
+            deploymentReadyAt = dto.DeploymentReadyAt,
+            deploymentConditionLostAt = dto.DeploymentConditionLostAt,
+            triggerInstallments = schedules.Where(s => s.IsDeploymentTrigger).Select(s => new { s.Id, s.InstallmentNo, s.Name, s.Amount, s.PaidAmount, s.Status }),
+            cause
+        });
+        return (dto, schedules, payload);
+    }
+
+    private static async Task TryRestoreAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit, long contractId,
+        string status, CancellationToken ct)
+    {
+        var schedules = await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct);
+        if (!DeploymentReadiness.IsReady(status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))) return;
+        var n = await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE sales.Contracts SET DeploymentConditionLostAt=NULL WHERE Id=@contractId AND DeploymentConditionLostAt IS NOT NULL", new { contractId }, tx, cancellationToken: ct));
+        if (n != 1) return;
+        var (dto, _, payload) = await ConditionPayloadAsync(conn, tx, contractId, null, ct);
+        await audit.WriteAsync(conn, tx, "CONTRACT_DEPLOYMENT_CONDITION_RESTORED", SalesEntityTypes.Contract, contractId, null, new { dto.Status, dto.PaidAmount }, ct);
+        await events.PublishAsync(conn, tx, new DomainEventMessage(SalesEvents.ContractDeploymentConditionRestored, SalesEntityTypes.Contract, contractId, payload), ct);
+    }
+
+    /// <summary>
+    /// Called after a refund reduced installment paid amounts. When the contract had become ready for deployment (DeploymentReadyAt)
+    /// and is still SIGNED/IN_PROGRESS but a deployment-trigger installment is no longer fully paid, sets DeploymentConditionLostAt
+    /// (once), audits, publishes contract.deployment_condition_lost and notifies the contract owner. Running projects are not
+    /// stopped: Delivery notifies their project managers and a human decides. Returns true when the condition was lost now.
+    /// </summary>
+    public static async Task<bool> CheckConditionLostAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit,
+        INotificationWriter? notifier, long contractId, object cause, CancellationToken ct)
+    {
+        var c = await conn.QuerySingleOrDefaultAsync<(string Status, DateTime? DeploymentReadyAt, DateTime? DeploymentConditionLostAt)>(new CommandDefinition(
+            "SELECT Status, DeploymentReadyAt, DeploymentConditionLostAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId",
+            new { contractId }, tx, cancellationToken: ct));
+        if (c.Status is null || c.DeploymentReadyAt is null || c.DeploymentConditionLostAt is not null) return false;
+        var schedules = await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct);
+        if (!DeploymentReadiness.IsConditionLost(c.Status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))) return false;
+        var n = await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE sales.Contracts SET DeploymentConditionLostAt=SYSUTCDATETIME() WHERE Id=@contractId AND DeploymentConditionLostAt IS NULL",
+            new { contractId }, tx, cancellationToken: ct));
+        if (n != 1) return false;
+        var (dto, _, payload) = await ConditionPayloadAsync(conn, tx, contractId, cause, ct);
+        await audit.WriteAsync(conn, tx, "CONTRACT_DEPLOYMENT_CONDITION_LOST", SalesEntityTypes.Contract, contractId,
+            new { dto.DeploymentReadyAt }, new { dto.DeploymentConditionLostAt, dto.PaidAmount, cause }, ct);
+        await events.PublishAsync(conn, tx, new DomainEventMessage(SalesEvents.ContractDeploymentConditionLost, SalesEntityTypes.Contract, contractId, payload), ct);
+        if (dto.OwnerUserId is not null && notifier is not null)
+            await notifier.NotifyAsync(conn, tx, dto.OwnerUserId.Value, "CONTRACT_DEPLOYMENT_CONDITION_LOST",
+                $"Hợp đồng {dto.Code} không còn đủ điều kiện triển khai sau khi hoàn tiền",
+                "Đợt thanh toán điều kiện triển khai không còn được thanh toán đủ. Dự án (nếu có) không tự dừng: cần quyết định tiếp tục hay tạm dừng.",
+                $"/contracts/{contractId}", SalesEntityTypes.Contract, contractId, ct);
         return true;
     }
 }
