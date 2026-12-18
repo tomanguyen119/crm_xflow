@@ -77,6 +77,7 @@ public static partial class RecipientNormalizer
         var digits = new string(raw.Where(char.IsDigit).ToArray());
         if (raw.TrimStart().StartsWith("+") && !digits.StartsWith("84")) return null; // foreign number
         if (digits.StartsWith("0084")) digits = digits[2..];
+        if (digits.StartsWith("840") && digits.Length == 12) digits = "84" + digits[3..]; // "+84 0912…": trunk zero kept after the country code
         if (digits.StartsWith("84") && digits.Length == 11) return digits;
         if (digits.StartsWith("0") && digits.Length == 10) return "84" + digits[1..];
         if (digits.Length == 9 && digits[0] is '3' or '5' or '7' or '8' or '9') return "84" + digits;

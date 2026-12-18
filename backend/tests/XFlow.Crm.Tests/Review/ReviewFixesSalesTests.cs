@@ -101,3 +101,35 @@ VALUES (@customerId, @opp, N'HĐ đã ký', 'SIGNED', 1000, CAST(SYSUTCDATETIME(
         (await GetAsync(manager, $"/api/v1/contracts/{cid}")).GetProperty("status").GetString().Should().Be("PENDING_SIGNATURE");
     }
 }
+
+/// <summary>R09: phones stored before the trunk-zero fix are re-normalised by migration 0220.</summary>
+public class ReviewFixesPhoneMigrationTests : IClassFixture<XFlow.Crm.Tests.Infrastructure.CrmApiFactory>
+{
+    private readonly XFlow.Crm.Tests.Infrastructure.CrmApiFactory _f;
+    public ReviewFixesPhoneMigrationTests(XFlow.Crm.Tests.Infrastructure.CrmApiFactory f) => _f = f;
+
+    [Fact]
+    public async Task Migration_0220_repairs_phones_stored_with_the_trunk_zero_and_new_leads_match_old_ones()
+    {
+        await using var c = await _f.OpenAsync();
+        var broken = await c.ExecuteScalarAsync<long>(
+            "INSERT INTO crm.Leads (FullName, Phone, NormalizedPhone) OUTPUT INSERTED.Id VALUES (N'Lê Văn Cũ', '+84 0912 345 678', '00912345678')");
+        var unparsed = await c.ExecuteScalarAsync<long>(
+            "INSERT INTO crm.Leads (FullName, Phone, NormalizedPhone) OUTPUT INSERTED.Id VALUES (N'Lê Văn Rỗng', '84 0912-345-679', NULL)");
+        var customer = await c.ExecuteScalarAsync<long>(
+            "INSERT INTO crm.Customers (Name, NormalizedName, Phone, NormalizedPhone) OUTPUT INSERTED.Id VALUES (N'Công ty Số Cũ', N'CONG TY SO CU', '0084 0243 826 1234', NULL)");
+        var untouched = await c.ExecuteScalarAsync<long>(
+            "INSERT INTO crm.Leads (FullName, Phone, NormalizedPhone) OUTPUT INSERTED.Id VALUES (N'Ngoại quốc', '+65 6123 4567', '+6561234567')");
+
+        var asm = typeof(XFlow.Crm.Infrastructure.Data.DatabaseMigrator).Assembly;
+        var name = asm.GetManifestResourceNames().Single(n => n.EndsWith("0220_Phone_Trunk_Zero_Renormalise.sql"));
+        using (var reader = new StreamReader(asm.GetManifestResourceStream(name)!))
+            foreach (var batch in (await reader.ReadToEndAsync()).Split("\nGO", StringSplitOptions.RemoveEmptyEntries).Where(b => b.Trim().Length > 0))
+                await c.ExecuteAsync(batch);
+
+        (await c.ExecuteScalarAsync<string>("SELECT NormalizedPhone FROM crm.Leads WHERE Id=@broken", new { broken })).Should().Be("0912345678");
+        (await c.ExecuteScalarAsync<string>("SELECT NormalizedPhone FROM crm.Leads WHERE Id=@unparsed", new { unparsed })).Should().Be("0912345679");
+        (await c.ExecuteScalarAsync<string>("SELECT NormalizedPhone FROM crm.Customers WHERE Id=@customer", new { customer })).Should().Be("02438261234");
+        (await c.ExecuteScalarAsync<string>("SELECT NormalizedPhone FROM crm.Leads WHERE Id=@untouched", new { untouched })).Should().Be("+6561234567");
+    }
+}
