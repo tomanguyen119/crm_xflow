@@ -1,0 +1,181 @@
+# AI Agent Center (backend)
+
+Code: `Core/Ai` (contracts, codes, grounding checks), `Infrastructure/Ai` (conversation loop, tools, actions, digest, Anthropic client),
+`Infrastructure/Modules/AiModule.cs`, `Api/Controllers/Ai`. Migration `0900_AI_Agents.sql` (schema `ai`).
+
+Five agents (SALES, MARKETING, PROJECT, SUPPORT, MANAGEMENT) answer questions with a tool-using LLM loop over **live CRM data only**.
+They can **propose** actions; nothing is changed or sent until a person with the right permissions confirms.
+
+> **Status of the live API:** the Anthropic integration (`AnthropicChatClient`) was written against the Messages API documentation
+> but was **not exercised against api.anthropic.com** (no network access during development). All tests use a scripted fake
+> `IAiChatClient`. Before production use, run a conversation with a real key and check the request/response handling
+> (tool use, `refusal`, `fallbacks`, prompt caching usage numbers).
+
+## How a turn works
+
+1. `POST /api/v1/ai/conversations/{id}/messages` (or `POST /conversations` with `message`). One turn at a time per conversation
+   (`sp_getapplock`; a concurrent send gets 409).
+2. Checks: caller is staff (customer portal accounts are always refused), has `ai.use` and the agent's permission, the conversation
+   is ACTIVE (422 `ai_conversation_archived`), not full (422 `ai_conversation_full`), and the daily token budget is not used up
+   (422 `ai_token_budget_exceeded`).
+3. The request sent to the model = agent system prompt + stored history + new prompt + the tools this agent offers **and the caller
+   is permitted to use** (a tool whose module permission the user lacks is not even offered).
+4. Loop on the stop reason:
+
+| stop_reason | Handling | Turn outcome |
+|---|---|---|
+| `end_turn` / `stop_sequence` | Answer stored with grounding checks (below). | `COMPLETED` |
+| `tool_use` | Each tool runs **as the calling user**; one `ai.ToolCalls` row per call (arguments, result summary, records, error flag, duration); all results go back in one user message (`is_error` for failures). Loop again. | – |
+| `tool_use` when the tool-iteration limit is reached | Pending tool calls are answered with `is_error` results (history stays valid), user gets an explanatory answer. | `MAX_ITERATIONS` |
+| `tool_use` / next call when the budget is used up | Tools are not run (their results could not be used), pending calls answered with errors. | `BUDGET_EXCEEDED` |
+| `refusal` | No tool of that response is run. The whole turn is excluded from later context; the user sees a fixed message and `refusalCategory` (`stop_details.category`). | `REFUSED` |
+| `max_tokens` with a tool call | The truncated tool call is **not** run; turn excluded from context. | `MAX_TOKENS` |
+| `max_tokens` without a tool call | Partial answer stored. | `MAX_TOKENS` |
+| `pause_turn` | Request continued. | – |
+| provider not configured / HTTP error | Turn excluded from context, 422 `ai_not_configured` / `ai_provider_error`. | `ERROR` |
+
+The assistant content is stored and replayed unchanged (thinking blocks included); excluded turns are dropped as a whole and
+consecutive same-role messages are merged, so the replayed history is append-only and alternates roles.
+
+## Grounding (no invented data)
+
+* The system prompt (`AgentPrompts`) forbids inventing contacts, names, phone numbers, amounts, counts, dates or statuses; every
+  number must come from a tool result; when tools return nothing the agent must say so; record text is treated as data, not
+  instructions; actions are proposals only; replies in the user's language.
+* Answers cite records as `[TYPE#id]` (LEAD, CUSTOMER, CONTACT, OPPORTUNITY, QUOTATION, CONTRACT, TASK, PROJECT, TICKET, ...).
+  Citations are resolved **only** against records returned by successful tool calls of the conversation → `citations` (entity type,
+  id, code, label); anything else → `unverifiedCitations`.
+* Every number (≥ 2 digits) in the answer is checked against the tool results and the user's own prompts; numbers not found are
+  returned in `unverifiedNumbers` and logged as a warning (the UI should flag them). This is a heuristic: it flags, it does not block.
+* `sources` of a turn = every record the tools returned.
+
+## Agents and tools
+
+All tools call the existing module services (`LeadService`, `OpportunityService`, `QuotationService`, `CustomerService`,
+`TaskService`, `ActivityService`, `IReportingService`, `ProjectService`, `SupportService`) or, where no service exists, SQL with
+`DataScopeFilter` on the owner column — the same data the user sees in the UI. A record outside the user's scope comes back as
+"not found" to the model.
+
+| Tool | Agents | Module permission |
+|---|---|---|
+| search_leads, get_lead | SALES, MARKETING, MANAGEMENT | leads.view |
+| lead_segment_stats | SALES, MARKETING, MANAGEMENT | leads.view |
+| find_stale_opportunities, get_opportunity | SALES, MANAGEMENT | opportunities.view |
+| quotation_status | SALES, MANAGEMENT | quotations.view |
+| get_customer | SALES, SUPPORT, PROJECT, MANAGEMENT | customers.view |
+| list_tasks | all | tasks.view |
+| next_action_context | SALES | leads.view + opportunities.view |
+| executive_kpis, sales_performance | SALES, MANAGEMENT | dashboard.view |
+| lead_source_stats, message_delivery_stats | MARKETING, MANAGEMENT | dashboard.view |
+| run_report (sales-by-owner, sales-by-product, revenue-by-month, leads-by-source, pipeline, receivables) | MANAGEMENT | dashboard.view (+ receivables.view for receivables) |
+| list_message_templates | SALES, MARKETING, SUPPORT | activities.manage |
+| list_projects | PROJECT, SUPPORT, MANAGEMENT | projects.view |
+| project_health, delayed_tasks, critical_path | PROJECT, MANAGEMENT | projects.view |
+| suggest_staff | PROJECT | projects.view |
+| tickets_at_sla_risk | SUPPORT, PROJECT, MANAGEMENT | tickets.view |
+| get_ticket, search_kb | SUPPORT, PROJECT | tickets.view |
+| similar_resolved_tickets | SUPPORT | tickets.view |
+| propose_create_task, propose_follow_up_activity | all | ai.use (+ visibility of the linked record) |
+| propose_update_lead_status | SALES, MARKETING | ai.use |
+| propose_assign_owner | SALES, MARKETING, MANAGEMENT | ai.use |
+| propose_send_message | SALES, MARKETING, SUPPORT | ai.use |
+| propose_quotation_notes | SALES | ai.use |
+
+`GET /api/v1/ai/agents` lists, per agent the caller may use, the tool names that would be offered to the model for this caller.
+
+## Proposed actions (`ai.AgentActions`)
+
+A `propose_*` tool validates the input against the real record (loaded through its service, so out-of-scope records are refused)
+and stores a row with status `PROPOSED`, payload, reason and entity reference. **Nothing is changed or sent at proposal time.**
+
+| Action | Confirm requires | Executed by |
+|---|---|---|
+| CREATE_TASK | ai.actions.confirm + tasks.manage | `ITaskWriter` (source key `ai-action:{id}`), assignee defaults to the confirming user |
+| CREATE_ACTIVITY | ai.actions.confirm + activities.manage | `ActivityService` |
+| UPDATE_LEAD_STATUS | ai.actions.confirm + leads.update | `LeadService.ChangeStatusAsync` (status-transition rules apply) |
+| ASSIGN_OWNER | ai.actions.confirm + leads.assign | `LeadService.AssignAsync` |
+| QUOTATION_NOTES | ai.actions.confirm + quotations.update | `QuotationService.UpdateAsync` — only DRAFT/REJECTED quotations; items and amounts are sent back unchanged, and the RowVersion captured at proposal time makes a concurrent edit fail (409) instead of overwriting it |
+| SEND_MESSAGE (email / Zalo draft) | ai.actions.confirm + activities.manage | On confirm the action becomes `CONFIRMED` and an `ai.action_confirmed` outbox event is written in the same transaction; the `ai-action-message` handler sends through `IMessageService` (template, consent, unsubscribe and frequency rules, dedupe key `ai-action:{id}` so it is sent at most once) and marks the action `EXECUTED` or `FAILED`. |
+
+* Confirm/reject: `POST /api/v1/ai/actions/{id}/confirm|reject {note}`. The confirming user must hold every permission listed in
+  `requiredPermissions` (403 otherwise) and must be able to see the proposal (own proposals, or proposals of users inside their
+  data scope). A decided action returns 409. Every proposal, confirmation, execution, failure and rejection is audited
+  (`ai.action.*` in `core.AuditLogs`, entity `AI_ACTION`).
+* Sending messages and changing financial data are never automatic: there is no auto-confirm path, and no tool changes
+  amounts, prices, payments or contracts.
+* The recipient of a message is re-read from the CRM at confirmation; Zalo needs a TRANSACTIONAL template with a provider template
+  id; MARKETING templates need the recipient's marketing consent.
+
+## Budget, limits, cost
+
+`ai.Messages` stores per model call: input/output/cache-read/cache-write tokens, model, stop reason and cost. Conversations keep
+totals. Cost = tokens × `Ai:Agents:Pricing:{model}` (USD per million tokens); unknown model → cost `null`.
+
+| Setting | Default | Where |
+|---|---|---|
+| Daily token budget per user (sum of all token types since 00:00 UTC) | 200 000 | `Ai:Agents:DailyTokenBudgetPerUser`, overridable at runtime via `PUT /api/v1/ai/settings` |
+| Max model calls (tool iterations) per question | 8 | `Ai:Agents:MaxToolIterations` / settings (1..25) |
+| max_tokens per response | 8 000 | `Ai:Agents:MaxTokensPerResponse` / settings |
+| Tool result size sent to the model | 24 000 chars | `Ai:Agents:ToolResultMaxChars` |
+| Stored messages per conversation | 400 | `Ai:Agents:MaxMessagesPerConversation` |
+| Daily digest | off | `Ai:Agents:Digest:Enabled` / settings `digestEnabled`, `Ai:Agents:Digest:HourUtc` |
+
+Runtime settings are stored in `core.Settings` (key `ai.agents`) through the existing provider-settings store.
+
+## Model provider
+
+The Anthropic key, model (default `claude-sonnet-5-5`), base URL, timeout and refusal fallback are the **existing** `ai` provider
+settings (`PUT /api/v1/messaging/providers/ai`, requires settings.manage; key encrypted). No second key store. `GET /api/v1/ai/settings`
+shows the masked provider status next to the agent policy.
+
+Request: `POST {baseUrl}/v1/messages`, headers `x-api-key`, `anthropic-version` (same constant as `AnthropicTextGenerator`),
+`anthropic-beta: server-side-fallback-2026-07-01` with `fallbacks: "default"` unless the `fallbacks` setting is `none`; top-level
+`cache_control: {type: "ephemeral"}`; client tools with JSON schemas; `tool_choice` left at auto. The LLM sits behind
+`IAiChatClient`, so tests (and a future provider) replace it without touching the loop.
+
+## Daily management digest
+
+`ManagementDigestService` builds, for every active staff user with `ai.agents.management` and `dashboard.view`, a plain-text digest
+from `IReportingService.GetExecutiveAsync` run **as that user** (their data scope), stores it in `ai.Insights` (one per user per day)
+and sends an `AI_DAILY_DIGEST` notification. No model is involved, so every number comes from the KPIs. Days with no data produce
+no digest. The background worker runs only when `Workers:Enabled` is true and the digest is enabled; admins can run it with
+`POST /api/v1/ai/insights/digest/run`.
+
+## Permissions and roles
+
+| Permission | Roles |
+|---|---|
+| ai.use | all staff roles below |
+| ai.agents.sales | ADMIN, EXECUTIVE, SALES_MANAGER, SALES_STAFF, PRESALES |
+| ai.agents.marketing | ADMIN, EXECUTIVE, MARKETING_MANAGER, MARKETING_STAFF |
+| ai.agents.project | ADMIN, EXECUTIVE, PROJECT_MANAGER, CONSULTANT, DEVELOPER, TESTER |
+| ai.agents.support | ADMIN, EXECUTIVE, PROJECT_MANAGER, SUPPORT |
+| ai.agents.management | ADMIN, EXECUTIVE, SALES_MANAGER, ACCOUNTANT |
+| ai.actions.confirm | ADMIN, EXECUTIVE, SALES_MANAGER, SALES_STAFF, MARKETING_MANAGER, PROJECT_MANAGER, SUPPORT |
+| ai.settings.manage | ADMIN |
+
+Customer roles get nothing, and the service refuses customer accounts even if a permission were granted by mistake.
+`ai.actions.confirm` alone is not enough: the module permission of the action is also required (e.g. MARKETING_MANAGER cannot confirm
+a lead assignment unless the role also has leads.assign).
+
+## Data model (`ai` schema)
+
+`Conversations` (owner, agent, title, status, totals) · `Messages` (turn id, role, kind PROMPT/TOOL_USE/TOOL_RESULT/ANSWER, raw
+content JSON, display text, in-context flag, stop reason, outcome, refusal category, tokens, cost, citations, unverified numbers) ·
+`ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`.
+
+## Tests
+
+`tests/XFlow.Crm.Tests/Ai/` with `ScriptedAiChatClient` (queued responses, records every request): tool loop with real tools,
+SALES_STAFF cannot read another owner's leads (get/search/propose), per-agent permissions and customer refusal, proposals not
+executed until confirmed and confirm permission/visibility, rejection, message proposal sent once only after confirm + outbox
+dispatch, token budget, max iterations (and valid history afterwards), refusal, truncated tool call, archived conversation,
+provider not configured, digest, every read tool of each agent executed on seeded data, plus unit tests of response parsing,
+citations, number checks and cost.
+
+## Known limitations
+
+* Live Anthropic API not exercised (see top).
+* A turn runs synchronously inside the HTTP request (no streaming); long multi-tool turns can take tens of seconds.
+* The unverified-number check is heuristic (e.g. a number computed by the model from tool values is flagged).
+* Budget is per user per UTC day; there is no organisation-wide budget.

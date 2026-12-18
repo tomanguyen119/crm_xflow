@@ -119,3 +119,27 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
 Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created (entity types PROJECT, TICKET, CHANGE_REQUEST).
+
+## AI Agent Center
+Staff only (customer accounts get 403). Details: `docs/modules/ai-agents.md`. Errors are problem+json; business errors carry `code`.
+
+| Method | Route | Permission / notes |
+|---|---|---|
+| GET | /api/v1/ai/agents | ai.use — `[{ agentType, permission, tools[] }]` for the agents the caller may use |
+| GET | /api/v1/ai/usage | ai.use — `{ usedToday, dailyBudget, remaining, maxToolIterations }` (tokens, UTC day) |
+| POST | /api/v1/ai/conversations | ai.use + ai.agents.{type} — `{ agentType: SALES/MARKETING/PROJECT/SUPPORT/MANAGEMENT, title?, message? }` → 201 `{ conversation, turn? }` (turn runs when message given) |
+| GET | /api/v1/ai/conversations?page&pageSize&search&agentType&status | ai.use — own conversations |
+| GET | /api/v1/ai/conversations/{id} | ai.use — `{ conversation, messages[], toolCalls[], actions[] }` (own only, else 404) |
+| POST | /api/v1/ai/conversations/{id}/messages | ai.use + agent permission — `{ message }` (≤ 8000 chars) → `{ conversationId, turnId, answer: { messageId, text, outcome, stopReason, refusalCategory, citations[], unverifiedCitations[], unverifiedNumbers[] }, toolCalls[], sources[], proposedActions[], usage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cost, modelCalls }, budget }`. outcome: COMPLETED, REFUSED, MAX_ITERATIONS, BUDGET_EXCEEDED, MAX_TOKENS. 409 while a previous message is still running; 422 `ai_token_budget_exceeded`, `ai_conversation_archived`, `ai_conversation_full`, `ai_not_configured`, `ai_provider_error` |
+| POST | /api/v1/ai/conversations/{id}/status | ai.use — `{ status: ACTIVE/ARCHIVED }` |
+| GET | /api/v1/ai/actions?page&pageSize&status&conversationId&actionType&mineOnly | ai.use — own proposals; with ai.actions.confirm also proposals of users in the caller's data scope. Each item has `requiredPermissions` and `canConfirm` |
+| GET | /api/v1/ai/actions/{id} | ai.use |
+| POST | /api/v1/ai/actions/{id}/confirm | ai.actions.confirm + the action's module permission (`requiredPermissions`) — `{ note? }` → EXECUTED / FAILED, or CONFIRMED for SEND_MESSAGE (sent via the outbox, then EXECUTED/FAILED); 409 if already decided |
+| POST | /api/v1/ai/actions/{id}/reject | ai.actions.confirm — `{ note? }` → REJECTED |
+| GET | /api/v1/ai/settings | ai.settings.manage — `{ policy: { dailyTokenBudgetPerUser, maxToolIterations, maxTokensPerResponse, digestEnabled }, provider }` (provider = masked `ai` provider settings; the API key is set via PUT /api/v1/messaging/providers/ai) |
+| PUT | /api/v1/ai/settings | ai.settings.manage — `{ dailyTokenBudgetPerUser? (1000..100000000), maxToolIterations? (1..25), maxTokensPerResponse? (256..64000), digestEnabled? }` |
+| GET | /api/v1/ai/insights?page&pageSize | ai.use — the caller's daily management digests |
+| POST | /api/v1/ai/insights/digest/run | ai.settings.manage — `{ forDate? }` → `{ created }` (idempotent per user and day) |
+
+Action types: CREATE_TASK, CREATE_ACTIVITY, UPDATE_LEAD_STATUS, ASSIGN_OWNER, QUOTATION_NOTES, SEND_MESSAGE. Statuses: PROPOSED, CONFIRMED, EXECUTED, FAILED, REJECTED.
+Notification type: AI_DAILY_DIGEST (entity AI_INSIGHT).
