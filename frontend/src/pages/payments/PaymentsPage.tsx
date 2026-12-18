@@ -9,6 +9,7 @@ import { formatDate, formatMoney } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
+import { canConfirmPayment } from '@/lib/payments';
 import type { Payment } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
@@ -23,7 +24,7 @@ import { RecordPaymentDialog } from './RecordPaymentDialog';
 export default function PaymentsPage() {
   const { t } = useTranslation();
   const label = useEnumLabel();
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const lp = useListParams({ sortBy: 'paidAt' });
   const list = usePaged<Payment>('payments', lp.query);
   const [recording, setRecording] = useState(false);
@@ -53,11 +54,14 @@ export default function PaymentsPage() {
             { key: 'method', header: t('payments.method'), render: (p) => label('paymentMethod', p.method) },
             { key: 'source', header: t('payments.source'), render: (p) => label('paymentSource', p.source) },
             { key: 'referenceNo', header: t('payments.referenceNo') },
+            { key: 'createdByName', header: t('payments.recordedBy'), render: (p) => p.createdByName ?? '—' },
             { key: 'status', header: t('common.status'), render: (p) => <span title={p.rejectReason ?? undefined}><StatusBadge group="paymentStatus" code={p.status} /></span> },
             {
               key: 'actions', header: '', align: 'right', render: (p) => p.status === 'PENDING_CONFIRMATION' && can(P.PaymentsConfirm) && (
                 <div className="flex justify-end gap-1">
-                  <Button size="sm" variant="accent" icon={<Check className="h-4 w-4" />} onClick={() => setConfirming(p)}>{t('payments.confirm')}</Button>
+                  {canConfirmPayment(p, user?.id) ? <Button size="sm" variant="accent" icon={<Check className="h-4 w-4" />} onClick={() => setConfirming(p)}>{t('payments.confirm')}</Button> : (
+                    <span title={t('payments.ownPaymentHint')} data-testid="confirm-own-disabled"><Button size="sm" variant="accent" disabled icon={<Check className="h-4 w-4" />}>{t('payments.confirm')}</Button></span>
+                  )}
                   <Button size="sm" variant="secondary" icon={<X className="h-4 w-4" />} onClick={() => setRejecting(p)}>{t('payments.reject')}</Button>
                 </div>
               ),

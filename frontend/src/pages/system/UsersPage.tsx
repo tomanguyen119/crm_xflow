@@ -25,8 +25,8 @@ export interface User { id: number; email: string; fullName: string; customerId?
 export interface Role { id: number; code: string; name: string; description?: string | null; isSystem?: boolean; dataScope: string; permissionCodes?: string[]; rowVersion?: string }
 export interface Department { id: number; code: string; name: string; parentId?: number | null; managerUserId?: number | null; rowVersion?: string }
 
-export function useRoles() {
-  return useQuery({ queryKey: ['roles', 'all'], queryFn: () => api.get<Paged<Role> | Role[]>('roles').then((d) => normalizePaged(d).items) });
+export function useRoles(enabled = true) {
+  return useQuery({ queryKey: ['roles', 'all'], queryFn: () => api.get<Paged<Role> | Role[]>('roles').then((d) => normalizePaged(d).items), enabled });
 }
 export function useDepartments() {
   return useQuery({ queryKey: ['departments', 'all'], queryFn: () => api.get<Paged<Department> | Department[]>('departments').then((d) => normalizePaged(d).items) });
