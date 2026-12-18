@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { Eye, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
+import { useCan } from '@/lib/auth';
+import { P } from '@/lib/permissions';
 import { Languages, MessageChannels, MessagePurposes, MessageStatuses, ProductLines } from '@/lib/codes';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
@@ -167,68 +169,107 @@ export function MessageLogsPage() {
   );
 }
 
-interface ProviderConfig { channel: string; provider?: string | null; isEnabled?: boolean; enabled?: boolean; isConfigured?: boolean; config?: Record<string, unknown>; settings?: Record<string, unknown> }
+/** GET messaging/providers: one entry per provider schema (email, zalo, sms, ai, webhook); secrets come back masked. */
+export interface ProviderField { name: string; secret: boolean; required: boolean; default?: string | null; endpoint?: boolean }
+export interface ProviderConfig { channel: string; provider: string; configured: boolean; settings: Record<string, string | null>; fields: ProviderField[] }
+interface ProviderTestResult { status: string; provider?: string | null; providerMessageId?: string | null; error?: string | null; output?: string | null }
 
-/** Fields shown per channel when the backend has not stored any value yet. Keys containing secret/password/token/key are treated as secrets. */
-const CHANNEL_FIELDS: Record<string, string[]> = {
-  EMAIL: ['provider', 'host', 'port', 'username', 'password', 'fromEmail', 'fromName', 'useSsl'],
-  ZALO: ['oaId', 'appId', 'secretKey', 'accessToken', 'refreshToken'],
-  SMS: ['provider', 'apiUrl', 'apiKey', 'secretKey', 'brandName'],
-};
-const isSecret = (k: string) => /secret|password|token|apikey|api_key|key$/i.test(k);
-const isMasked = (v: unknown) => typeof v === 'string' && /^\*+|•+|\*{3,}/.test(v);
+/** Channels whose settings also require settings.manage (as in MessagingProvidersController). */
+const ADMIN_ONLY_CHANNELS = ['ai', 'webhook'];
 
-function ProviderCard({ channel, data }: { channel: string; data?: ProviderConfig }) {
+/**
+ * Builds the flat PUT body the API expects: only fields whose value changed; secrets are sent only when re-entered
+ * (left blank = keep the stored value). Returns null when nothing changed.
+ */
+export function providerChanges(fields: ProviderField[], stored: Record<string, string | null>, values: Record<string, string>): Record<string, string | null> | null {
+  const body: Record<string, string | null> = {};
+  for (const f of fields) {
+    const v = (values[f.name] ?? '').trim();
+    if (f.secret) { if (v) body[f.name] = v; continue; }
+    const before = stored[f.name] ?? '';
+    if (v !== before) body[f.name] = v === '' ? null : v;
+  }
+  return Object.keys(body).length ? body : null;
+}
+
+/** True when the edit changes an endpoint field, which clears stored secrets that are not re-entered. */
+export function changesEndpoint(fields: ProviderField[], body: Record<string, string | null> | null): boolean {
+  return !!body && fields.some((f) => f.endpoint && f.name in body);
+}
+
+function ProviderCard({ data }: { data: ProviderConfig }) {
   const { t } = useTranslation();
-  const stored = { ...(data?.settings ?? {}), ...(data?.config ?? {}) };
-  const keys = [...new Set([...CHANNEL_FIELDS[channel], ...Object.keys(stored)])].filter((k) => k !== 'provider');
-  const [provider, setProvider] = useState(data?.provider ?? (stored.provider as string) ?? '');
-  const [enabled, setEnabled] = useState(data?.isEnabled ?? data?.enabled ?? false);
-  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(keys.map((k) => [k, isSecret(k) || isMasked(stored[k]) ? '' : String(stored[k] ?? '')])));
+  const can = useCan();
+  const channel = data.channel;
+  const adminOnly = ADMIN_ONLY_CHANNELS.includes(channel);
+  const canEdit = !adminOnly || can(P.SettingsManage);
+  const canEditEndpoints = can(P.SettingsManage);
+  const initial = () => Object.fromEntries(data.fields.map((f) => [f.name, f.secret ? '' : (data.settings[f.name] ?? '')]));
+  const [vals, setVals] = useState<Record<string, string>>(initial);
   const [recipient, setRecipient] = useState('');
+  const [result, setResult] = useState<ProviderTestResult | null>(null);
+  const body = providerChanges(data.fields, data.settings, vals);
+  const endpointChange = changesEndpoint(data.fields, body);
   const save = useApiMutation({
-    fn: () => {
-      const config: Record<string, unknown> = {};
-      for (const k of keys) {
-        const v = vals[k];
-        if ((isSecret(k) || isMasked(stored[k])) && !v) continue; // keep stored secret
-        config[k] = k === 'port' && v ? Number(v) : k === 'useSsl' ? v === 'true' : v;
-      }
-      return api.put(`messaging/providers/${channel}`, { provider: provider || null, isEnabled: enabled, enabled, config });
-    },
+    fn: () => api.put<ProviderConfig>(`messaging/providers/${channel}`, body ?? {}),
     invalidate: [['messaging/providers']],
+    success: t('common.saved'),
   });
-  const test = useApiMutation({ fn: () => api.post(`messaging/providers/${channel}/test`, { recipient }), success: t('automation.testSent') });
+  const test = useApiMutation({
+    fn: () => api.post<ProviderTestResult>(`messaging/providers/${channel}/test`, channel === 'ai' ? { message: recipient || null } : { recipient }),
+    onSuccess: (r) => setResult(r),
+  });
+  const title = t(`automation.providerTitle.${channel}` as 'automation.providerTitle.email');
   return (
-    <Card title={<span className="flex items-center gap-2">{t(`enums.channel.${channel}` as 'enums.channel.EMAIL')}<BoolBadge value={data?.isConfigured} yes={t('common.configured')} no={t('common.notConfigured')} /></span>}
-      actions={<Button size="sm" loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button>}>
+    <Card title={<span className="flex items-center gap-2">{title}<BoolBadge value={data.configured} yes={t('common.configured')} no={t('common.notConfigured')} /></span>}
+      actions={canEdit ? <Button size="sm" disabled={!body} loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button> : undefined}>
+      <p className="mb-3 text-xs text-slate-500">{t('automation.providerName')}: <span className="font-medium text-slate-700">{data.provider}</span></p>
+      {!canEdit && <p className="mb-3 rounded bg-slate-50 p-2 text-xs text-slate-600">{t('automation.providerAdminOnly')}</p>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label={t('automation.providerName')}><Input value={provider} onChange={(e) => setProvider(e.target.value)} /></Field>
-        <div className="flex items-end pb-2"><Checkbox label={t('common.enabled')} checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /></div>
-        {keys.map((k) => (
-          <Field key={k} label={k} hint={isSecret(k) || isMasked(stored[k]) ? `${stored[k] ? String(stored[k]) + ' · ' : ''}${t('common.keepSecret')}` : undefined}>
-            <Input type={isSecret(k) ? 'password' : 'text'} autoComplete="new-password" value={vals[k] ?? ''} onChange={(e) => setVals({ ...vals, [k]: e.target.value })} />
-          </Field>
-        ))}
+        {data.fields.map((f) => {
+          const locked = !canEdit || (f.endpoint && !canEditEndpoints);
+          const hint = f.secret
+            ? `${data.settings[f.name] ? String(data.settings[f.name]) + ' · ' : ''}${t('common.keepSecret')}`
+            : f.endpoint ? t(canEditEndpoints ? 'automation.endpointHint' : 'automation.endpointLocked')
+            : f.default ? `${t('automation.defaultValue')}: ${f.default}` : undefined;
+          return (
+            <Field key={f.name} label={`${f.name}${f.required ? ' *' : ''}`} hint={hint}>
+              <Input type={f.secret ? 'password' : 'text'} autoComplete="new-password" disabled={locked} placeholder={f.default ?? undefined}
+                value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
+            </Field>
+          );
+        })}
       </div>
-      <div className="mt-4 flex items-end gap-2 border-t border-slate-100 pt-3">
-        <Field label={t('automation.testRecipient')} className="flex-1"><Input value={recipient} onChange={(e) => setRecipient(e.target.value)} /></Field>
-        <Button variant="secondary" icon={<Send className="h-4 w-4" />} disabled={!recipient.trim()} loading={test.isPending} onClick={() => test.mutate()}>{t('automation.testSend')}</Button>
-      </div>
+      {endpointChange && <p className="mt-3 rounded bg-amber-50 p-2 text-xs text-amber-800">{t('automation.endpointClearsSecrets')}</p>}
+      {channel !== 'webhook' && (
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <div className="flex items-end gap-2">
+            <Field label={channel === 'ai' ? t('automation.testPrompt') : t('automation.testRecipient')} className="flex-1">
+              <Input value={recipient} onChange={(e) => setRecipient(e.target.value)} />
+            </Field>
+            <Button variant="secondary" icon={<Send className="h-4 w-4" />} disabled={channel !== 'ai' && !recipient.trim()} loading={test.isPending}
+              onClick={() => { setResult(null); test.mutate(); }}>{t('automation.testSend')}</Button>
+          </div>
+          {result && (
+            <div className={`mt-2 rounded p-2 text-xs ${result.status === 'OK' || result.status === 'SENT' ? 'bg-emerald-50 text-emerald-800' : 'bg-red-50 text-red-700'}`}>
+              <StatusBadge group="messageStatus" code={result.status} /> {result.error ?? result.output ?? result.providerMessageId ?? ''}
+            </div>
+          )}
+        </div>
+      )}
     </Card>
   );
 }
 
 export function ProvidersPage() {
   const { t } = useTranslation();
-  const q = useQuery({ queryKey: ['messaging/providers'], queryFn: () => api.get<ProviderConfig[] | Record<string, ProviderConfig>>('messaging/providers') });
-  const byChannel = (ch: string): ProviderConfig | undefined => (Array.isArray(q.data) ? q.data.find((p) => p.channel === ch) : (q.data as Record<string, ProviderConfig> | undefined)?.[ch] ?? (q.data as Record<string, ProviderConfig> | undefined)?.[ch.toLowerCase()]);
+  const q = useQuery({ queryKey: ['messaging/providers'], queryFn: () => api.get<ProviderConfig[]>('messaging/providers') });
   return (
     <div>
       <PageHeader title={t('automation.providers')} />
       {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : (
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
-          {MessageChannels.map((ch) => <ProviderCard key={`${ch}-${q.dataUpdatedAt}`} channel={ch} data={byChannel(ch)} />)}
+        <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {(q.data ?? []).map((p) => <ProviderCard key={`${p.channel}-${q.dataUpdatedAt}`} data={p} />)}
         </div>
       )}
     </div>

@@ -122,7 +122,7 @@ public sealed class ProviderSettingsStore : IProviderSettingsStore
         return new
         {
             channel = schema.Channel.ToLowerInvariant(), provider = schema.Provider, configured = schema.IsConfigured(values),
-            settings, fields = schema.Fields.Select(f => new { f.Name, f.Secret, f.Required, f.Default })
+            settings, fields = schema.Fields.Select(f => new { f.Name, f.Secret, f.Required, f.Default, f.Endpoint })
         };
     }
 
