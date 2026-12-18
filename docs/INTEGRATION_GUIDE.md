@@ -33,7 +33,27 @@ XFLOW_CRM_CALLBACK_SECRET=xcs_...   # chỉ khi nhận callback (mục 9)
 > ⚠️ **Không bao giờ** đưa key/secret vào JavaScript chạy trên trình duyệt, file `NEXT_PUBLIC_*`, HTML, app mobile hay repo git.
 > Form trên trình duyệt gửi tới **API route của chính website** (ví dụ `POST /api/lead`), route đó mới gọi CRM.
 
-Rotate key làm key cũ **hết hiệu lực ngay**; triển khai key mới trước khi rotate trên môi trường production, hoặc rotate trong khung giờ bảo trì.
+**Đăng ký ứng dụng mới** (website / đối tác thứ 5…): **Tích hợp → Ứng dụng → Đăng ký ứng dụng** (`POST /api/v1/integration/applications`) – nhập mã
+(chữ thường, số, `-`, `_`), tên, website, mô tả, **scope** được cấp, IP allowlist, rate limit. Key + secret đầu tiên được trả **một lần**.
+
+**Scope** – ứng dụng chỉ gọi được endpoint thuộc scope đã cấp; gọi endpoint ngoài scope → **403 `insufficient_scope`** (kiểm tra sau IP allowlist, trước rate limit):
+
+| Scope | Endpoint |
+|---|---|
+| `lead.write` | `leads`, `demo-requests`, `contact-requests`, `pricing-requests`, `support-requests` |
+| `trial.write` | `trial-requests` |
+| `events.write` | `webhook/events` |
+| `customer.read` | `GET customers/status` (mục 14) |
+| `license.activate` | `licenses/activate` (mục 13) |
+| `license.read` | `licenses/verify` (mục 13) |
+
+`GET ping` không cần scope. 4 website có sẵn được cấp `lead.write, trial.write, events.write`; admin bật thêm scope trong tab *Chi tiết*.
+
+**Xoay vòng key có thời gian chồng lấn**: tab *API key* → *Tạo lại API key* với `overlapHours` (0–168,
+`POST …/rotate-key?overlapHours=24`). Với `0` mọi key cũ hết hiệu lực **ngay**; với `N > 0` key cũ vẫn dùng được thêm N giờ
+(trạng thái `EXPIRING`, phản hồi có `previousKeysValidUntil`) để website kịp triển khai key mới, sau đó trả **401 `api_key_expired`**.
+Mỗi key có *dùng lần cuối* + IP; admin có thể **thu hồi** từng key (`POST …/keys/{keyId}/revoke`) → **401 `api_key_revoked`**.
+Mỗi key có HMAC secret riêng – ký bằng secret đi kèm key đang dùng.
 
 Quản trị viên cũng cấu hình cho mỗi ứng dụng: IP allowlist (IP đơn hoặc CIDR, IPv4/IPv6), giới hạn `RateLimitPerMinute` (mặc định 60, tối đa 6000),
 `RequireSignature` (mặc định bật), callback URL (bắt buộc `https://`), danh sách sự kiện đồng bộ ngược và người phụ trách mặc định.
@@ -52,6 +72,12 @@ Base URL: `https://<crm-host>` – chỉ chấp nhận **HTTPS**. Body tối đa
 | POST | `/api/integration/v1/support-requests` | `SUPPORT` | Yêu cầu hỗ trợ |
 | POST | `/api/integration/v1/webhook/events` | – | Sự kiện từ website (mục 8) |
 | GET | `/api/integration/v1/ping` | – | Kiểm tra key, chữ ký, đồng hồ |
+| GET | `/api/integration/v1/customers/status?externalRef=…` hoặc `?email=…` | – | Trạng thái đăng ký / dùng thử / bản quyền (mục 14) |
+| POST | `/api/integration/v1/licenses/activate` | – | Kích hoạt mã bản quyền (mục 13) |
+| POST | `/api/integration/v1/licenses/verify` | – | Kiểm tra mã bản quyền (mục 13) |
+
+Tài liệu tương tác cho đội website: trong CRM **Hệ thống → Tài liệu API tích hợp** (`/integration/docs`, sinh từ `GET /api/v1/integration/catalog`),
+và nhóm thẻ **Integration Hub** trong OpenAPI/Swagger.
 
 ## 3. Xác thực & chữ ký
 
@@ -240,6 +266,8 @@ Dùng cho những gì xảy ra **sau** khi đăng ký: kích hoạt dùng thử,
 ```
 
 `status`: `processed` (đã ghi hoạt động vào lead và kích hoạt automation `website.event_received`), `ignored` (loại sự kiện chưa hỗ trợ).
+`trial.activated` còn chuyển bản ghi dùng thử (mục 12) đang `REQUESTED` của website sang `ACTIVE` (tìm theo `data.externalRef` rồi lead):
+ngày bắt đầu = `occurredAt` (giờ Việt Nam), ngày kết thúc = `data.trialEndsAt` nếu có, ngược lại cộng số ngày dùng thử; `data.instanceUrl` được lưu làm instance.
 `duplicate: true` khi `eventId` đã nhận trước đó. Lỗi và retry như mục 5–6.
 
 ## 9. Đồng bộ ngược CRM → website (callback)
@@ -387,7 +415,81 @@ var result = await crm.SubmitAsync("trial-requests", new { fullName, email, phon
 await crm.SendEventAsync(Guid.NewGuid().ToString(), "trial.activated", new { externalRef = tenantId, email }, DateTimeOffset.UtcNow);
 ```
 
-## 11. Checklist trước khi go-live
+## 11. Webhook đăng ký (CRM → website, nhiều URL / nhiều loại sự kiện)
+
+Ngoài callback URL mặc định (mục 9), mỗi ứng dụng có thể có nhiều **webhook đăng ký**: tab *Webhook đăng ký* của ứng dụng
+(`GET/POST /api/v1/integration/applications/{id}/subscriptions`, `PUT …/subscriptions/{subId}`). Mỗi webhook có tên, URL `https://`,
+danh sách sự kiện, bật/tắt và **secret ký riêng** (`xws_…`, trả một lần khi tạo hoặc khi *Tạo lại secret*).
+
+| Sự kiện | `status` có thể nhận |
+|---|---|
+| `lead.status_changed`, `lead.converted`, `opportunity.stage_changed`, `opportunity.won`, `contract.signed`, `payment.confirmed`, `contract.deployment_ready` | như bảng mục 9 |
+| `project.status_changed` | `project_pending`, `project_kickoff`, `project_survey`, …, `project_uat`, `project_acceptance`, `project_go_live`, `project_warranty`, `project_completed`, `project_on_hold`, `project_cancelled` |
+| `trial.status_changed` | `trial_requested`, `trial_active`, `trial_extended`, `trial_expired`, `trial_converted`, `trial_cancelled` |
+| `license.status_changed` | `license_issued`, `license_active`, `license_suspended`, `license_revoked`, `license_expired` |
+| `integration.ping` | gửi khi admin bấm *Gửi thử* (không cần chọn) |
+
+Danh sách đầy đủ kèm nhãn tiếng Việt: `GET /api/v1/integration/catalog` hoặc trang *Tài liệu API tích hợp*.
+Sự kiện được gửi cho ứng dụng **liên quan** tới đối tượng: ứng dụng đã gửi lead / dùng thử / bản quyền đó, hoặc mọi ứng dụng từng gửi lead của khách hàng đó.
+
+Header giống mục 9, thêm `X-XFlow-Subscription: <id>`; chữ ký dùng **secret của webhook**, `path` = path của URL webhook. Body:
+
+```json
+{
+  "eventId": "crm-evt-99120", "event": "trial.status_changed", "occurredAt": "2026-12-21T02:00:00Z",
+  "application": "hronline", "externalRef": "tenant-abc", "leadCode": "LD0001290", "customerCode": "KH000431", "productLine": "HRONLINE",
+  "status": "trial_active", "statusLabel": "Đang dùng thử",
+  "data": { "trialCode": "TR000017", "productCode": "HRO-CLOUD", "plan": "PRO", "instanceRef": "https://abc.hronline.vn", "startDate": "2026-12-21", "endDate": "2027-01-04" }
+}
+```
+
+`data` theo loại: hợp đồng/thanh toán (`contractCode`), dự án (`projectCode`), dùng thử (`trialCode`, `productCode`, `plan`, `instanceRef`, `startDate`, `endDate`), bản quyền (`licenseCode`, `productCode`, `keyLast4`, `activatedDomain`, `instanceId`, `activatedAt`, `expiresAt`); lead/cơ hội: `null`.
+Retry, `DEAD`, chống trùng, chống vòng lặp như mục 9. Tab *Lịch sử gửi* (`GET /api/v1/integration/sync-logs?applicationId=&subscriptionId=`) cho phép
+**gửi lại** (`POST /api/v1/integration/sync-logs/{id}/redeliver`): bản ghi đã `SENT` được nhân bản thành lần gửi mới (`redeliveryOfId`), bản ghi lỗi được đưa lại hàng đợi.
+
+## 12. Dùng thử sản phẩm (trial)
+
+`POST /api/integration/v1/trial-requests` (scope `trial.write`) nhận thêm `trialDays` (1–90, mặc định 14), `trialPlan` (≤ 50 ký tự) và `productCode`.
+CRM tạo lead **và** một bản ghi dùng thử `REQUESTED`; phản hồi 201 có thêm `"trialCode": "TR000017"` (gửi lại cùng `Idempotency-Key` trả lại cùng mã).
+
+Vòng đời: `REQUESTED → ACTIVE` (website gửi `trial.activated` hoặc nhân viên *Kích hoạt*) → `EXPIRED` (tự động mỗi giờ khi qua ngày kết thúc, người phụ trách nhận thông báo)
+→ có thể *Gia hạn* (`trial_extended`) hoặc *Chuyển sang mua* (`CONVERTED`, gắn hợp đồng cùng khách hàng) / *Hủy* (`CANCELLED`, cần lý do).
+Mỗi thay đổi phát `trial.status_changed` tới webhook đăng ký. Nhân viên quản lý ở tab *Dùng thử sản phẩm* của khách hàng và thẻ trên trang lead
+(API `GET/POST /api/v1/trials`, `POST /api/v1/trials/{id}/activate|extend|convert|cancel`, quyền `trials.manage`).
+
+## 13. Kích hoạt bản quyền
+
+Sau khi hợp đồng được ký, người có quyền `licenses.manage` vào tab *Kích hoạt bản quyền* của hợp đồng → *Cấp mã kích hoạt* cho dòng `LICENSE`/`UPGRADE`
+(tùy chọn: chỉ cho một ứng dụng, ngày hết hạn – mặc định ngày kết thúc hợp đồng với gói thuê bao). Mã dạng `XFL-XXXXX-XXXXX-XXXXX-XXXXX`
+(CRM lưu hash + bản mã hóa; *Xem mã* được ghi audit). Website / phần mềm của khách gửi:
+
+```json
+// POST /api/integration/v1/licenses/activate   (scope license.activate)
+{ "activationKey": "XFL-AB2CD-EF3GH-JK4LM-NP5QR", "instanceId": "tenant-abc-prod", "domain": "hr.abc.com.vn" }
+// POST /api/integration/v1/licenses/verify     (scope license.read)
+{ "activationKey": "XFL-AB2CD-EF3GH-JK4LM-NP5QR", "instanceId": "tenant-abc-prod" }
+```
+
+Phản hồi 200: `{ "licenseCode", "valid", "status", "statusLabel", "productCode", "productLine", "domain", "instanceId", "activatedAt", "expiresAt" }`.
+Kích hoạt lại cùng `instanceId` là idempotent. Lỗi 422: `license_already_activated` (đã gắn instance khác – CRM phải *Gỡ liên kết domain*),
+`license_not_active` (tạm khóa / thu hồi), `license_expired`; 404 khi mã sai hoặc mã chỉ dành cho ứng dụng khác. `activationKey` được che trong nhật ký request.
+*Tạm khóa / Mở khóa / Thu hồi / Gỡ liên kết* và hết hạn tự động đều phát `license.status_changed`.
+
+## 14. Tra cứu trạng thái khách hàng
+
+`GET /api/integration/v1/customers/status?externalRef=tenant-abc` (hoặc `?email=`; scope `customer.read`; ký với `path` **không gồm query string**)
+trả về trạng thái của các đăng ký **do chính ứng dụng gửi**, không có dữ liệu nội bộ (người phụ trách, điểm, giá trị, ghi chú):
+
+```json
+{ "found": true,
+  "registrations": [{ "leadCode": "LD0001290", "externalRef": "tenant-abc", "requestType": "trial", "status": "qualified", "statusLabel": "Đã xác định nhu cầu", "registeredAt": "2026-12-18T03:00:00Z" }],
+  "trials": [{ "trialCode": "TR000017", "status": "trial_active", "statusLabel": "Đang dùng thử", "productCode": "HRO-CLOUD", "plan": "PRO", "startDate": "2026-12-21", "endDate": "2027-01-04" }],
+  "licenses": [] }
+```
+
+404 khi không có đăng ký nào khớp.
+
+## 15. Checklist trước khi go-live
 
 - [ ] Key/secret chỉ nằm trong biến môi trường server; đã chạy test vector (mục 3) với code ký của mình.
 - [ ] `GET /api/integration/v1/ping` trả 200 từ server production (IP đã nằm trong allowlist nếu có).
@@ -396,3 +498,5 @@ await crm.SendEventAsync(Guid.NewGuid().ToString(), "trial.activated", new { ext
 - [ ] Checkbox đồng ý marketing mặc định không tích, gửi kèm `consentText`.
 - [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
 - [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.
+- [ ] Website chỉ được cấp đúng scope cần dùng; quy trình xoay key dùng `overlapHours` để không gián đoạn.
+- [ ] (Nếu dùng webhook đăng ký) đã bấm *Gửi thử* thành công và xử lý được `status` lạ (bỏ qua an toàn).

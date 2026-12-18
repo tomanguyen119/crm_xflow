@@ -21,6 +21,7 @@ import { QueryView } from '@/components/ui/states';
 import { Tabs } from '@/components/ui/Tabs';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { ServiceTermsPanel } from '@/components/renewals/ServiceTermsPanel';
+import { LicensesPanel } from '@/components/integrationX/LicensesPanel';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { RecordPaymentDialog } from '@/pages/payments/RecordPaymentDialog';
@@ -213,6 +214,7 @@ export default function ContractDetailPage() {
               { key: 'esign', label: t('salesDocs.esign.tab') },
               ...(can(P.PaymentsView) ? [{ key: 'proofs', label: t('salesDocs.proof.tab') }] : []),
               { key: 'terms', label: t('renewals.terms.title') },
+              { key: 'licenses', label: t('integrationX.licenses.title') },
               ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
@@ -249,6 +251,7 @@ export default function ContractDetailPage() {
             {tab === 'esign' && <ContractESignPanel contract={c} />}
             {tab === 'proofs' && <PaymentProofsPanel contractId={c.id} />}
             {tab === 'terms' && <ServiceTermsPanel contractId={c.id} contractActive={active} />}
+            {tab === 'licenses' && <LicensesPanel contractId={c.id} items={c.items} signed={active} />}
             {tab === 'activities' && <ActivityTimeline entityType="CONTRACT" entityId={c.id} customerId={c.customerId} />}
             {tab === 'files' && <FilesPanel entityType="CONTRACT" entityId={c.id} canUpload={can(P.ContractsUpdate)} />}
             <ConfirmDialog open={dialog === 'submit' || dialog === 'approve'} onClose={close} loading={act.isPending} message={dialog === 'approve' ? `${t('contracts.approve')}?` : `${t('contracts.submit')}?`} onConfirm={() => (dialog === 'submit' || dialog === 'approve') && act.mutate(dialog)} />

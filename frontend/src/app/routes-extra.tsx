@@ -27,6 +27,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/integration/requests', perm: P.IntegrationManage, element: named(integrationLogs, 'RequestsPage') },
   { path: '/integration/sync-logs', perm: P.IntegrationManage, element: named(integrationLogs, 'SyncLogsPage') },
   { path: '/integration/webhook-events', perm: P.IntegrationManage, element: named(integrationLogs, 'WebhookEventsPage') },
+  { path: '/integration/docs', perm: P.IntegrationManage, element: page(() => import('@/pages/integration/ApiDocsPage')) },
   { path: '/automation/workflows', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowsPage')) },
   { path: '/automation/workflows/:id', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowBuilderPage')) },
   { path: '/automation/executions', perm: P.AutomationView, element: page(() => import('@/pages/automation/ExecutionsPage')) },

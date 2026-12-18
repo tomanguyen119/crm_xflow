@@ -19,6 +19,7 @@ import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { CustomerTrainingHistory } from '@/components/delivery/CustomerTrainingHistory';
 import { Customer360Panel } from '@/components/customerSuccess/Customer360Panel';
+import { TrialsPanel } from '@/components/integrationX/TrialsPanel';
 import { TasksPanel } from '@/components/shared/TasksPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { OpportunityFormDialog } from '@/pages/opportunities/OpportunityFormDialog';
@@ -68,6 +69,7 @@ export default function CustomerDetailPage() {
               { key: 'quotations', label: t('customers.quotations'), hidden: !can(P.QuotationsView) },
               { key: 'contracts', label: t('customers.contracts'), count: c.contracts?.length, hidden: !can(P.ContractsView) },
               ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
+              { key: 'trials', label: t('integrationX.trials.title') },
               { key: 'trainings', label: t('projectMeetings.trainingHistory') },
               { key: 'files', label: t('customers.files') },
             ]} />
@@ -145,6 +147,7 @@ export default function CustomerDetailPage() {
             )}
             {tab === 'activities' && <ActivityTimeline entityType="CUSTOMER" entityId={c.id} customerId={c.id} byCustomer />}
             {tab === 'success360' && <Customer360Panel customerId={c.id} />}
+            {tab === 'trials' && <TrialsPanel customerId={c.id} />}
             {tab === 'trainings' && <CustomerTrainingHistory customerId={c.id} />}
             {tab === 'files' && <FilesPanel entityType="CUSTOMER" entityId={c.id} canUpload={can(P.CustomersUpdate)} />}
             <CustomerFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} customer={c} />

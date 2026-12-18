@@ -119,6 +119,7 @@ export const menu: MenuGroup[] = [
       { key: 'requests', label: 'integrationRequests', to: '/integration/requests', icon: ClipboardList, perm: P.IntegrationManage },
       { key: 'sync', label: 'syncLogs', to: '/integration/sync-logs', icon: GitBranch, perm: P.IntegrationManage },
       { key: 'webhooks', label: 'webhookEvents', to: '/integration/webhook-events', icon: Webhook, perm: P.IntegrationManage },
+      { key: 'apiDocs', label: 'integrationDocs', to: '/integration/docs', icon: BookOpen, perm: P.IntegrationManage },
     ],
   },
 ];
