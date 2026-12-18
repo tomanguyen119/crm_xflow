@@ -407,6 +407,7 @@ Index: `IX_Customers_Domain` (WebsiteDomain) WHERE ([WebsiteDomain] IS NOT NULL 
 | Status | varchar(20) | NOT NULL |  |  |  |
 | Score | int | NULL |  |  |  |
 | Grade | varchar(10) | NULL |  |  |  |
+| Qualification | varchar(20) | NULL |  |  | QUALIFIED / UNQUALIFIED (LeadScorer), migration 0455 |
 | ScoreReasonsJson | nvarchar(max) | NULL |  |  |  |
 | ScoredAt | datetime2 | NULL |  |  |  |
 | Priority | varchar(10) | NOT NULL |  |  |  |

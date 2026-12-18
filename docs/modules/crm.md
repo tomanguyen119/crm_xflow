@@ -27,7 +27,10 @@ registered, no notification is written and everything else still works.
 4. **Product** – `ProductLine` from the command → product code (`crm.Products.Code`) → the integration application
    (`SourceApplicationId`, else app whose website domain = source website). `ProductId` = the line's main product.
 5. **Scoring** – `LeadScorer` (8 explained criteria, 0-100, HOT/WARM/COLD, priority). `InteractionCount` = number of earlier
-   registrations of the same phone/email/tax code. Stored in `Score/Grade/Priority/ScoreReasonsJson/ScoredAt`.
+   registrations of the same phone/email/tax code. Stored in `Score/Grade/Qualification/Priority/ScoreReasonsJson/ScoredAt`.
+   `Qualification` (migration 0455) = QUALIFIED when score ≥ 45, the lead has a phone or e-mail and is not a support request, else
+   UNQUALIFIED; recomputed on intake, edit and rescore, returned in lead list/detail, filterable (`?qualification=`), shown on the lead
+   list (column + filter) and the lead score card. It is the scorer's verdict and independent of the workflow status `QUALIFIED`.
 6. **Assignment** (`LeadAssignmentService`, `sp_getapplock 'crm:lead-assignment'`): explicit owner → round-robin among active STAFF users
    with role SALES_STAFF/SALES_MANAGER having skill `SALES_{PRODUCTLINE}` (fallback: active SALES_STAFF) choosing fewest open leads
    (NEW/CONTACTED/NURTURING/QUALIFIED), tie → least recently assigned (never assigned first) → lowest id → `DefaultOwnerUserId` → unassigned.
@@ -60,7 +63,7 @@ UNQUALIFIED requires `reason` (stored in `UnqualifiedReason`, open lead tasks ar
 ## Endpoints (`/api/v1`) and permissions
 | Endpoint | Permission |
 |---|---|
-| `GET leads` (status, grade, ownerUserId, sourceWebsite, productLine, requestType, from, to, search) · `GET leads/{id}` · `GET leads/{id}/duplicates` | leads.view |
+| `GET leads` (status, grade, qualification, ownerUserId, sourceWebsite, productLine, requestType, from, to, search) · `GET leads/{id}` · `GET leads/{id}/duplicates` | leads.view |
 | `POST leads` (manual; channel MANUAL/REFERRAL/EVENT/OTHER; users without leads.assign own what they create) | leads.create |
 | `PUT leads/{id}` (rowVersion; always rescored) · `POST leads/{id}/status` · `POST leads/{id}/rescore` | leads.update |
 | `DELETE leads/{id}` (soft, cancels open tasks) | leads.delete |

@@ -53,8 +53,8 @@ public sealed class LeadsController : ControllerBase
     [HttpGet, HasPermission(Permissions.LeadsView)]
     public Task<PagedResult<LeadListItemDto>> List([FromQuery] string? status, [FromQuery] string? grade, [FromQuery] long? ownerUserId,
         [FromQuery] string? sourceWebsite, [FromQuery] string? productLine, [FromQuery] string? requestType, [FromQuery] DateTime? from,
-        [FromQuery] DateTime? to, [FromQuery] PageRequest page, CancellationToken ct) =>
-        _leads.ListAsync(new LeadQuery(status, grade, ownerUserId, sourceWebsite, productLine, requestType, from, to), page, ct);
+        [FromQuery] DateTime? to, [FromQuery] string? qualification, [FromQuery] PageRequest page, CancellationToken ct) =>
+        _leads.ListAsync(new LeadQuery(status, grade, ownerUserId, sourceWebsite, productLine, requestType, from, to, qualification), page, ct);
 
     [HttpGet("{id:long}"), HasPermission(Permissions.LeadsView)]
     public Task<LeadDto> Get(long id, CancellationToken ct) => _leads.GetAsync(id, ct);
