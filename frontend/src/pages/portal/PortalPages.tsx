@@ -26,6 +26,7 @@ import { ProjectDiscussion, TaskCommentsButton, TaskCommentsDrawer } from '@/com
 import { TicketDiscussion, TicketEvidence } from '@/components/delivery/TicketDiscussion';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
 import { PortalDocumentsPanel } from '@/components/delivery/PortalDocumentsPanel';
+import { PortalProjectMeetings, PortalUpcomingMeetingsCard } from '@/components/delivery/PortalMeetings';
 import { ProgressBar } from '@/pages/projects/ProjectsPage';
 import { ProjectGanttTab } from '@/pages/projects/ProjectDetailPage';
 import { orderTasks } from '@/pages/projects/ProjectTaskDialogs';
@@ -89,6 +90,7 @@ export function PortalDashboardPage() {
             </ul>
           )}
         </Card>
+        <PortalUpcomingMeetingsCard className="xl:col-span-3" />
         <Card title={t('portal.contracts')} bodyClassName="p-0" className="xl:col-span-2">
           <DataTable rows={d.contracts} columns={[
             { key: 'code', header: t('common.code'), render: (c) => <span className="inline-flex items-center gap-1 font-mono text-xs"><FileSignature className="h-3.5 w-3.5" />{c.contractNumber ?? c.code}</span> },
@@ -153,6 +155,7 @@ export function PortalProjectDetailPage() {
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
         { key: 'documents', label: t('projectDocuments.tab') },
+        { key: 'meetings', label: t('projectMeetings.tab') },
         { key: 'discussion', label: t('projects.tabComments') },
       ]} />
       <div className="mt-4">
@@ -204,6 +207,7 @@ export function PortalProjectDetailPage() {
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload canResubmit /></Card>}
         {tab === 'documents' && <Card><PortalDocumentsPanel projectId={id} phases={phases} /></Card>}
         {tab === 'discussion' && <Card><ProjectDiscussion base={`portal/projects/${id}`} queryKey={['portal', 'projects', id]} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
+        {tab === 'meetings' && <PortalProjectMeetings projectId={id} />}
       </div>
       <TaskCommentsDrawer task={discussTask} onClose={() => setDiscussTask(null)} base={`portal/projects/${id}`} queryKey={['portal', 'projects', id]} />
     </div>

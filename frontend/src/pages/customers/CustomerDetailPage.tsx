@@ -17,6 +17,7 @@ import { QueryView } from '@/components/ui/states';
 import { Tabs } from '@/components/ui/Tabs';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
+import { CustomerTrainingHistory } from '@/components/delivery/CustomerTrainingHistory';
 import { TasksPanel } from '@/components/shared/TasksPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { OpportunityFormDialog } from '@/pages/opportunities/OpportunityFormDialog';
@@ -65,6 +66,7 @@ export default function CustomerDetailPage() {
               { key: 'quotations', label: t('customers.quotations'), hidden: !can(P.QuotationsView) },
               { key: 'contracts', label: t('customers.contracts'), count: c.contracts?.length, hidden: !can(P.ContractsView) },
               ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
+              { key: 'trainings', label: t('projectMeetings.trainingHistory') },
               { key: 'files', label: t('customers.files') },
             ]} />
             {tab === 'overview' && (
@@ -140,6 +142,7 @@ export default function CustomerDetailPage() {
               </Card>
             )}
             {tab === 'activities' && <ActivityTimeline entityType="CUSTOMER" entityId={c.id} customerId={c.id} byCustomer />}
+            {tab === 'trainings' && <CustomerTrainingHistory customerId={c.id} />}
             {tab === 'files' && <FilesPanel entityType="CUSTOMER" entityId={c.id} canUpload={can(P.CustomersUpdate)} />}
             <CustomerFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} customer={c} />
             <ContactFormDialog open={dialog === 'contact'} onClose={() => setDialog(null)} customerId={c.id} />

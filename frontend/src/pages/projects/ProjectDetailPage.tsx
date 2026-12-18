@@ -25,6 +25,7 @@ import { ProjectDiscussion, TaskCommentsButton, TaskCommentsDrawer } from '@/com
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
 import { ProjectDocumentsPanel } from '@/components/delivery/ProjectDocumentsPanel';
+import { ProjectMeetingsPanel } from '@/components/delivery/ProjectMeetingsPanel';
 import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
@@ -52,7 +53,7 @@ export function ProjectGanttTab({ path }: { path: string }) {
   return <GanttChart data={q.data} />;
 }
 
-const PROJECT_TABS = ['overview', 'tasks', 'gantt', 'members', 'approvals', 'data', 'comments', 'files'] as const;
+const PROJECT_TABS = ['overview', 'tasks', 'gantt', 'members', 'approvals', 'data', 'meetings', 'comments', 'files'] as const;
 
 export default function ProjectDetailPage() {
   const { id: idParam } = useParams();
@@ -106,6 +107,7 @@ export default function ProjectDetailPage() {
         { key: 'members', label: t('projects.tabMembers'), count: members.length },
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
+        { key: 'meetings', label: t('projectMeetings.tab') },
         { key: 'comments', label: t('projects.tabComments') },
         { key: 'files', label: t('projectDocuments.tab') },
       ]} />
@@ -205,6 +207,7 @@ export default function ProjectDetailPage() {
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`projects/${id}`} canUpload={updateTasks} canReview={updateTasks} /></Card>}
         {tab === 'comments' && <Card><ProjectDiscussion base={`projects/${id}`} queryKey={['projects', id]} allowInternal taskTitle={taskTitle} /></Card>}
         {tab === 'files' && <ProjectDocumentsPanel projectId={id} phases={phases} projectManagerId={p.projectManagerId} />}
+        {tab === 'meetings' && <ProjectMeetingsPanel projectId={id} customerId={p.customerId} projectManagerId={p.projectManagerId} members={members} />}
       </div>
       <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />
       <StatusDialog open={statusOpen} onClose={() => setStatusOpen(false)} projectId={id} current={p.status} />
