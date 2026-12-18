@@ -29,7 +29,7 @@ test.describe('staff (live backend)', () => {
     page.on('pageerror', (e) => errors.push(e.message));
     await login(page, email!, password!);
     await expect(page).not.toHaveURL(/\/login/);
-    const paths = ['/', '/leads', '/customers', '/opportunities', '/tasks', '/products', '/quotations', '/contracts', '/payments', '/receivables',
+    const paths = ['/', '/leads', '/customers', '/opportunities', '/tasks', '/products', '/quotations', '/contracts', '/payments', '/payments/refunds', '/receivables',
       '/projects', '/tickets', '/sla-policies', '/kb', '/automation/workflows', '/reports', '/system/users', '/system/roles', '/system/audit-logs', '/profile',
       '/marketing/campaigns', '/marketing/segments', '/marketing/tags', '/dashboard/marketing', '/discovery/campaigns', '/ai', '/ai/actions', '/ai/insights', '/ai/settings',
       '/automation/workflows/new', '/system/holidays', '/discovery/results', '/messaging/providers', '/dashboard/sales'];

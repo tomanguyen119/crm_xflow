@@ -6,6 +6,7 @@ import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { api, type Paged } from '@/lib/api';
 import { formatDateTime } from '@/lib/format';
+import { isWarningNotification, notificationLink, notificationTypeLabel } from '@/lib/notifications';
 import { normalizePaged, useApiMutation } from '@/lib/hooks';
 import { Spinner } from '@/components/ui/states';
 import type { Notification } from '@/types/models';
@@ -62,12 +63,16 @@ export function NotificationsBell() {
                   className={clsx('block w-full border-b border-slate-50 px-3 py-2 text-left hover:bg-slate-50', !n.isRead && 'bg-brand-50/50')}
                   onClick={() => {
                     if (!n.isRead) markRead.mutate(n.id);
-                    if (n.link && n.link.startsWith('/')) { nav(n.link); setOpen(false); }
+                    const to = notificationLink(n);
+                    if (to) { nav(to); setOpen(false); }
                   }}
                 >
                   <div className="flex items-start gap-2">
                     {!n.isRead && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-brand-600" />}
                     <div className="min-w-0">
+                      {notificationTypeLabel(n.type) && (
+                        <div className={clsx('text-[11px] font-semibold uppercase', isWarningNotification(n.type) ? 'text-amber-700' : 'text-slate-500')}>{notificationTypeLabel(n.type)}</div>
+                      )}
                       <div className="text-sm font-medium text-slate-800">{n.title}</div>
                       {n.body && <div className="line-clamp-2 text-xs text-slate-500">{n.body}</div>}
                       <div className="mt-0.5 text-[11px] text-slate-400">{formatDateTime(n.createdAt)}</div>

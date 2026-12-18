@@ -101,6 +101,19 @@ export interface Payment extends Audited {
   confirmedAt?: string | null; rejectReason?: string | null; note?: string | null;
   /** Recorder: may not confirm their own payment (separation of duties). */
   createdBy?: number | null; createdByName?: string | null; confirmedByName?: string | null;
+  /** Sum of CONFIRMED refunds (pending ones are not included). */
+  refundedAmount?: number | null;
+  /** Only on `GET payments/{id}`. */
+  refunds?: Refund[] | null;
+}
+
+/** `GET payments/refunds` item; also `payments/{id}.refunds[]`. */
+export interface Refund {
+  id: number; paymentId: number; paymentCode?: string | null; contractId: number; contractCode?: string | null; customerName?: string | null;
+  amount: number; reason: string; method: string; refundedAt: string; reference?: string | null; status: string;
+  /** Requester: may not approve their own refund (separation of duties). */
+  requestedBy?: number | null; requestedByName?: string | null; requestedAt?: string | null;
+  decidedBy?: number | null; decidedByName?: string | null; decidedAt?: string | null; decisionNote?: string | null; rowVersion?: string | null;
 }
 
 export interface Contract extends Audited {
@@ -110,6 +123,10 @@ export interface Contract extends Audited {
   warrantyMonths?: number | null; warrantyEndDate?: string | null; maintenanceStartDate?: string | null; maintenanceEndDate?: string | null;
   status: string; signedAt?: string | null; signedByCustomer?: string | null; signedByCompany?: string | null; ownerUserId?: number | null; ownerName?: string | null;
   cancelReason?: string | null; items?: QuotationItem[]; paymentSchedules?: PaymentSchedule[]; payments?: Payment[];
+  /** Set when a confirmed refund left a deployment-trigger installment unpaid after the project started. */
+  deploymentConditionLostAt?: string | null;
 }
 
-export interface Notification { id: number; type: string; title: string; body?: string | null; link?: string | null; isRead: boolean; createdAt: string }
+export interface Notification {
+  id: number; type: string; title: string; body?: string | null; link?: string | null; entityType?: string | null; entityId?: number | null; isRead: boolean; createdAt: string;
+}

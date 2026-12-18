@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { holidayDay, isDuplicateDateError, sortHolidays, validateHoliday, weekday } from './holidays';
+import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, validateHoliday, weekday } from './holidays';
 
 const rows = [
   { id: 2, date: '2027-09-02T00:00:00', name: 'Quốc khánh' },
@@ -29,5 +29,23 @@ describe('holidays', () => {
 
   it('sorts by date', () => {
     expect(sortHolidays(rows).map((h) => h.id)).toEqual([1, 2]);
+  });
+});
+
+describe('SLA recalculation toast', () => {
+  it('reads ticketsRecalculated from POST/PUT/DELETE responses', () => {
+    expect(ticketsRecalculated({ id: 1, date: '2027-01-01', name: 'x', ticketsRecalculated: 4 })).toBe(4);
+    expect(ticketsRecalculated({ ticketsRecalculated: 0 })).toBe(0);
+    expect(ticketsRecalculated(undefined)).toBeNull();
+    expect(ticketsRecalculated({ ticketsRecalculated: '4' })).toBeNull();
+    expect(ticketsRecalculated({ ticketsRecalculated: -1 })).toBeNull();
+  });
+  it('picks the message for save and delete', () => {
+    expect(holidayToastKey('saved', 3)).toBe('holidays.savedRecalc');
+    expect(holidayToastKey('saved', 0)).toBe('holidays.savedNoRecalc');
+    expect(holidayToastKey('saved', null)).toBe('common.saved');
+    expect(holidayToastKey('deleted', 2)).toBe('holidays.deletedRecalc');
+    expect(holidayToastKey('deleted', 0)).toBe('holidays.deletedNoRecalc');
+    expect(holidayToastKey('deleted', null)).toBe('common.deleted');
   });
 });

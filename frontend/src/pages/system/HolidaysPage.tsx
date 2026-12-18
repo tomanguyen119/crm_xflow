@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { serverFieldErrors } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
-import { holidayDay, isDuplicateDateError, sortHolidays, validateHoliday, weekday, type Holiday, type HolidayForm } from '@/lib/holidays';
+import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, validateHoliday, weekday, type Holiday, type HolidayForm } from '@/lib/holidays';
 import { useApiMutation } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
@@ -44,8 +44,8 @@ export default function HolidaysPage() {
       const body = { date: v.date, name: v.name.trim(), rowVersion: current?.rowVersion };
       return current ? api.put<Holiday>(`settings/holidays/${current.id}`, body) : api.post<Holiday>('settings/holidays', body);
     },
-    invalidate: [['holidays']],
-    success: t('common.saved'),
+    invalidate: [['holidays'], ['tickets']],
+    success: (h) => { const n = ticketsRecalculated(h); return t(holidayToastKey('saved', n), { count: n ?? 0 }); },
     onSuccess: (h) => { setEditing(null); const y = Number(holidayDay(h).slice(0, 4)); if (y && y !== year) setYear(y); },
     onError: (e) => {
       if (isDuplicateDateError(e)) { setServerErrors({ date: t('holidays.duplicate') }); return true; }
@@ -54,7 +54,12 @@ export default function HolidaysPage() {
       return false;
     },
   });
-  const remove = useApiMutation({ fn: (id: number) => api.del(`settings/holidays/${id}`), invalidate: [['holidays']], success: t('common.deleted'), onSuccess: () => setToDelete(null) });
+  const remove = useApiMutation({
+    fn: (id: number) => api.del<{ ticketsRecalculated?: number } | undefined>(`settings/holidays/${id}`),
+    invalidate: [['holidays'], ['tickets']],
+    success: (r) => { const n = ticketsRecalculated(r); return t(holidayToastKey('deleted', n), { count: n ?? 0 }); },
+    onSuccess: () => setToDelete(null),
+  });
 
   const submit = () => {
     setTouched(true);
@@ -78,6 +83,7 @@ export default function HolidaysPage() {
         <ul className="list-disc space-y-1 pl-4">
           <li>{t('holidays.explainUsage')}</li>
           <li>{t('holidays.explainTiming')}</li>
+          <li>{t('holidays.explainProjects')}</li>
           <li>{t('holidays.explainYearly')}</li>
         </ul>
       </div>

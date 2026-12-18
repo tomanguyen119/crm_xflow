@@ -36,3 +36,19 @@ export function isDuplicateDateError(err: unknown): boolean {
 }
 
 export const sortHolidays = (rows: readonly Holiday[]): Holiday[] => [...rows].sort((a, b) => holidayDay(a).localeCompare(holidayDay(b)));
+
+/** `ticketsRecalculated` of a POST/PUT/DELETE response (open business-hours tickets whose SLA deadlines were recomputed), or null when absent. */
+export function ticketsRecalculated(response: unknown): number | null {
+  if (!response || typeof response !== 'object') return null;
+  const n = (response as { ticketsRecalculated?: unknown }).ticketsRecalculated;
+  return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export type HolidayToastKey = 'common.saved' | 'common.deleted' | 'holidays.savedRecalc' | 'holidays.savedNoRecalc' | 'holidays.deletedRecalc' | 'holidays.deletedNoRecalc';
+
+/** Toast after a save/delete: says how many open tickets had their SLA deadlines recalculated (`{{count}}`). */
+export function holidayToastKey(kind: 'saved' | 'deleted', recalculated: number | null): HolidayToastKey {
+  if (recalculated === null) return kind === 'saved' ? 'common.saved' : 'common.deleted';
+  if (recalculated === 0) return kind === 'saved' ? 'holidays.savedNoRecalc' : 'holidays.deletedNoRecalc';
+  return kind === 'saved' ? 'holidays.savedRecalc' : 'holidays.deletedRecalc';
+}

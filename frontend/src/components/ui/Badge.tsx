@@ -24,7 +24,7 @@ const toneByCode: Record<string, Tone> = {
   OPEN: 'brand', IN_PROGRESS: 'info', DONE: 'success', CANCELLED: 'neutral',
   DRAFT: 'neutral', PENDING_APPROVAL: 'warning', APPROVED: 'success', REJECTED: 'danger', SENT: 'info', ACCEPTED: 'success', DECLINED: 'danger',
   EXPIRED: 'neutral', SUPERSEDED: 'neutral', PENDING_SIGNATURE: 'warning', SIGNED: 'success', COMPLETED: 'success', LIQUIDATED: 'neutral',
-  PENDING: 'warning', PARTIAL: 'info', PAID: 'success', PENDING_CONFIRMATION: 'warning', CONFIRMED: 'success',
+  PENDING: 'warning', PARTIAL: 'info', PAID: 'success', PENDING_CONFIRMATION: 'warning', CONFIRMED: 'success', REFUNDED: 'neutral',
   PROCESSED: 'success', FAILED: 'danger', RECEIVED: 'info', IGNORED: 'neutral', SKIPPED: 'neutral', DEAD: 'danger',
   PAUSED: 'warning', ARCHIVED: 'neutral', RUNNING: 'info', WAITING: 'warning', QUEUED: 'neutral', DELIVERED: 'success', OPENED: 'success',
   CLICKED: 'success', BOUNCED: 'danger', BLOCKED: 'danger', CLEAN: 'success', INFECTED: 'danger', ERROR: 'danger',

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, FilePlus2, FolderKanban, PenLine, Save, Upload, Wallet, Workflow } from 'lucide-react';
+import { AlertTriangle, Check, FilePlus2, FolderKanban, PenLine, Save, Upload, Wallet, Workflow } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -9,6 +9,7 @@ import { useApiMutation, useApiQuery } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
 import { splitByPercent } from '@/lib/quotation';
+import { contractRefundsLink } from '@/lib/refunds';
 import type { Contract, Payment, PaymentSchedule, Quotation, QuotationItem } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
@@ -160,6 +161,19 @@ export default function ContractDetailPage() {
                 {(s === 'SIGNED' || s === 'IN_PROGRESS') && can(P.ProjectsManage) && <Button variant="secondary" icon={<FolderKanban className="h-4 w-4" />} loading={toProject.isPending} title={t('contracts.openProjectHint')} onClick={() => toProject.mutate()}>{t('contracts.openProject')}</Button>}
                 {active && can(P.QuotationsCreate) && <Button variant="secondary" icon={<FilePlus2 className="h-4 w-4" />} onClick={() => setDialog('renewal')}>{t('contracts.renewal')}</Button>}
               </>} />
+            {c.deploymentConditionLostAt && (
+              <div role="alert" data-testid="deployment-condition-lost" className="mb-4 flex gap-3 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                <div className="space-y-1">
+                  <p className="font-semibold">{t('contracts.deploymentConditionLost', { date: formatDate(c.deploymentConditionLostAt) })}</p>
+                  <p>{t('contracts.deploymentConditionLostHint')}</p>
+                  <p className="flex flex-wrap gap-x-4">
+                    {can(P.PaymentsView) && <Link className="font-medium text-brand-700 hover:underline" to={contractRefundsLink(c.id)}>{t('contracts.viewRefunds')}</Link>}
+                    <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => setTab('payments')}>{t('contracts.viewPayments')}</button>
+                  </p>
+                </div>
+              </div>
+            )}
             <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
               <Card className="xl:col-span-2">
                 <InfoGrid cols={3} items={[
@@ -209,9 +223,12 @@ export default function ContractDetailPage() {
             {tab === 'payments' && (
               <Card bodyClassName="p-0">
                 <DataTable<Payment> rows={c.payments} columns={[
-                  { key: 'code', header: t('common.code'), render: (p) => <span className="font-mono text-xs">{p.code}</span> },
+                  { key: 'code', header: t('common.code'), render: (p) => (can(P.PaymentsView)
+                    ? <Link className="font-mono text-xs text-brand-700 hover:underline" to={`/payments/${p.id}`}>{p.code ?? `#${p.id}`}</Link>
+                    : <span className="font-mono text-xs">{p.code}</span>) },
                   { key: 'paidAt', header: t('payments.paidAt'), render: (p) => formatDate(p.paidAt) },
                   { key: 'amount', header: t('payments.amount'), align: 'right', render: (p) => formatMoney(p.amount, p.currency) },
+                  { key: 'refundedAmount', header: t('refunds.refunded'), align: 'right', render: (p) => (p.refundedAmount ? <span className="text-amber-700">− {formatMoney(p.refundedAmount, p.currency)}</span> : '—') },
                   { key: 'method', header: t('payments.method'), render: (p) => label('paymentMethod', p.method) },
                   { key: 'referenceNo', header: t('payments.referenceNo') },
                   { key: 'status', header: t('common.status'), render: (p) => <StatusBadge group="paymentStatus" code={p.status} /> },

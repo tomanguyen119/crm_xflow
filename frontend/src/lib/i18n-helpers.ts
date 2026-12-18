@@ -12,7 +12,7 @@ export function tx(key: string, options?: Record<string, unknown>): string {
 export type EnumGroup =
   | 'productLine' | 'leadStatus' | 'grade' | 'priority' | 'requestType' | 'sourceChannel' | 'stage' | 'customerStatus' | 'contactRole'
   | 'activityType' | 'entityType' | 'taskStatus' | 'productCategory' | 'licenseModel' | 'itemType' | 'quotationType' | 'quotationStatus'
-  | 'contractType' | 'contractStatus' | 'scheduleStatus' | 'paymentMethod' | 'paymentSource' | 'paymentStatus' | 'requestStatus'
+  | 'contractType' | 'contractStatus' | 'scheduleStatus' | 'paymentMethod' | 'paymentSource' | 'paymentStatus' | 'refundMethod' | 'refundStatus' | 'requestStatus'
   | 'webhookStatus' | 'syncStatus' | 'workflowStatus' | 'executionStatus' | 'channel' | 'purpose' | 'messageStatus' | 'dataScope'
   | 'scanStatus' | 'discoveryStatus' | 'userType' | 'language' | 'nodeType' | 'report'
   | 'projectStatus' | 'health' | 'projectRole' | 'projectTaskStatus' | 'dependencyType' | 'approvalType' | 'approvalStatus' | 'dataCategory' | 'dataStatus' | 'ticketType' | 'ticketPriority' | 'ticketStatus' | 'ticketChannel' | 'scopeDecision' | 'crStatus' | 'kbStatus'

@@ -53,6 +53,7 @@ export default function ReceivablesPage() {
           </div>
         ))}
       </div>
+      <p className="-mt-2 mb-4 text-xs text-slate-500">{t('receivables.netNote')}</p>
       <Card bodyClassName="p-0">
         <FilterBar onReset={() => { setCustomerId(null); setOverdueOnly(false); }}>
           <FilterItem label={t('receivables.customer')} className="w-64"><CustomerSelect value={customerId} onChange={(id) => setCustomerId(id)} /></FilterItem>

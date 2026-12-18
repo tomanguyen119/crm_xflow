@@ -38,6 +38,8 @@ const routes: AppRoute[] = [
   { path: '/contracts/new', perm: P.ContractsCreate, element: page(() => import('@/pages/contracts/ContractWizardPage')) },
   { path: '/contracts/:id', perm: P.ContractsView, element: page(() => import('@/pages/contracts/ContractDetailPage')) },
   { path: '/payments', perm: P.PaymentsView, element: page(() => import('@/pages/payments/PaymentsPage')) },
+  { path: '/payments/refunds', perm: P.PaymentsView, element: page(() => import('@/pages/payments/RefundsPage')) },
+  { path: '/payments/:id', perm: P.PaymentsView, element: page(() => import('@/pages/payments/PaymentDetailPage')) },
   { path: '/receivables', perm: P.ReceivablesView, element: page(() => import('@/pages/payments/ReceivablesPage')) },
   ...appRoutesExtra,
 ];
