@@ -490,7 +490,8 @@ WHERE ContractId=@id AND Status='PENDING_CONFIRMATION'", new { id, reason = "H�
             $"Gia hạn bảo trì {r.Months} tháng - {c.Code}", c.Currency, null, r.ValidUntil, 0,
             start is null ? null : $"Thời gian bảo trì từ {start:dd/MM/yyyy} đến {start.Value.AddMonths(r.Months).AddDays(-1):dd/MM/yyyy}.",
             null, owner, items, null);
-        var qid = await _quotations.CreateInTransactionAsync(conn, tx, request, c.Id, ct);
+        // authorised through the contract (LoadAsync applies the contract data scope)
+        var qid = await _quotations.CreateInTransactionAsync(conn, tx, request, c.Id, ct, enforceScope: false);
         await _audit.WriteAsync(conn, tx, "CONTRACT_RENEWAL_QUOTATION_CREATED", SalesEntityTypes.Contract, id, null, new { quotationId = qid, r.Months }, ct);
         var dto = await _quotations.LoadAsync(conn, tx, qid, false, ct);
         await tx.CommitAsync(ct);

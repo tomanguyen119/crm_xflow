@@ -41,9 +41,9 @@ public class BankWebhookTests : IClassFixture<SalesConfiguredApiFactory>
     [Fact]
     public async Task Matched_transfer_creates_confirmed_payment_idempotently_and_triggers_deployment()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, manager) = await _f.LoginAsAsync("SALES_MANAGER");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Ngân Hàng Khớp Lệnh", "finance@khoplenh.vn");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Ngân Hàng Khớp Lệnh", "finance@khoplenh.vn", ownerUserId: staffId);
         var (cid, code, total, scheduleIds) = await _kit.SignedContractAsync(staff, manager, customerId, new[] { 50m, 50m }, new[] { true, false });
         var first = total / 2m;
 
@@ -74,10 +74,10 @@ public class BankWebhookTests : IClassFixture<SalesConfiguredApiFactory>
     [Fact]
     public async Task Unmatched_transfer_is_stored_for_manual_review_and_can_be_matched()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, manager) = await _f.LoginAsAsync("SALES_MANAGER");
         var (_, accountant) = await _f.LoginAsAsync("ACCOUNTANT");
-        var customerId = await _kit.InsertCustomerAsync("Công ty CP Chuyển Khoản Lạ");
+        var customerId = await _kit.InsertCustomerAsync("Công ty CP Chuyển Khoản Lạ", ownerUserId: staffId);
         var (cid, _, _, scheduleIds) = await _kit.SignedContractAsync(staff, manager, customerId);
 
         var r = await ReadAsync(await SendAsync(new { transactionId = $"UNK-{cid}", amount = 10_000_000m, transactionAt = DateTime.UtcNow, description = "chuyen tien thanh toan" }));
@@ -106,8 +106,8 @@ public class BankWebhookTests : IClassFixture<SalesConfiguredApiFactory>
     [Fact]
     public async Task Auto_approve_below_threshold()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Đơn Hàng Nhỏ");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Đơn Hàng Nhỏ", ownerUserId: staffId);
         var q = await PostAsync(staff, "/api/v1/quotations", new
         {
             customerId, title = "Đào tạo bổ sung",

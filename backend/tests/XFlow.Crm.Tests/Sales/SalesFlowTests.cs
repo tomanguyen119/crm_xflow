@@ -22,7 +22,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         var (_, accountant) = await _f.LoginAsAsync("ACCOUNTANT");
         var (_, accountant2) = await _f.LoginAsAsync("ACCOUNTANT");
 
-        var customerId = await _kit.InsertCustomerAsync();
+        var customerId = await _kit.InsertCustomerAsync(ownerUserId: staffId);
         var oppId = await _kit.InsertOpportunityAsync(customerId, staffId, "DEMO");
         var licence = await _kit.ProductIdAsync("XFLOW-PLATFORM");
         var impl = await _kit.ProductIdAsync("SVC-IMPLEMENTATION");
@@ -215,9 +215,9 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
     [Fact]
     public async Task Edit_only_in_draft_or_rejected_with_rowversion_and_new_version_supersedes()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, manager) = await _f.LoginAsAsync("SALES_MANAGER");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Xây dựng Hòa Bình Xanh");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Xây dựng Hòa Bình Xanh", ownerUserId: staffId);
         var q = await PostAsync(staff, "/api/v1/quotations", QuotationBody(customerId, null), HttpStatusCode.Created);
         var qid = q.GetProperty("id").GetInt64();
         var rv1 = q.GetProperty("rowVersion").GetString();
@@ -257,8 +257,8 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
     [Fact]
     public async Task Quotation_pdf_renders_vietnamese()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
-        var customerId = await _kit.InsertCustomerAsync("Công ty Cổ phần Đầu tư Phát triển Đô thị Ánh Dương");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var customerId = await _kit.InsertCustomerAsync("Công ty Cổ phần Đầu tư Phát triển Đô thị Ánh Dương", ownerUserId: staffId);
         var q = await PostAsync(staff, "/api/v1/quotations", QuotationBody(customerId, null, title: "Báo giá phần mềm quản trị nhân sự HrOnline – chấm công, tính lương, BHXH"), HttpStatusCode.Created);
         var res = await staff.GetAsync($"/api/v1/quotations/{q.GetProperty("id").GetInt64()}/pdf");
         res.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -273,10 +273,10 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
     [Fact]
     public async Task Data_scope_limits_staff_to_own_quotations_and_accountant_sees_all()
     {
-        var (_, staff1) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staff1Id, staff1) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, staff2) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, accountant) = await _f.LoginAsAsync("ACCOUNTANT");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Phạm vi Dữ liệu");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Phạm vi Dữ liệu", ownerUserId: staff1Id);
         var q = await PostAsync(staff1, "/api/v1/quotations", QuotationBody(customerId, null), HttpStatusCode.Created);
         var qid = q.GetProperty("id").GetInt64();
         await GetAsync(staff2, $"/api/v1/quotations/{qid}", HttpStatusCode.NotFound);
@@ -287,10 +287,32 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
     }
 
     [Fact]
+    public async Task Quotation_relations_must_be_in_the_callers_data_scope()
+    {
+        var (staff1Id, staff1) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staff2Id, staff2) = await _f.LoginAsAsync("SALES_STAFF");
+        var foreign = await _kit.InsertCustomerAsync("Công ty TNHH Khách Của Người Khác", ownerUserId: staff1Id);
+        var res = await PostAsync(staff2, "/api/v1/quotations", QuotationBody(foreign, null), HttpStatusCode.NotFound);
+        res.GetProperty("code").GetString().Should().Be("not_found");
+
+        // own customer, but an opportunity owned by a colleague (OWN scope) cannot be referenced
+        var own = await _kit.InsertCustomerAsync("Công ty TNHH Khách Của Tôi", ownerUserId: staff2Id);
+        var colleaguesOpp = await _kit.InsertOpportunityAsync(own, staff1Id);
+        var bad = await PostAsync(staff2, "/api/v1/quotations", QuotationBody(own, colleaguesOpp), HttpStatusCode.BadRequest);
+        bad.GetProperty("errors").TryGetProperty("opportunityId", out _).Should().BeTrue();
+        var mine = await _kit.InsertOpportunityAsync(own, staff2Id);
+        await PostAsync(staff2, "/api/v1/quotations", QuotationBody(own, mine), HttpStatusCode.Created);
+
+        // ALL-scope users are not restricted
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        await PostAsync(admin, "/api/v1/quotations", QuotationBody(foreign, null), HttpStatusCode.Created);
+    }
+
+    [Fact]
     public async Task Quotation_validation_and_missing_price()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Kiểm Thử");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Kiểm Thử", ownerUserId: staffId);
         var landcore = await _kit.ProductIdAsync("LANDCORE");
         var res = await PostAsync(staff, "/api/v1/quotations", new
         {
@@ -302,14 +324,14 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         await PostAsync(staff, "/api/v1/quotations", new
         {
             customerId = 999_999, title = "X", items = new object[] { new { itemType = "OTHER", description = "x", quantity = 1m, unit = "gói", unitPrice = 1m, vatPercent = 10m } }
-        }, HttpStatusCode.BadRequest);
+        }, HttpStatusCode.NotFound); // unknown and out-of-scope customers are answered alike
     }
 
     [Fact]
     public async Task Catalog_crud_and_price_lookup()
     {
         var (_, admin) = await _f.LoginAsAsync("ADMIN");
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         await PostAsync(staff, "/api/v1/products", new { code = "X", name = "X", productLine = "CUSTOM" }, HttpStatusCode.Forbidden);
         var p = await PostAsync(admin, "/api/v1/products", new
         {
@@ -356,9 +378,9 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
     [Fact]
     public async Task Cancel_requires_reason_and_rejects_pending_payments_flow_guards()
     {
-        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, manager) = await _f.LoginAsAsync("SALES_MANAGER");
-        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Hủy Hợp Đồng");
+        var customerId = await _kit.InsertCustomerAsync("Công ty TNHH Hủy Hợp Đồng", ownerUserId: staffId);
         var (cid, _, _, scheduleIds) = await _kit.SignedContractAsync(staff, manager, customerId);
         await PostAsync(manager, "/api/v1/payments", new { contractId = cid, paymentScheduleId = scheduleIds[0], amount = 1_000_000m, paidAt = DateTime.UtcNow }, HttpStatusCode.Created);
         await PostAsync(staff, $"/api/v1/contracts/{cid}/status", new { status = "CANCELLED" }, HttpStatusCode.BadRequest);

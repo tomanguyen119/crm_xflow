@@ -114,8 +114,11 @@ public interface IQuotationService
     Task<QuotationDto> DeclineAsync(long id, string? note, CancellationToken ct = default);
     Task<QuotationDto> NewVersionAsync(long id, CancellationToken ct = default);
     Task<(byte[] Content, string FileName)> RenderPdfAsync(long id, string language, CancellationToken ct = default);
-    /// <summary>Creates a DRAFT quotation inside the caller's transaction (used for renewal quotations).</summary>
-    Task<long> CreateInTransactionAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, long? sourceContractId, CancellationToken ct);
+    /// <summary>Creates a DRAFT quotation inside the caller's transaction (used for renewal quotations). The customer / contact /
+    /// opportunity must be in the caller's data scope unless <paramref name="enforceScope"/> is false because the caller already
+    /// authorised the request through a scoped parent record.</summary>
+    Task<long> CreateInTransactionAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, long? sourceContractId, CancellationToken ct,
+        bool enforceScope = true);
     /// <summary>Loads a quotation (with items) applying the caller's data scope.</summary>
     Task<QuotationDto> LoadAsync(IDbConnection conn, IDbTransaction? tx, long id, bool forUpdate, CancellationToken ct);
 }
@@ -237,12 +240,24 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
         v.ThrowIfInvalid();
     }
 
-    private async Task ValidateRelationsAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, CancellationToken ct)
+    /// <summary>
+    /// Checks the customer / contact / opportunity of a quotation. With <paramref name="enforceScope"/> (every user request) they must
+    /// also be within the caller's data scope, exactly as the CRM screens apply it: customers and their contacts by the customer
+    /// owner, opportunities by the opportunity owner. A customer outside the scope is answered 404 like GET /customers/{id};
+    /// contacts and opportunities that are unknown, of another customer or out of scope get the same 400 message.
+    /// </summary>
+    private async Task ValidateRelationsAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, CancellationToken ct, bool enforceScope = true)
     {
         var v = new Validator();
-        var customerExists = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-            "SELECT COUNT(*) FROM crm.Customers WHERE Id=@CustomerId AND IsDeleted=0", new { r.CustomerId }, tx, cancellationToken: ct));
-        if (customerExists == 0) throw ValidationException.For("customerId", "Customer not found.");
+        var (custScope, cp) = enforceScope ? DataScopeFilter.For(_user, "cu.OwnerUserId") : ("1=1", new DynamicParameters());
+        cp.Add("CustomerId", r.CustomerId);
+        var customerVisible = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            $"SELECT COUNT(*) FROM crm.Customers cu WHERE cu.Id=@CustomerId AND cu.IsDeleted=0 AND {custScope}", cp, tx, cancellationToken: ct));
+        if (customerVisible == 0)
+        {
+            if (enforceScope) _log.LogWarning("User {UserId} referenced customer {CustomerId} outside their data scope (or unknown) in a quotation", _user.UserId, r.CustomerId);
+            throw new NotFoundException("Customer", r.CustomerId);
+        }
         if (r.ContactId is not null)
         {
             var c = await conn.ExecuteScalarAsync<long?>(new CommandDefinition("SELECT CustomerId FROM crm.Contacts WHERE Id=@ContactId AND IsDeleted=0",
@@ -251,8 +266,10 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
         }
         if (r.OpportunityId is not null)
         {
-            var c = await conn.ExecuteScalarAsync<long?>(new CommandDefinition("SELECT CustomerId FROM crm.Opportunities WHERE Id=@OpportunityId AND IsDeleted=0",
-                new { r.OpportunityId }, tx, cancellationToken: ct));
+            var (oppScope, op) = enforceScope ? DataScopeFilter.For(_user, "o.OwnerUserId") : ("1=1", new DynamicParameters());
+            op.Add("OpportunityId", r.OpportunityId);
+            var c = await conn.ExecuteScalarAsync<long?>(new CommandDefinition(
+                $"SELECT o.CustomerId FROM crm.Opportunities o WHERE o.Id=@OpportunityId AND o.IsDeleted=0 AND {oppScope}", op, tx, cancellationToken: ct));
             v.When(c != r.CustomerId, "opportunityId", "The opportunity does not belong to the customer.");
         }
         if (r.OwnerUserId is not null)
@@ -350,10 +367,13 @@ UPDATE sales.Quotations SET SubTotal=@SubTotal, DiscountAmount=@DiscountAmount, 
         return dto;
     }
 
-    public async Task<long> CreateInTransactionAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, long? sourceContractId, CancellationToken ct)
+    /// <param name="enforceScope">false only when the caller already authorised the request through a scoped parent record
+    /// (renewal quotation of a contract the user can open).</param>
+    public async Task<long> CreateInTransactionAsync(IDbConnection conn, IDbTransaction tx, QuotationRequest r, long? sourceContractId, CancellationToken ct,
+        bool enforceScope = true)
     {
         ValidateHeader(r, true);
-        await ValidateRelationsAsync(conn, tx, r, ct);
+        await ValidateRelationsAsync(conn, tx, r, ct, enforceScope);
         var currency = r.Currency ?? "VND";
         var issue = r.IssueDate?.Date ?? SalesTime.Today(_clock);
         var lines = await ResolveLinesAsync(conn, tx, r.Items!, currency, issue, ct);
