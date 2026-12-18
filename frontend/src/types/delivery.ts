@@ -41,7 +41,8 @@ export interface DataSubmission {
   id: number; fileId: number; fileName: string; contentType?: string; sizeBytes?: number; versionNo?: number; scanStatus?: string; category: string; title: string;
   note?: string | null; status: string; reviewNote?: string | null; reviewedByName?: string | null; reviewedAt?: string | null; submittedByName?: string; submittedAt: string;
 }
-export interface StaffSuggestion { userId: number; fullName: string; skillCode?: string | null; skillLevel: number; yearsOfExperience?: number | null; openTasks: number; activeProjects: number; score: number; reason: string }
+export interface StaffSuggestion { userId: number; fullName: string; skillCode?: string | null; skillLevel: number; yearsOfExperience?: number | null; openTasks: number; activeProjects: number; score: number; reason: string;
+  overdueTasks?: number; allocationPercent?: number; productLineLevel?: number | null; isProjectMember?: boolean; productLine?: string | null }
 
 export interface TicketListItem {
   id: number; code: string; customerId: number; customerName: string; productLine?: string | null; ticketType: string; title: string; impact: string; priority: string;

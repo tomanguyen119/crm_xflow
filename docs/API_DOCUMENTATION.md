@@ -419,6 +419,7 @@
 | PUT | `/api/v1/projects/{id}/tasks/{taskId}` |  |
 | DELETE | `/api/v1/projects/{id}/tasks/{taskId}` |  |
 | POST | `/api/v1/projects/{id}/tasks/{taskId}/progress` |  |
+| GET | `/api/v1/projects/{id}/tasks/{taskId}/history` | Lịch sử thay đổi task (từng trường, cũ → mới, ai, khi nào) |
 | POST | `/api/v1/projects/{id}/dependencies` |  |
 | DELETE | `/api/v1/projects/{id}/dependencies/{predecessorId}/{successorId}` |  |
 | GET | `/api/v1/projects/{id}/gantt` |  |
@@ -431,7 +432,10 @@
 | POST | `/api/v1/projects/{id}/data-submissions/{submissionId}/review` |  |
 | GET | `/api/v1/projects/staff-suggestions` |  |
 | GET | `/api/v1/projects/checklist-templates` |  |
-| POST | `/api/v1/projects/checklist-templates` |  |
+| POST | `/api/v1/projects/checklist-templates` | Tạo mẫu (mã trùng → 422 `checklist_template_code_exists`) |
+| GET | `/api/v1/projects/checklist-templates/{templateId}` |  |
+| PUT | `/api/v1/projects/checklist-templates/{templateId}` | Sửa mẫu, thay toàn bộ hạng mục |
+| DELETE | `/api/v1/projects/checklist-templates/{templateId}` | Ngừng sử dụng mẫu |
 
 ## PublicUnsubscribe
 

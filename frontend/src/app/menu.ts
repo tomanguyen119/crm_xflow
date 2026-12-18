@@ -70,6 +70,7 @@ export const menu: MenuGroup[] = [
   {
     key: 'projects', label: 'projects', items: [
       { key: 'projects', label: 'projectsList', to: '/projects', icon: FolderKanban, perm: P.ProjectsView },
+      { key: 'checklistTemplates', label: 'checklistTemplates', to: '/projects/checklist-templates', icon: ListChecks, perm: P.ProjectsTemplatesManage },
       { key: 'changeRequests', label: 'changeRequests', to: '/change-requests', icon: CalendarRange, perm: P.TicketsView },
     ],
   },

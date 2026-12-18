@@ -5,6 +5,7 @@ using XFlow.Crm.Core.Automation;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Domain;
+using XFlow.Crm.Core.Projects;
 using XFlow.Crm.Core.Sales;
 using XFlow.Crm.Infrastructure.Data;
 
@@ -18,9 +19,10 @@ public sealed class AutomationOptions
     public int TaskOverdueLookbackDays { get; set; } = 30;
 }
 
-public sealed record ScanResult(int OpportunityStale, int PaymentOverdue, int MaintenanceExpiring, int WarrantyExpiring, int QuotationExpired, int TaskOverdue)
+public sealed record ScanResult(int OpportunityStale, int PaymentOverdue, int MaintenanceExpiring, int WarrantyExpiring, int QuotationExpired, int TaskOverdue,
+    int ProjectTaskOverdue = 0)
 {
-    public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue;
+    public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue + ProjectTaskOverdue;
 }
 
 public interface IScheduledScanner
@@ -40,9 +42,11 @@ public sealed class ScheduledScanner : IScheduledScanner
     private readonly IAuditWriter _audit;
     private readonly AutomationOptions _opt;
     private readonly ILogger<ScheduledScanner> _log;
+    private readonly INotificationWriter? _notifier;
 
-    public ScheduledScanner(IDbConnectionFactory db, IEventPublisher events, IAuditWriter audit, AutomationOptions opt, ILogger<ScheduledScanner> log)
-    { _db = db; _events = events; _audit = audit; _opt = opt; _log = log; }
+    public ScheduledScanner(IDbConnectionFactory db, IEventPublisher events, IAuditWriter audit, AutomationOptions opt, ILogger<ScheduledScanner> log,
+        INotificationWriter? notifier = null)
+    { _db = db; _events = events; _audit = audit; _opt = opt; _log = log; _notifier = notifier; }
 
     public async Task<ScanResult> RunAsync(DateTime now, CancellationToken ct = default)
     {
@@ -55,7 +59,8 @@ public sealed class ScheduledScanner : IScheduledScanner
             await ExpiringAsync(conn, today, "MaintenanceEndDate", EventTypes.MaintenanceExpiring, ct),
             await ExpiringAsync(conn, today, "WarrantyEndDate", EventTypes.WarrantyExpiring, ct),
             await ExpiredQuotationsAsync(conn, today, ct),
-            await OverdueTasksAsync(conn, now, ct));
+            await OverdueTasksAsync(conn, now, ct),
+            await OverdueProjectTasksAsync(conn, today, ct));
         if (r.Total > 0) _log.LogInformation("Scheduler published {Count} events: {@Result}", r.Total, r);
         return r;
     }
@@ -151,6 +156,45 @@ WHERE IsDeleted=0 AND Status IN ('OPEN','IN_PROGRESS') AND DueAt < @now AND DueA
         return n;
     }
 
+    /// <summary>
+    /// project.task_overdue: open tasks (not DONE / CANCELLED) of running projects (not COMPLETED / CANCELLED / ON_HOLD) whose due date
+    /// (Vietnamese calendar day) has passed. Emitted once per task and overdue bucket (1, 7, 15, 30, 60, 90 days; the bucket key carries
+    /// the due date, so moving the deadline starts over). The event's entity is the PROJECT (workflow context: project, customer...);
+    /// the dedupe mark is per PROJECT_TASK. The assignee and the project manager get a PROJECT_TASK_OVERDUE notification in the same transaction.
+    /// </summary>
+    private async Task<int> OverdueProjectTasksAsync(SqlConnection conn, DateTime today, CancellationToken ct)
+    {
+        var rows = await conn.QueryAsync<(long TaskId, long ProjectId, string ProjectCode, string Title, DateTime DueDate, long? AssigneeUserId, long? PmId, string Status)>(
+            new CommandDefinition(@"
+SELECT t.Id, p.Id, p.Code, t.Title, CAST(t.DueDate AS DATETIME2), t.AssigneeUserId, p.ProjectManagerId, t.Status
+FROM prj.ProjectTasks t JOIN prj.Projects p ON p.Id = t.ProjectId
+WHERE t.IsDeleted=0 AND p.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND p.Status NOT IN ('COMPLETED','CANCELLED','ON_HOLD')
+  AND t.DueDate IS NOT NULL AND t.DueDate < @today", new { today }, cancellationToken: ct));
+        var n = 0;
+        foreach (var r in rows)
+        {
+            var days = (today - r.DueDate.Date).Days;
+            if (ReminderBuckets.OverdueBucket(days) is not { } bucket) continue;
+            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+            var emitted = await EmitInTxAsync(conn, tx, ProjectEvents.TaskOverdue, "PROJECT_TASK", r.TaskId, $"{r.DueDate:yyyyMMdd}:{bucket}",
+                new
+                {
+                    projectId = r.ProjectId, taskId = r.TaskId, title = r.Title, dueDate = r.DueDate.ToString("yyyy-MM-dd"), daysOverdue = days, bucket,
+                    status = r.Status, assigneeUserId = r.AssigneeUserId, projectManagerId = r.PmId
+                }, ct, eventEntityType: EntityTypes.Project, eventEntityId: r.ProjectId);
+            if (!emitted) { await tx.RollbackAsync(ct); continue; }
+            if (_notifier is not null)
+                foreach (var uid in new[] { r.AssigneeUserId, r.PmId }.OfType<long>().Distinct())
+                    await _notifier.NotifyAsync(conn, tx, uid, "PROJECT_TASK_OVERDUE",
+                        $"Dự án {r.ProjectCode}: công việc \"{r.Title}\" trễ hạn {days} ngày",
+                        $"Hạn hoàn thành {r.DueDate:dd/MM/yyyy}. Hãy cập nhật tiến độ hoặc điều chỉnh kế hoạch.",
+                        $"/projects/{r.ProjectId}?tab=tasks&task={r.TaskId}", "PROJECT_TASK", r.TaskId, ct);
+            await tx.CommitAsync(ct);
+            n++;
+        }
+        return n;
+    }
+
     private async Task<bool> EmitAsync(SqlConnection conn, string eventType, string entityType, long entityId, string bucket, object payload, CancellationToken ct)
     {
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
@@ -160,14 +204,14 @@ WHERE IsDeleted=0 AND Status IN ('OPEN','IN_PROGRESS') AND DueAt < @now AND DueA
     }
 
     private async Task<bool> EmitInTxAsync(SqlConnection conn, SqlTransaction tx, string eventType, string entityType, long entityId, string bucket,
-        object payload, CancellationToken ct)
+        object payload, CancellationToken ct, string? eventEntityType = null, long? eventEntityId = null)
     {
         var markId = await conn.ExecuteScalarAsync<long?>(new CommandDefinition(@"
 IF NOT EXISTS (SELECT 1 FROM wf.ScheduledEventMarks WITH (UPDLOCK, HOLDLOCK) WHERE EventType=@eventType AND EntityType=@entityType AND EntityId=@entityId AND Bucket=@bucket)
     INSERT INTO wf.ScheduledEventMarks (EventType, EntityType, EntityId, Bucket) OUTPUT INSERTED.Id VALUES (@eventType, @entityType, @entityId, @bucket);",
             new { eventType, entityType, entityId, bucket }, tx, cancellationToken: ct));
         if (markId is null) return false;
-        var eventId = await _events.PublishAsync(conn, tx, new DomainEventMessage(eventType, entityType, entityId, payload,
+        var eventId = await _events.PublishAsync(conn, tx, new DomainEventMessage(eventType, eventEntityType ?? entityType, eventEntityId ?? entityId, payload,
             CorrelationId: $"scheduler:{eventType}:{entityId}:{bucket}"), ct);
         await conn.ExecuteAsync(new CommandDefinition("UPDATE wf.ScheduledEventMarks SET DomainEventId=@eventId WHERE Id=@markId",
             new { eventId, markId }, tx, cancellationToken: ct));

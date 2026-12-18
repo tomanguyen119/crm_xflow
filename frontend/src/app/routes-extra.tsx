@@ -57,6 +57,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/profile', element: page(() => import('@/pages/system/ProfilePage')) },
   // Delivery: projects & support
   { path: '/projects', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectsPage')) },
+  { path: '/projects/checklist-templates', perm: P.ProjectsTemplatesManage, element: page(() => import('@/pages/projects/ChecklistTemplatesPage')) },
   { path: '/projects/:id', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectDetailPage')) },
   { path: '/tickets', perm: P.TicketsView, element: named(support, 'TicketsPage') },
   { path: '/tickets/:id', perm: P.TicketsView, element: named(support, 'TicketDetailPage') },

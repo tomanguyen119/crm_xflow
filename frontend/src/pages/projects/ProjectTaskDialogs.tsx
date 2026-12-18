@@ -4,7 +4,11 @@ import { api } from '@/lib/api';
 import { ApprovalTypes, DependencyTypes, ProjectRoles, ProjectTaskPriorities, ProjectTaskStatuses } from '@/lib/codes';
 import { toDateInput } from '@/lib/format';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
-import type { ProjectPhase, ProjectTask, StaffSuggestion } from '@/types/delivery';
+import type { ProjectMember, ProjectPhase, ProjectTask, StaffSuggestion } from '@/types/delivery';
+import { serverFieldErrors } from '@/lib/errors';
+import { checklistError, idsToCsv, parseChecklist, parseIds, serializeChecklist, teamMembers, type ChecklistItem } from '@/lib/projectTasks';
+import { Tabs } from '@/components/ui/Tabs';
+import { ChecklistEditor, CollaboratorsPicker, MemberSelect, SuggestAssigneeButton, TaskHistoryList } from './ProjectTaskExtras';
 import { Button } from '@/components/ui/Button';
 import { DataTable } from '@/components/ui/DataTable';
 import { Checkbox, EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
@@ -27,10 +31,15 @@ export function orderTasks(tasks: ProjectTask[]): { task: ProjectTask; depth: nu
   return out;
 }
 
-export function TaskDialog({ open, onClose, projectId, task, phases, tasks, invalidate }: {
-  open: boolean; onClose: () => void; projectId: number; task: ProjectTask | null; phases: ProjectPhase[]; tasks: ProjectTask[]; invalidate: Inv;
+export function TaskDialog({ open, onClose, projectId, task, phases, tasks, invalidate, members = [] }: {
+  open: boolean; onClose: () => void; projectId: number; task: ProjectTask | null; phases: ProjectPhase[]; tasks: ProjectTask[]; invalidate: Inv; members?: ProjectMember[];
 }) {
   const { t } = useTranslation();
+  const team = teamMembers(members);
+  const [view, setView] = useState('details');
+  const [collaborators, setCollaborators] = useState<number[]>([]);
+  const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
   const blank = { title: '', description: '', phaseId: '', parentTaskId: '', skillCode: '', assigneeUserId: null as number | null, reviewerUserId: null as number | null,
     approverUserId: null as number | null, startDate: '', dueDate: '', priority: 'MEDIUM', isMilestone: false, isCustomerVisible: true, requiresCustomerApproval: false,
     approvalType: '', internalNote: '' };
@@ -39,6 +48,10 @@ export function TaskDialog({ open, onClose, projectId, task, phases, tasks, inva
   useEffect(() => {
     if (!open) return;
     setTouched(false);
+    setView('details');
+    setServerErrors({});
+    setCollaborators(parseIds(task?.collaboratorIdsCsv));
+    setChecklist(parseChecklist(task?.checklistJson));
     setV(task ? { title: task.title, description: task.description ?? '', phaseId: task.phaseId ? String(task.phaseId) : '', parentTaskId: task.parentTaskId ? String(task.parentTaskId) : '',
       skillCode: task.skillCode ?? '', assigneeUserId: task.assigneeUserId ?? null, reviewerUserId: task.reviewerUserId ?? null, approverUserId: task.approverUserId ?? null,
       startDate: toDateInput(task.startDate), dueDate: toDateInput(task.dueDate), priority: task.priority, isMilestone: task.isMilestone, isCustomerVisible: task.isCustomerVisible,
@@ -48,29 +61,49 @@ export function TaskDialog({ open, onClose, projectId, task, phases, tasks, inva
   const save = useApiMutation({
     fn: () => {
       const body = { title: v.title.trim(), description: v.description || null, phaseId: v.phaseId ? Number(v.phaseId) : null, parentTaskId: v.parentTaskId ? Number(v.parentTaskId) : null,
-        skillCode: v.skillCode || null, assigneeUserId: v.assigneeUserId, reviewerUserId: v.reviewerUserId, approverUserId: v.approverUserId, collaboratorIdsCsv: task?.collaboratorIdsCsv ?? null,
+        skillCode: v.skillCode || null, assigneeUserId: v.assigneeUserId, reviewerUserId: v.reviewerUserId, approverUserId: v.approverUserId, collaboratorIdsCsv: idsToCsv(collaborators),
         startDate: v.startDate || null, dueDate: v.dueDate || null, priority: v.priority, isMilestone: v.isMilestone, isCustomerVisible: v.isCustomerVisible,
-        requiresCustomerApproval: v.requiresCustomerApproval, approvalType: v.requiresCustomerApproval ? v.approvalType || null : null, checklistJson: task?.checklistJson ?? null,
+        requiresCustomerApproval: v.requiresCustomerApproval, approvalType: v.requiresCustomerApproval ? v.approvalType || null : null, checklistJson: serializeChecklist(checklist),
         internalNote: v.internalNote || null, sortOrder: task?.sortOrder ?? null, rowVersion: task?.rowVersion ?? null };
       return task ? api.put(`projects/${projectId}/tasks/${task.id}`, body) : api.post(`projects/${projectId}/tasks`, body);
     },
-    invalidate,
+    invalidate: [...invalidate, ['projects', projectId, 'tasks']],
     onSuccess: onClose,
+    onError: (e) => {
+      const fields = serverFieldErrors(e, ['approverUserId', 'collaboratorIdsCsv', 'checklistJson', 'assigneeUserId', 'title', 'dueDate']);
+      setServerErrors(fields);
+      if (Object.keys(fields).length) setView('details');
+      return false;
+    },
   });
-  const invalid = !v.title.trim() || !!dateErr || (v.requiresCustomerApproval && !v.approvalType);
+  const checklistErr = checklistError(checklist);
+  const invalid = !v.title.trim() || !!dateErr || (v.requiresCustomerApproval && !v.approvalType) || !!checklistErr;
   return (
     <Modal open={open} onClose={onClose} size="lg" title={task ? t('projects.editTask') : t('projects.addTask')}
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => { setTouched(true); if (!invalid) save.mutate(); }}>{t('common.save')}</Button></>}>
+      {task && <Tabs active={view} onChange={setView} tabs={[{ key: 'details', label: t('projectTasks.details') }, { key: 'history', label: t('projectTasks.history') }]} />}
+      {view === 'history' && task ? <TaskHistoryList projectId={projectId} taskId={task.id} /> : (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label={t('projects.taskTitle')} required className="sm:col-span-2" error={touched && !v.title.trim() ? t('validation.required') : undefined}><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
         <Field label={t('projects.phase')}><Select value={v.phaseId} onChange={(e) => setV({ ...v, phaseId: e.target.value })}><option value="">—</option>{phases.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select></Field>
         <Field label={t('projects.parentTask')}><Select value={v.parentTaskId} onChange={(e) => setV({ ...v, parentTaskId: e.target.value })}><option value="">—</option>{tasks.filter((x) => x.id !== task?.id).map((x) => <option key={x.id} value={x.id}>{x.wbsCode ? `${x.wbsCode} ` : ''}{x.title}</option>)}</Select></Field>
-        <Field label={t('projects.assignee')}><UserSelect value={v.assigneeUserId} onChange={(id) => setV({ ...v, assigneeUserId: id })} /></Field>
+        <Field label={t('projects.assignee')} error={serverErrors.assigneeUserId}>
+          <div className="flex gap-2">
+            <div className="min-w-0 flex-1"><UserSelect value={v.assigneeUserId} onChange={(id) => setV({ ...v, assigneeUserId: id })} /></div>
+            <SuggestAssigneeButton projectId={projectId} skillCode={v.skillCode} onPick={(id) => setV({ ...v, assigneeUserId: id })} />
+          </div>
+        </Field>
         <Field label={t('projects.reviewer')}><UserSelect value={v.reviewerUserId} onChange={(id) => setV({ ...v, reviewerUserId: id })} /></Field>
+        <Field label={t('projectTasks.approver')} hint={t('projectTasks.teamOnlyHint')} error={serverErrors.approverUserId}>
+          <MemberSelect members={team} value={v.approverUserId} onChange={(id) => { setV({ ...v, approverUserId: id }); setServerErrors({ ...serverErrors, approverUserId: '' }); }} />
+        </Field>
         <Field label={t('projects.start')}><Input type="date" value={v.startDate} onChange={(e) => setV({ ...v, startDate: e.target.value })} /></Field>
         <Field label={t('projects.due')} error={touched && dateErr ? t('validation.dateOrder') : undefined}><Input type="date" value={v.dueDate} onChange={(e) => setV({ ...v, dueDate: e.target.value })} /></Field>
         <Field label={t('projects.priority')}><EnumSelect group="priority" codes={ProjectTaskPriorities} placeholder={false} value={v.priority} onChange={(e) => setV({ ...v, priority: e.target.value })} /></Field>
-        <Field label={t('projects.skill')}><Input value={v.skillCode} onChange={(e) => setV({ ...v, skillCode: e.target.value.toUpperCase() })} /></Field>
+        <Field label={t('projects.skill')} hint={t('projectTasks.skillHint')}><Input value={v.skillCode} onChange={(e) => setV({ ...v, skillCode: e.target.value.toUpperCase() })} /></Field>
+        <Field label={t('projectTasks.collaborators')} className="sm:col-span-2" error={serverErrors.collaboratorIdsCsv}>
+          <CollaboratorsPicker members={team} value={collaborators} exclude={v.assigneeUserId} onChange={(ids) => { setCollaborators(ids); setServerErrors({ ...serverErrors, collaboratorIdsCsv: '' }); }} />
+        </Field>
         <div className="flex flex-col gap-1.5 sm:col-span-2">
           <Checkbox label={t('projects.milestone')} checked={v.isMilestone} onChange={(e) => setV({ ...v, isMilestone: e.target.checked })} />
           <Checkbox label={t('projects.customerVisible')} checked={v.isCustomerVisible} onChange={(e) => setV({ ...v, isCustomerVisible: e.target.checked })} />
@@ -83,7 +116,13 @@ export function TaskDialog({ open, onClose, projectId, task, phases, tasks, inva
         )}
         <Field label={t('common.description')} className="sm:col-span-2"><Textarea rows={3} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} /></Field>
         <Field label={t('projects.internalNote')} className="sm:col-span-2"><Textarea rows={2} value={v.internalNote} onChange={(e) => setV({ ...v, internalNote: e.target.value })} /></Field>
+        <div className="sm:col-span-2">
+          <div className="mb-1.5 text-sm font-medium text-slate-700">{t('projectTasks.checklist')}</div>
+          <ChecklistEditor items={checklist} onChange={(items) => { setChecklist(items); setServerErrors({ ...serverErrors, checklistJson: '' }); }}
+            error={serverErrors.checklistJson || (touched && checklistErr ? t(checklistErr) : undefined)} />
+        </div>
       </div>
+      )}
     </Modal>
   );
 }
@@ -92,14 +131,25 @@ export function ProgressDialog({ task, onClose, projectId, invalidate }: { task:
   const { t } = useTranslation();
   const [status, setStatus] = useState('TODO');
   const [pct, setPct] = useState(0);
-  useEffect(() => { if (task) { setStatus(task.status); setPct(task.progressPercent); } }, [task]);
-  const save = useApiMutation({ fn: () => api.post(`projects/${projectId}/tasks/${task!.id}/progress`, { status, progressPercent: pct }), invalidate, onSuccess: onClose });
+  const [checklist, setChecklist] = useState<ChecklistItem[]>([]);
+  useEffect(() => { if (task) { setStatus(task.status); setPct(task.progressPercent); setChecklist(parseChecklist(task.checklistJson)); } }, [task]);
+  const hasChecklist = !!task && parseChecklist(task.checklistJson).length > 0;
+  const save = useApiMutation({
+    fn: () => api.post(`projects/${projectId}/tasks/${task!.id}/progress`, { status, progressPercent: pct, checklistJson: hasChecklist ? serializeChecklist(checklist) : null }),
+    invalidate: [...invalidate, ['projects', projectId, 'tasks']], onSuccess: onClose,
+  });
   return (
     <Modal open={!!task} onClose={onClose} size="sm" title={`${t('projects.updateProgress')} — ${task?.title ?? ''}`}
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button></>}>
       <div className="space-y-3">
         <Field label={t('common.status')}><EnumSelect group="projectTaskStatus" codes={ProjectTaskStatuses} placeholder={false} value={status} onChange={(e) => { setStatus(e.target.value); if (e.target.value === 'DONE') setPct(100); }} /></Field>
         <Field label={`${t('projects.progressPercent')}: ${pct}%`}><input type="range" min={0} max={100} step={5} value={pct} onChange={(e) => setPct(Number(e.target.value))} className="w-full accent-brand-700" /></Field>
+        {hasChecklist && (
+          <div>
+            <div className="mb-1.5 text-sm font-medium text-slate-700">{t('projectTasks.checklist')}</div>
+            <ChecklistEditor mode="toggle" items={checklist} onChange={setChecklist} />
+          </div>
+        )}
       </div>
     </Modal>
   );
