@@ -65,7 +65,7 @@ public sealed class TaskDto
     public byte[]? RowVersion { get; set; }
 }
 
-public sealed record TaskQuery(string? Assignee, string? Status, string? EntityType, long? EntityId, bool? Overdue);
+public sealed record TaskQuery(string? Assignee, string? Status, string? EntityType, long? EntityId, bool? Overdue, DateTime? DueFrom = null, DateTime? DueTo = null);
 
 public sealed record TaskInput(string Title, string? Description, string? TaskType, string? EntityType, long? EntityId,
     long? AssigneeUserId, DateTime? DueAt, string? Priority, string? RowVersion);
@@ -112,6 +112,9 @@ FROM crm.Tasks t LEFT JOIN sec.Users u ON u.Id = t.AssigneeUserId";
         if (!string.IsNullOrWhiteSpace(q.EntityType)) { where.Add("t.EntityType = @entityType"); p.Add("entityType", q.EntityType.Trim().ToUpperInvariant()); }
         if (q.EntityId is not null) { where.Add("t.EntityId = @entityId"); p.Add("entityId", q.EntityId); }
         if (q.Overdue == true) where.Add("t.Status IN ('OPEN','IN_PROGRESS') AND t.DueAt < @now");
+        if (q.DueFrom is not null && q.DueTo is not null && q.DueFrom >= q.DueTo) throw ValidationException.For("dueFrom", "'dueFrom' must be before 'dueTo'.");
+        if (q.DueFrom is not null) { where.Add("t.DueAt >= @dueFrom"); p.Add("dueFrom", q.DueFrom); }
+        if (q.DueTo is not null) { where.Add("t.DueAt < @dueTo"); p.Add("dueTo", q.DueTo); }
         if (CrmSql.LikePattern(page.Search) is { } like) { where.Add("(t.Title LIKE @like ESCAPE '\\' OR t.Description LIKE @like ESCAPE '\\')"); p.Add("like", like); }
         var order = CrmSql.OrderBy(page.SortBy, page.SortDesc, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

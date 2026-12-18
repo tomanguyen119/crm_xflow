@@ -6,22 +6,45 @@ using XFlow.Crm.Infrastructure.Data;
 
 namespace XFlow.Crm.Infrastructure.Identity;
 
-/// <summary>In-app notifications (core.Notifications). Writer used by other modules; queries are restricted to the owner.</summary>
+/// <summary>
+/// In-app notifications (core.Notifications). Writer used by other modules; queries are restricted to the owner.
+/// Honours the recipient's per-type preferences (core.NotificationPreferences; no row = in-app on, e-mail off): in-app off → no
+/// row is written (returns 0); e-mail on → a notification.email_requested outbox event is published in the same transaction and
+/// the Workspace module's handler e-mails the user.
+/// </summary>
 public sealed class NotificationWriter : INotificationWriter
 {
+    public const string EmailRequestedEvent = "notification.email_requested";
+    private readonly IServiceProvider? _sp;
+    public NotificationWriter(IServiceProvider? sp = null) => _sp = sp;
+
     public async Task<long> NotifyAsync(IDbConnection conn, IDbTransaction? tx, long userId, string type, string title, string? body = null,
         string? link = null, string? entityType = null, long? entityId = null, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(type)) throw new ArgumentException("Notification type is required", nameof(type));
         if (string.IsNullOrWhiteSpace(title)) throw new ArgumentException("Notification title is required", nameof(title));
-        return await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
+        var t = Cut(type.Trim(), 50);
+        var pref = await conn.QuerySingleOrDefaultAsync<(bool InApp, bool Email)?>(new CommandDefinition(
+            "SELECT InApp, Email FROM core.NotificationPreferences WHERE UserId=@userId AND Type=@t", new { userId, t }, tx, cancellationToken: ct));
+        var inApp = pref?.InApp ?? true;
+        var email = pref?.Email ?? false;
+        long id = 0;
+        if (inApp)
+            id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO core.Notifications (UserId, Type, Title, Body, Link, EntityType, EntityId)
 OUTPUT INSERTED.Id VALUES (@userId, @type, @title, @body, @link, @entityType, @entityId)",
-            new
+                new
+                {
+                    userId, type = t, title = Cut(title.Trim(), 300), body = body is null ? null : Cut(body, 2000),
+                    link = link is null ? null : Cut(link, 500), entityType = entityType is null ? null : Cut(entityType, 60), entityId
+                }, tx, cancellationToken: ct));
+        if (email && _sp?.GetService(typeof(IEventPublisher)) is IEventPublisher events)
+            await events.PublishAsync(conn, tx, new DomainEventMessage(EmailRequestedEvent, "USER", userId, new
             {
-                userId, type = Cut(type.Trim(), 50), title = Cut(title.Trim(), 300), body = body is null ? null : Cut(body, 2000),
-                link = link is null ? null : Cut(link, 500), entityType = entityType is null ? null : Cut(entityType, 60), entityId
-            }, tx, cancellationToken: ct));
+                notificationId = id == 0 ? (long?)null : id, type = t, title = Cut(title.Trim(), 300), body = body is null ? null : Cut(body, 2000),
+                link = link is null ? null : Cut(link, 500), entityType, entityId
+            }), ct);
+        return id;
     }
 
     private static string Cut(string s, int max) => s.Length <= max ? s : s[..max];

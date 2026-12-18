@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { P } from '@/lib/permissions';
@@ -31,6 +31,7 @@ export const menu: MenuGroup[] = [
       { key: 'mktDash', label: 'marketingDashboard', to: '/dashboard/marketing', icon: Gauge, perm: P.DashboardView },
       { key: 'projectDash', label: 'projectDashboard', to: '/dashboard/projects', icon: FolderKanban, perm: P.ProjectsView },
       { key: 'supportDash', label: 'supportDashboard', to: '/dashboard/support', icon: LifeBuoy, perm: P.TicketsView },
+      { key: 'notifications', label: 'notifications', to: '/notifications', icon: Bell },
     ],
   },
   {
@@ -38,6 +39,7 @@ export const menu: MenuGroup[] = [
       { key: 'campaigns', label: 'discoveryCampaigns', to: '/discovery/campaigns', icon: Radar, perm: DISCOVERY_VIEW },
       { key: 'results', label: 'discoveryResults', to: '/discovery/results', icon: ListChecks, perm: DISCOVERY_VIEW },
       { key: 'sources', label: 'discoverySources', to: '/discovery/sources', icon: Database, perm: P.DiscoveryManage },
+      { key: 'leadScoring', label: 'leadScoring', to: '/settings/lead-scoring', icon: SlidersHorizontal, perm: P.SettingsManage },
     ],
   },
   {
@@ -57,6 +59,7 @@ export const menu: MenuGroup[] = [
       { key: 'contacts', label: 'contacts', to: '/contacts', icon: Contact, perm: P.CustomersView },
       { key: 'opps', label: 'opportunities', to: '/opportunities', icon: Briefcase, perm: P.OpportunitiesView },
       { key: 'tasks', label: 'myTasks', to: '/tasks', icon: CheckSquare, perm: P.TasksView },
+      { key: 'activities', label: 'activities', to: '/activities', icon: CalendarClock, perm: { anyOf: [P.ActivitiesManage, P.TasksView] } },
     ],
   },
   {
@@ -107,6 +110,7 @@ export const menu: MenuGroup[] = [
       { key: 'roles', label: 'roles', to: '/system/roles', icon: ShieldCheck, perm: P.RolesManage },
       { key: 'departments', label: 'departments', to: '/system/departments', icon: Network, perm: P.UsersView },
       { key: 'holidays', label: 'holidays', to: '/system/holidays', icon: CalendarDays, perm: P.SettingsManage },
+      { key: 'workspaceSettings', label: 'workspaceSettings', to: '/system/workspace', icon: Archive, perm: P.SettingsManage },
       { key: 'skills', label: 'skills', to: '/system/skills', icon: Award, perm: P.UsersView },
       { key: 'audit', label: 'auditLogs', to: '/system/audit-logs', icon: ScrollText, perm: P.AuditView },
       { key: 'apps', label: 'integrationApps', to: '/integration/applications', icon: KeyRound, perm: P.IntegrationManage },

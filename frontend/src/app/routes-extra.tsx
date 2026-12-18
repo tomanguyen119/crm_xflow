@@ -57,6 +57,11 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/system/skills', perm: P.UsersView, element: page(() => import('@/pages/system/SkillsPage')) },
   { path: '/system/audit-logs', perm: P.AuditView, element: page(() => import('@/pages/system/AuditLogsPage')) },
   { path: '/profile', element: page(() => import('@/pages/system/ProfilePage')) },
+  // Workspace: calendar, notification center, admin settings
+  { path: '/activities', perm: { anyOf: [P.ActivitiesManage, P.TasksView] }, element: page(() => import('@/pages/workspace/ActivitiesPage')) },
+  { path: '/notifications', element: page(() => import('@/pages/workspace/NotificationsPage')) },
+  { path: '/settings/lead-scoring', perm: P.SettingsManage, element: page(() => import('@/pages/workspace/LeadScoringPage')) },
+  { path: '/system/workspace', perm: P.SettingsManage, element: page(() => import('@/pages/workspace/WorkspaceSettingsPage')) },
   // Delivery: projects & support
   { path: '/dashboard/projects', perm: P.ProjectsView, element: named(deliveryDash, 'ProjectDashboardPage') },
   { path: '/dashboard/support', perm: P.TicketsView, element: named(deliveryDash, 'SupportDashboardPage') },

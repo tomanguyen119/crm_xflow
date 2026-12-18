@@ -82,6 +82,8 @@ export function NotificationsBell() {
               ))
             )}
           </div>
+          <button type="button" className="block w-full border-t border-slate-100 px-3 py-2 text-center text-xs font-medium text-brand-700 hover:bg-slate-50"
+            onClick={() => { nav('/notifications'); setOpen(false); }}>{t('workspace.notifications.viewAll')}</button>
         </div>
       )}
     </div>

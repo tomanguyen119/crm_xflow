@@ -34,10 +34,13 @@ public sealed class DiscoveryRunner : IDiscoveryRunner
     private readonly IClock _clock;
     private readonly DiscoveryOptions _opt;
     private readonly ILogger<DiscoveryRunner> _log;
+    private readonly ILeadScoringConfigProvider? _scoring;
 
     public DiscoveryRunner(IDbConnectionFactory db, IDiscoverySourceService sources, IEnumerable<IDiscoveryConnector> connectors, DiscoveryImporter importer,
-        ICurrentUser user, IAuditWriter audit, IClock clock, IOptions<DiscoveryOptions> opt, ILogger<DiscoveryRunner> log)
+        ICurrentUser user, IAuditWriter audit, IClock clock, IOptions<DiscoveryOptions> opt, ILogger<DiscoveryRunner> log,
+        ILeadScoringConfigProvider? scoring = null)
     {
+        _scoring = scoring;
         _db = db; _sources = sources; _connectors = connectors; _importer = importer; _user = user; _audit = audit; _clock = clock; _opt = opt.Value; _log = log;
     }
 
@@ -249,7 +252,8 @@ WHERE Id = @runId;", new
         var province = company.Province ?? q.Province;
         var normalizedName = ContactNormalizer.NormalizeCompanyName(company.Name);
 
-        var eval = DiscoveryFit.Evaluate(fit, company, enrichment, phone, email, company.Website, taxCode, province);
+        var eval = DiscoveryFit.Evaluate(fit, company, enrichment, phone, email, company.Website, taxCode, province,
+            _scoring is null ? null : await _scoring.GetAsync(ct));
         var dup = await DiscoveryDeduplicator.FindAsync(conn, null,
             new DedupeKeys(sourceCode, company.ExternalId, taxCode, phone, domain, normalizedName, province, DiscoveryFit.NormalizeProvince(province)), ct);
 

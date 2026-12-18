@@ -102,11 +102,12 @@ UPDATE sec.Users SET FailedLoginCount=0, LockoutEndAt=NULL, LastLoginAt=@now,
     PasswordHash = COALESCE(@newHash, PasswordHash),
     TwoFactorLastStep = COALESCE(@totpStep, TwoFactorLastStep)
 WHERE Id=@Id", new { u.Id, now, newHash, totpStep }, tx, cancellationToken: ct));
-        var refresh = await IssueRefreshTokenAsync(conn, tx, u.Id, Guid.NewGuid(), userAgent, now, ct);
+        var sessionId = Guid.NewGuid();
+        var refresh = await IssueRefreshTokenAsync(conn, tx, u.Id, sessionId, userAgent, now, ct);
         await audit.WriteAsync(conn, tx, "auth.login_success", "USER", u.Id, null, new { twoFactor = u.TwoFactorEnabled }, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("User {UserId} logged in from {Ip}", u.Id, _user.IpAddress);
-        return new LoginResult(LoginOutcome.Success, u.Id, refresh);
+        return new LoginResult(LoginOutcome.Success, u.Id, refresh, sessionId);
     }
 
     private Task RegisterFailureAsync(IDbConnection conn, LoginRow u, string reason, DateTime now, CancellationToken ct) =>
@@ -247,7 +248,7 @@ VALUES (@UserId, @hash, @expires, @now, @ip, @ua, @FamilyId)",
                 ip = Truncate(_user.IpAddress, 64), ua = Truncate(userAgent, 300), t.FamilyId
             }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
-        return new RefreshResult(t.UserId, newToken);
+        return new RefreshResult(t.UserId, newToken, t.FamilyId);
     }
 
     private async Task HandleReuseAsync(IDbConnection conn, TokenRow t, DateTime now, CancellationToken ct)
@@ -308,12 +309,13 @@ VALUES (@UserId, @hash, @expires, @now, @ip, @ua, @FamilyId)",
             "UPDATE sec.Users SET PasswordHash=@h, SecurityStamp=NEWID(), FailedLoginCount=0, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
             new { h = _hasher.HashPassword(new object(), req.NewPassword!), now, userId }, tx, cancellationToken: ct));
         await IdentityRules.RevokeAllRefreshTokensAsync(conn, tx, userId, "PASSWORD_CHANGED", now);
-        var refresh = await IssueRefreshTokenAsync(conn, tx, userId, Guid.NewGuid(), userAgent, now, ct);
+        var newSession = Guid.NewGuid();
+        var refresh = await IssueRefreshTokenAsync(conn, tx, userId, newSession, userAgent, now, ct);
         await _audit.WriteAsync(conn, tx, "auth.password_changed", "USER", userId, null, null, ct);
         await tx.CommitAsync(ct);
         _stamps.Invalidate(userId);
         _log.LogInformation("User {UserId} changed password", userId);
-        return new RefreshResult(userId, refresh);
+        return new RefreshResult(userId, refresh, newSession);
     }
 
     public async Task SetLanguageAsync(long userId, string? language, CancellationToken ct = default)

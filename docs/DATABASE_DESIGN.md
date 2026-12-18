@@ -12,12 +12,12 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 88 trong 11 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 89 trong 11 schema. **View:** `sales.vReceivables`
 
 ## Mục lục
 
 - **ai** (6 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
-- **core** (6 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
+- **core** (7 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
 - **crm** (11 bảng) — CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
 - **discovery** (4 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
 - **intg** (4 bảng) — Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
@@ -231,6 +231,16 @@ Index: `IX_Files_Entity` (EntityType, EntityId) WHERE ([IsDeleted]=(0)); `IX_Fil
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | CreatedBy | bigint | NULL |  |  |  |
 
+### core.NotificationPreferences
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| UserId | bigint | NOT NULL | PK | sec.Users |  |
+| Type | varchar(50) | NOT NULL | PK |  |  |
+| InApp | bit | NOT NULL |  |  |  |
+| Email | bit | NOT NULL |  |  |  |
+| UpdatedAt | datetime2 | NOT NULL |  |  |  |
+
 ### core.Notifications
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -247,7 +257,7 @@ Index: `IX_Files_Entity` (EntityType, EntityId) WHERE ([IsDeleted]=(0)); `IX_Fil
 | ReadAt | datetime2 | NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 
-Index: `IX_Notifications_User` (UserId, IsRead, CreatedAt)
+Index: `IX_Notifications_CreatedAt` (CreatedAt); `IX_Notifications_User` (UserId, IsRead, CreatedAt); `IX_Notifications_UserType` (UserId, Type, CreatedAt)
 
 ### core.PublicHolidays
 
@@ -300,8 +310,15 @@ CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, c
 | IsDeleted | bit | NOT NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | CreatedBy | bigint | NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| Location | nvarchar(300) | NULL |  |  |  |
+| ReminderMinutes | int | NULL |  |  |  |
+| CompletedAt | datetime2 | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
 
-Index: `IX_Activities_Customer` (CustomerId, ActivityAt) WHERE ([IsDeleted]=(0)); `IX_Activities_Entity` (EntityType, EntityId, ActivityAt) WHERE ([IsDeleted]=(0)); `IX_Activities_User` (UserId, ActivityAt) WHERE ([IsDeleted]=(0))
+Index: `IX_Activities_Customer` (CustomerId, ActivityAt) WHERE ([IsDeleted]=(0)); `IX_Activities_Entity` (EntityType, EntityId, ActivityAt) WHERE ([IsDeleted]=(0)); `IX_Activities_Planned` (Status, ActivityAt) WHERE ([IsDeleted]=(0)); `IX_Activities_User` (UserId, ActivityAt) WHERE ([IsDeleted]=(0))
 
 ### crm.Contacts
 
@@ -811,7 +828,7 @@ Index: `IX_IntgRequests_App_ReceivedAt` (ApplicationId, ReceivedAt); `IX_IntgReq
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | SentAt | datetime2 | NULL |  |  |  |
 
-Index: `IX_SyncLogs_App_CreatedAt` (ApplicationId, CreatedAt); `IX_SyncLogs_Pending` (Status, NextAttemptAt) WHERE ([Status] IN ('PENDING', 'FAILED')); `UX_SyncLogs_Dedupe` (ApplicationId, EventType, EntityId, PayloadHash) UNIQUE
+Index: `IX_SyncLogs_App_CreatedAt` (ApplicationId, CreatedAt); `IX_SyncLogs_CreatedAt` (CreatedAt); `IX_SyncLogs_Pending` (Status, NextAttemptAt) WHERE ([Status] IN ('PENDING', 'FAILED')); `UX_SyncLogs_Dedupe` (ApplicationId, EventType, EntityId, PayloadHash) UNIQUE
 
 ### intg.WebhookEvents
 
@@ -1678,7 +1695,7 @@ Index: `UQ_Permissions_Code` (Code) UNIQUE
 | FamilyId | uniqueidentifier | NOT NULL |  |  |  |
 | RevokedReason | varchar(40) | NULL |  |  |  |
 
-Index: `IX_RefreshTokens_Family` (FamilyId); `IX_RefreshTokens_User` (UserId, RevokedAt); `UX_RefreshTokens_Hash` (TokenHash) UNIQUE
+Index: `IX_RefreshTokens_Family` (FamilyId); `IX_RefreshTokens_User` (UserId, RevokedAt); `IX_RefreshTokens_UserFamily` (UserId, FamilyId); `UX_RefreshTokens_Hash` (TokenHash) UNIQUE
 
 ### sec.RolePermissions
 
