@@ -45,7 +45,6 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 5. **Giao diện:**
    - Form SLA và CR nhập ID hợp đồng/báo giá dạng số, chưa có ô chọn.
    - Bộ lọc agent trong hộp hành động AI chỉ lọc trang hiện tại.
-6. **Dự án:** PM của dự án tạo tự động do trưởng bộ phận triển khai gán; hệ thống chưa tự đề xuất.
 
 ## Nhật ký mốc chính
 

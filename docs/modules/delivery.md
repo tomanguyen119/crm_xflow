@@ -10,7 +10,7 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
   - chỉ tạo khi hợp đồng ở trạng thái SIGNED/IN_PROGRESS; chuyển hợp đồng sang IN_PROGRESS;
   - dòng sản phẩm lấy từ dòng LICENSE phần mềm của hợp đồng → chọn checklist `HRONLINE_STD` / `CONBASE_STD` / `LANDCORE_STD`;
   - kế hoạch sinh tự động: các giai đoạn chuẩn (Kickoff → Khảo sát → … → Go-live → Bảo hành), công việc nối FS theo **ngày làm việc** (T2–T6), mốc kickoff;
-  - không gán PM tự động: trưởng bộ phận triển khai (phạm vi ALL) gán PM/thành viên.
+  - tự gán PM (`Delivery:AutoAssignProjectManager`, mặc định bật): người có vai trò PROJECT_MANAGER, ưu tiên kỹ năng đúng dòng sản phẩm (ví dụ `HRONLINE`), rồi ít dự án đang phụ trách nhất, rồi trình độ; ghi audit `AUTO_ASSIGN_PM` kèm lý do và gửi thông báo cho PM. Nếu chưa có PM nào thì để trống, trưởng bộ phận triển khai gán tay.
 - Tạo thủ công: `POST /api/v1/projects` (có thể chọn `templateCode`).
 
 ## 2. WBS, Gantt, đường găng

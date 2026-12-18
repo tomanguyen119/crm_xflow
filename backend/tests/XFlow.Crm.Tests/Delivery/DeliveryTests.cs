@@ -75,14 +75,20 @@ SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000,
     public async Task Deployment_ready_creates_one_project_with_template_plan_and_critical_path()
     {
         var (pmId, pm) = await _f.LoginAsAsync("PROJECT_MANAGER");
+        await using (var c = await _f.OpenAsync())
+            await c.ExecuteAsync("INSERT INTO sec.EmployeeSkills (UserId, SkillCode, Level, YearsOfExperience) VALUES (@pmId, 'HRONLINE', 5, 6)", new { pmId });
         var customer = await CustomerAsync("Công ty CP Dệt May Hòa Bình");
-        var contract = await SignedContractAsync(customer, pmId);
+        var contract = await SignedContractAsync(customer, null);
 
         var projectId = await DeployAsync(contract);
         projectId.Should().BePositive();
         (await DeployAsync(contract)).Should().Be(projectId, "the handler is idempotent per contract");
-        await Get(pm, $"/api/v1/projects/{projectId}/tasks", HttpStatusCode.Forbidden); // DEPARTMENT-scope PM sees only own projects
-        await AssignPmAsync(projectId, pmId);
+        // the PROJECT_MANAGER with the HRONLINE skill is assigned automatically and notified
+        await using (var c = await _f.OpenAsync())
+        {
+            (await c.ExecuteScalarAsync<long?>("SELECT ProjectManagerId FROM prj.Projects WHERE Id=@projectId", new { projectId })).Should().Be(pmId);
+            (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.Notifications WHERE UserId=@pmId AND EntityType='PROJECT' AND EntityId=@projectId", new { pmId, projectId })).Should().Be(1);
+        }
 
         await using (var c = await _f.OpenAsync())
         {

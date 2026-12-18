@@ -32,6 +32,8 @@ public sealed class DeploymentReadyHandler : IDomainEventHandler
 public sealed class DeliveryOptions
 {
     public int SlaScanIntervalMinutes { get; set; } = 5;
+    /// <summary>Assign the least-loaded PROJECT_MANAGER (product-line skill first) to projects created from contracts.</summary>
+    public bool AutoAssignProjectManager { get; set; } = true;
 }
 
 /// <summary>Periodically raises SLA warning / breach events for open tickets (each at most once per ticket and kind).</summary>

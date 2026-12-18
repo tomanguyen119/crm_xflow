@@ -281,8 +281,17 @@ OUTPUT INSERTED.Id VALUES (@projectId, @phase, @wbs, @SortOrder, @Title, @SkillC
 SELECT TOP 1 i.ProductId, p.ProductLine FROM sales.ContractItems i JOIN crm.Products p ON p.Id=i.ProductId
 WHERE i.ContractId=@contractId AND p.Category='SOFTWARE' ORDER BY CASE i.ItemType WHEN 'LICENSE' THEN 0 ELSE 1 END, i.LineNumber", new { contractId }, tx);
         var start = contract.StartDate is not null && contract.StartDate > _clock.UtcNow ? contract.StartDate : null;
+        var opts = _sp.GetService<Delivery.DeliveryOptions>() ?? new Delivery.DeliveryOptions();
+        var pm = opts.AutoAssignProjectManager ? await PickProjectManagerAsync(c, tx, product.ProductLine) : null;
         var id = await CreateCoreAsync(c, tx, new CreateProjectRequest($"Triển khai {contract.Title}", contract.CustomerId, contract.Id, product.ProductId,
-            product.ProductLine, contract.Scope, start, null, null, null), ct);
+            product.ProductLine, contract.Scope, start, pm?.UserId, null, null), ct);
+        if (pm is not null)
+        {
+            await _audit.WriteAsync(c, tx, "AUTO_ASSIGN_PM", "PROJECT", id, null, new { pm.Value.UserId, pm.Value.Reason }, ct);
+            if (Notifier is { } pmNote)
+                await pmNote.NotifyAsync(c, tx, pm.Value.UserId, "PROJECT_ASSIGNED", $"Bạn được phân công làm PM dự án triển khai hợp đồng {contract.Code}",
+                    pm.Value.Reason, $"/projects/{id}", "PROJECT", id, ct);
+        }
         if (contract.Status == "SIGNED")
             await c.ExecuteAsync("UPDATE sales.Contracts SET Status='IN_PROGRESS', UpdatedAt=SYSUTCDATETIME() WHERE Id=@contractId AND Status='SIGNED'", new { contractId }, tx);
         if (contract.OwnerUserId is not null && Notifier is { } n)
@@ -291,6 +300,30 @@ WHERE i.ContractId=@contractId AND p.Category='SOFTWARE' ORDER BY CASE i.ItemTyp
         await tx.CommitAsync(ct);
         _log.LogInformation("Deployment project {ProjectId} created for contract {Code}", id, contract.Code);
         return id;
+    }
+
+    /// <summary>
+    /// Picks the project manager for an auto-created project: active staff holding the PROJECT_MANAGER role, preferring the
+    /// product-line skill (e.g. HRONLINE) and then the generic PM skill by level, then the fewest active projects managed.
+    /// Returns null when the company has no project manager yet (the delivery head assigns one manually).
+    /// </summary>
+    private static async Task<(long UserId, string Reason)?> PickProjectManagerAsync(SqlConnection c, IDbTransaction tx, string? productLine)
+    {
+        var row = await c.QueryFirstOrDefaultAsync<(long UserId, string FullName, int LineLevel, int PmLevel, int ActiveProjects)?>(@"
+SELECT TOP 1 u.Id, u.FullName,
+  ISNULL((SELECT MAX(s.Level) FROM sec.EmployeeSkills s WHERE s.UserId=u.Id AND s.SkillCode=@productLine), 0) AS LineLevel,
+  ISNULL((SELECT MAX(s.Level) FROM sec.EmployeeSkills s WHERE s.UserId=u.Id AND s.SkillCode='PM'), 0) AS PmLevel,
+  (SELECT COUNT(*) FROM prj.Projects p WHERE p.ProjectManagerId=u.Id AND p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED','WARRANTY')) AS ActiveProjects
+FROM sec.Users u
+WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'
+  AND EXISTS (SELECT 1 FROM sec.UserRoles ur JOIN sec.Roles r ON r.Id=ur.RoleId WHERE ur.UserId=u.Id AND r.Code='PROJECT_MANAGER')
+ORDER BY CASE WHEN EXISTS (SELECT 1 FROM sec.EmployeeSkills s WHERE s.UserId=u.Id AND s.SkillCode=@productLine) THEN 0 ELSE 1 END,
+  ActiveProjects, LineLevel DESC, PmLevel DESC, u.Id", new { productLine = productLine ?? "" }, tx);
+        if (row is null) return null;
+        var r = row.Value;
+        var reason = (r.LineLevel > 0 ? $"Kỹ năng {productLine} cấp {r.LineLevel}/5" : "Chưa có kỹ năng dòng sản phẩm")
+                     + (r.PmLevel > 0 ? $", quản lý dự án cấp {r.PmLevel}/5" : "") + $", đang phụ trách {r.ActiveProjects} dự án";
+        return (r.UserId, reason);
     }
 
     // ------------------------------------------------------------------ update project
