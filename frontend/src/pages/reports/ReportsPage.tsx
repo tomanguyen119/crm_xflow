@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { ReportNames } from '@/lib/codes';
 import { errorMessage } from '@/lib/errors';
-import { humanize } from '@/lib/format';
+import { formatDate, formatMoney, humanize } from '@/lib/format';
 import { useToast } from '@/lib/toast';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
@@ -15,6 +15,8 @@ import { EnumSelect, Input } from '@/components/ui/form';
 import { DashboardRenderer, formatMetric, metricLabel } from '@/pages/dashboard/DashboardRenderer';
 
 type Row = Record<string, unknown>;
+/** Backend shape (docs/modules/reporting.md): { name, title, from, to, columns:[{key,title,type}], rows, totals }. */
+interface ReportResult { title?: string; columns?: { key: string; title?: string; type?: string }[]; rows?: Row[]; items?: Row[]; totals?: Row }
 
 export default function ReportsPage() {
   const { t } = useTranslation();
@@ -23,9 +25,12 @@ export default function ReportsPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const query = { from: from || undefined, to: to || undefined, format: 'json' };
-  const q = useQuery({ queryKey: ['reports', name, from, to], queryFn: () => api.get<Row[] | { rows?: Row[]; items?: Row[]; totals?: Row }>(`reports/${name}`, query) });
+  const q = useQuery({ queryKey: ['reports', name, from, to], queryFn: () => api.get<Row[] | ReportResult>(`reports/${name}`, query) });
   const rows: Row[] = Array.isArray(q.data) ? q.data : q.data?.rows ?? q.data?.items ?? [];
-  const keys = rows.length ? Object.keys(rows[0]).filter((k) => !/json$/i.test(k)) : [];
+  const meta = Array.isArray(q.data) ? undefined : q.data;
+  const cols = meta?.columns?.length ? meta.columns : (rows.length ? Object.keys(rows[0]).filter((k) => !/json$/i.test(k)) : []).map((key) => ({ key, title: undefined, type: undefined }));
+  const totals = meta?.totals;
+  const cell = (k: string, v: unknown, type?: string) => (typeof v === 'number' ? (type === 'money' ? formatMoney(v) : formatMetric(k, v)) : type === 'date' ? formatDate(v as string) : String(v ?? '—'));
   return (
     <div>
       <PageHeader title={t('reports.title')} actions={
@@ -38,7 +43,8 @@ export default function ReportsPage() {
           <FilterItem label={t('common.to')} className="w-36"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></FilterItem>
         </FilterBar>
         <DataTable<Row> rows={rows} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} rowKey={(_, i) => i}
-          columns={keys.map((k) => ({ key: k, header: metricLabel(k) || humanize(k), align: rows.some((r) => typeof r[k] === 'number') ? 'right' as const : 'left' as const, render: (r: Row) => (typeof r[k] === 'number' ? formatMetric(k, r[k]) : String(r[k] ?? '—')) }))} />
+          footer={totals ? <tfoot><tr className="bg-slate-50 font-semibold">{cols.map((c, i) => <td key={c.key} className="px-3 py-2 text-right text-sm">{c.key in totals ? cell(c.key, totals[c.key], c.type) : i === 0 ? t('common.total') : ''}</td>)}</tr></tfoot> : undefined}
+          columns={cols.map((c) => ({ key: c.key, header: c.title || metricLabel(c.key) || humanize(c.key), align: rows.some((r) => typeof r[c.key] === 'number') ? 'right' as const : 'left' as const, render: (r: Row) => cell(c.key, r[c.key], c.type) }))} />
       </Card>
       {rows.length > 0 && <DashboardRenderer data={{ [name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())]: rows }} />}
     </div>
