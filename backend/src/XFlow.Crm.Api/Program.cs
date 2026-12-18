@@ -40,6 +40,7 @@ builder.Services.AddIntegrationModule(cfg);
 builder.Services.AddAutomationModule(cfg);
 builder.Services.AddReportingModule(cfg);
 builder.Services.AddDeliveryModule(cfg);
+builder.Services.AddMarketingModule(cfg);
 
 // ---- AuthN / AuthZ -------------------------------------------------------------------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>

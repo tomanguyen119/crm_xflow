@@ -61,7 +61,8 @@ public static class EventTypes
         PaymentRecorded = "payment.recorded", PaymentConfirmed = "payment.confirmed", PaymentOverdue = "payment.overdue",
         ContractDeploymentReady = "contract.deployment_ready",
         MaintenanceExpiring = "contract.maintenance_expiring", WarrantyExpiring = "contract.warranty_expiring",
-        TaskOverdue = "task.overdue", WebsiteEventReceived = "website.event_received";
+        TaskOverdue = "task.overdue", WebsiteEventReceived = "website.event_received",
+        CampaignSent = "campaign.sent", CampaignLinkClicked = "campaign.link_clicked";
 
     public static readonly string[] Triggerable =
     {
@@ -73,7 +74,8 @@ public static class EventTypes
         "project.created", "project.status_changed", "project.approval_requested", "project.approval_responded", "project.accepted",
         "project.customer_commented", "project.data_submitted",
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
-        "ticket.customer_replied", "ticket.closed", "change_request.created"
+        "ticket.customer_replied", "ticket.closed", "change_request.created",
+        CampaignSent, CampaignLinkClicked
     };
 }
 

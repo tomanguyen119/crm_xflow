@@ -92,9 +92,10 @@ public interface INotificationWriter
 }
 
 // ---------------- Messaging (Automation/Messaging module) -------------
+// SubjectOverride (EMAIL only): replaces the template subject, rendered with the same placeholders (used by campaign A/B subjects).
 public sealed record OutboundMessage(string Channel, string Purpose, string Recipient, string TemplateCode, string Language,
     IReadOnlyDictionary<string, object?> Context, string? EntityType = null, long? EntityId = null,
-    long? WorkflowExecutionId = null, string? DedupeKey = null);
+    long? WorkflowExecutionId = null, string? DedupeKey = null, string? SubjectOverride = null);
 
 public sealed record SendResult(long DeliveryLogId, string Status, string? BlockReason, string? Error);
 

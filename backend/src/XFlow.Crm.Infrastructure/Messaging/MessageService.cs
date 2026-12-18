@@ -123,7 +123,8 @@ public sealed class MessageService : IMessageDispatcher
             ctx["unsubscribeUrl"] = unsubscribeUrl;
         }
         RenderedMessage rendered;
-        try { rendered = MessageRenderer.Render(template, ctx); }
+        var effectiveTemplate = m.Channel == Channels.Email && !string.IsNullOrWhiteSpace(m.SubjectOverride) ? template with { Subject = m.SubjectOverride } : template;
+        try { rendered = MessageRenderer.Render(effectiveTemplate, ctx); }
         catch (Exception ex) when (ex is JsonException or FormatException)
         {
             return await FinishEarlyAsync(conn, log, DeliveryStatuses.Failed, null, "Template render failed: " + ex.Message, ct);
