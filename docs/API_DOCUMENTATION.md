@@ -362,6 +362,8 @@
 | POST | `/api/v1/portal/projects/{id}/comments` |  |
 | GET | `/api/v1/portal/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/portal/projects/{id}/data-submissions` |  |
+| GET | `/api/v1/portal/projects/{id}/data-submissions/{submissionId}/history` |  |
+| POST | `/api/v1/portal/projects/{id}/data-submissions/{submissionId}/resubmit` |  |
 | POST | `/api/v1/portal/projects/{id}/approvals/{approvalId}/respond` |  |
 | GET | `/api/v1/portal/tickets` |  |
 | POST | `/api/v1/portal/tickets` |  |
@@ -429,6 +431,7 @@
 | GET | `/api/v1/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/projects/{id}/data-submissions/{submissionId}/review` |  |
+| GET | `/api/v1/projects/{id}/data-submissions/{submissionId}/history` |  |
 | GET | `/api/v1/projects/staff-suggestions` |  |
 | GET | `/api/v1/projects/checklist-templates` |  |
 | POST | `/api/v1/projects/checklist-templates` |  |

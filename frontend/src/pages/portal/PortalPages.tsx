@@ -198,7 +198,7 @@ export function PortalProjectDetailPage() {
         )}
         {tab === 'gantt' && <Card><ProjectGanttTab path={`portal/projects/${id}/gantt`} /></Card>}
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="portal" projectId={id} canRespond={can(P.PortalApprove)} invalidate={[['portal']]} /></Card>}
-        {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload /></Card>}
+        {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload canResubmit /></Card>}
         {tab === 'discussion' && <Card><CommentsPanel comments={comments.data} posting={post.isPending} onPost={(c) => post.mutateAsync(c)} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
       </div>
     </div>
