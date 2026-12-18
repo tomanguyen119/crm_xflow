@@ -1,0 +1,106 @@
+import type { LucideIcon } from 'lucide-react';
+import {
+  BarChart3, Bell, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
+  GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
+  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award,
+} from 'lucide-react';
+import type { PermissionRequirement } from '@/lib/permissions';
+import { P } from '@/lib/permissions';
+
+export interface MenuItem {
+  key: string;
+  /** i18n key under nav.* */
+  label: string;
+  to?: string;
+  icon: LucideIcon;
+  perm?: PermissionRequirement;
+  /** Future module: shown disabled with a "coming soon" badge, never routed. */
+  comingSoon?: boolean;
+}
+
+export interface MenuGroup { key: string; label: string; items: MenuItem[] }
+
+/** Discovery has no dedicated permission in Codes.cs yet: gated by lead permissions (see docs/modules/frontend.md). */
+export const DISCOVERY_VIEW: PermissionRequirement = P.LeadsView;
+export const DISCOVERY_MANAGE: PermissionRequirement = P.LeadsCreate;
+
+export const menu: MenuGroup[] = [
+  {
+    key: 'overview', label: 'overview', items: [
+      { key: 'exec', label: 'executiveDashboard', to: '/', icon: LayoutDashboard, perm: P.DashboardView },
+      { key: 'salesDash', label: 'salesDashboard', to: '/dashboard/sales', icon: TrendingUp, perm: P.DashboardView },
+      { key: 'mktDash', label: 'marketingDashboard', to: '/dashboard/marketing', icon: Gauge, perm: P.DashboardView },
+    ],
+  },
+  {
+    key: 'discovery', label: 'discovery', items: [
+      { key: 'campaigns', label: 'discoveryCampaigns', to: '/discovery/campaigns', icon: Radar, perm: DISCOVERY_VIEW },
+      { key: 'results', label: 'discoveryResults', to: '/discovery/results', icon: ListChecks, perm: DISCOVERY_VIEW },
+      { key: 'sources', label: 'discoverySources', to: '/discovery/sources', icon: Database, perm: P.SettingsManage },
+    ],
+  },
+  {
+    key: 'marketing', label: 'marketing', items: [
+      { key: 'leads', label: 'leads', to: '/leads', icon: Target, perm: P.LeadsView },
+      { key: 'templates', label: 'messageTemplates', to: '/messaging/templates', icon: Mail, perm: P.MessagingManage },
+      { key: 'msgLogs', label: 'messageLogs', to: '/messaging/logs', icon: Send, perm: P.MessagingManage },
+      { key: 'unsub', label: 'unsubscribes', to: '/messaging/unsubscribes', icon: MailX, perm: P.MessagingManage },
+    ],
+  },
+  {
+    key: 'sales', label: 'sales', items: [
+      { key: 'customers', label: 'customers', to: '/customers', icon: Building2, perm: P.CustomersView },
+      { key: 'contacts', label: 'contacts', to: '/contacts', icon: Contact, perm: P.CustomersView },
+      { key: 'opps', label: 'opportunities', to: '/opportunities', icon: Briefcase, perm: P.OpportunitiesView },
+      { key: 'tasks', label: 'myTasks', to: '/tasks', icon: CheckSquare, perm: P.TasksView },
+    ],
+  },
+  {
+    key: 'productsSales', label: 'productsSales', items: [
+      { key: 'products', label: 'products', to: '/products', icon: Boxes, perm: P.ProductsView },
+      { key: 'priceLists', label: 'priceLists', to: '/price-lists', icon: Tags, perm: P.ProductsView },
+      { key: 'quotations', label: 'quotations', to: '/quotations', icon: FileText, perm: P.QuotationsView },
+      { key: 'contracts', label: 'contracts', to: '/contracts', icon: FileSignature, perm: P.ContractsView },
+      { key: 'payments', label: 'payments', to: '/payments', icon: Wallet, perm: P.PaymentsView },
+      { key: 'receivables', label: 'receivables', to: '/receivables', icon: Receipt, perm: P.ReceivablesView },
+    ],
+  },
+  {
+    key: 'projects', label: 'projects', items: [
+      { key: 'projects', label: 'projectsList', icon: FolderKanban, comingSoon: true },
+      { key: 'gantt', label: 'gantt', icon: CalendarRange, comingSoon: true },
+    ],
+  },
+  {
+    key: 'support', label: 'support', items: [
+      { key: 'portal', label: 'portal', icon: Globe, comingSoon: true },
+      { key: 'tickets', label: 'tickets', icon: LifeBuoy, comingSoon: true },
+    ],
+  },
+  {
+    key: 'automation', label: 'automation', items: [
+      { key: 'workflows', label: 'workflows', to: '/automation/workflows', icon: Workflow, perm: P.AutomationView },
+      { key: 'executions', label: 'executions', to: '/automation/executions', icon: History, perm: P.AutomationView },
+      { key: 'providers', label: 'providers', to: '/messaging/providers', icon: Bell, perm: P.MessagingManage },
+    ],
+  },
+  {
+    key: 'reports', label: 'reports', items: [{ key: 'reports', label: 'reports', to: '/reports', icon: BarChart3, perm: { anyOf: [P.DashboardView, P.ReceivablesView] } }],
+  },
+  {
+    key: 'system', label: 'system', items: [
+      { key: 'users', label: 'users', to: '/system/users', icon: Users, perm: P.UsersView },
+      { key: 'roles', label: 'roles', to: '/system/roles', icon: ShieldCheck, perm: P.RolesManage },
+      { key: 'departments', label: 'departments', to: '/system/departments', icon: Network, perm: P.UsersView },
+      { key: 'skills', label: 'skills', to: '/system/skills', icon: Award, perm: P.UsersView },
+      { key: 'audit', label: 'auditLogs', to: '/system/audit-logs', icon: ScrollText, perm: P.AuditView },
+      { key: 'apps', label: 'integrationApps', to: '/integration/applications', icon: KeyRound, perm: P.IntegrationManage },
+      { key: 'requests', label: 'integrationRequests', to: '/integration/requests', icon: ClipboardList, perm: P.IntegrationManage },
+      { key: 'sync', label: 'syncLogs', to: '/integration/sync-logs', icon: GitBranch, perm: P.IntegrationManage },
+      { key: 'webhooks', label: 'webhookEvents', to: '/integration/webhook-events', icon: Webhook, perm: P.IntegrationManage },
+    ],
+  },
+];
+
+// re-exported to keep icon imports tree-shaken in one place
+export const icons = { Search, Settings2, UserCog, Megaphone };

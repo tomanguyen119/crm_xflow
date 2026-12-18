@@ -1,0 +1,38 @@
+import type { FieldValues, Path, UseFormSetError } from 'react-hook-form';
+import i18n from '@/i18n';
+import { ApiError } from './api';
+
+/** Localised, user-facing message for any error thrown by the API client. */
+export function errorMessage(err: unknown): string {
+  const t = i18n.t.bind(i18n);
+  if (err instanceof ApiError) {
+    if (err.status === 401) return t('errors.unauthorized');
+    if (err.status === 403) return err.problem?.title && err.code !== 'forbidden' ? err.problem.title : t('errors.forbidden');
+    if (err.status === 404) return t('errors.notFound');
+    if (err.status === 409 && (err.code === 'conflict' || err.code === 'concurrency')) return err.message && err.message !== 'HTTP 409' ? err.message : t('errors.conflict');
+    if (err.status >= 500) return t('errors.server');
+    if (err.status === 400 && err.errors && Object.keys(err.errors).length) {
+      const first = Object.values(err.errors)[0]?.[0];
+      return first ? `${err.message} ${first !== err.message ? `— ${first}` : ''}`.trim() : err.message;
+    }
+    return err.message || t('errors.validation');
+  }
+  if (err instanceof TypeError) return t('errors.network');
+  if (err instanceof Error) return err.message;
+  return t('common.error');
+}
+
+const camel = (k: string) => k.replace(/^\$\./, '').split('.').map((p) => p.charAt(0).toLowerCase() + p.slice(1)).join('.');
+
+/** Pushes RFC7807 `errors` into react-hook-form fields. Returns true when at least one field was matched. */
+export function applyFieldErrors<T extends FieldValues>(err: unknown, setError: UseFormSetError<T>, fields?: readonly string[]): boolean {
+  if (!(err instanceof ApiError) || !err.errors) return false;
+  let matched = false;
+  for (const [key, messages] of Object.entries(err.errors)) {
+    const name = camel(key);
+    if (fields && !fields.includes(name)) continue;
+    setError(name as Path<T>, { type: 'server', message: messages.join(' ') });
+    matched = true;
+  }
+  return matched;
+}
