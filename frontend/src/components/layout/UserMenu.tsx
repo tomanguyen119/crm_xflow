@@ -4,7 +4,7 @@ import { ChevronDown, LogOut, UserCircle } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 
-export function UserMenu() {
+export function UserMenu({ profilePath = '/profile' }: { profilePath?: string } = {}) {
   const { t } = useTranslation();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
@@ -29,7 +29,7 @@ export function UserMenu() {
             <div className="truncate text-sm font-medium text-slate-800">{user.fullName}</div>
             <div className="truncate text-xs text-slate-500">{user.email}</div>
           </div>
-          <Link to="/profile" onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" role="menuitem">
+          <Link to={profilePath} onClick={() => setOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" role="menuitem">
             <UserCircle className="h-4 w-4" /> {t('topbar.profile')}
           </Link>
           <button type="button" onClick={() => void logout()} className="flex w-full items-center gap-2 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50" role="menuitem">

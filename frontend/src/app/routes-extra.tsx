@@ -48,3 +48,17 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/kb', perm: P.TicketsView, element: named(support, 'KbListPage') },
   { path: '/kb/:id', perm: P.TicketsView, element: named(support, 'KbArticlePage') },
 ];
+
+const portal = () => import('@/pages/portal/PortalPages') as unknown as Promise<Mod>;
+
+/** Customer portal routes (relative to /portal; '' is the index). */
+export const portalRoutes: AppRoute[] = [
+  { path: '', perm: P.PortalAccess, element: named(portal, 'PortalDashboardPage') },
+  { path: 'projects', perm: P.PortalAccess, element: named(portal, 'PortalProjectsPage') },
+  { path: 'projects/:id', perm: P.PortalAccess, element: named(portal, 'PortalProjectDetailPage') },
+  { path: 'tickets', perm: P.PortalTickets, element: named(portal, 'PortalTicketsPage') },
+  { path: 'tickets/:id', perm: P.PortalTickets, element: named(portal, 'PortalTicketDetailPage') },
+  { path: 'kb', perm: P.PortalAccess, element: named(portal, 'PortalKbPage') },
+  { path: 'kb/:id', perm: P.PortalAccess, element: named(portal, 'PortalKbArticlePage') },
+  { path: 'profile', element: page(() => import('@/pages/system/ProfilePage')) },
+];

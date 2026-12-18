@@ -6,7 +6,8 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/lib/auth';
 import { P, type PermissionRequirement } from '@/lib/permissions';
 import { RequireAuth, RequirePerm } from './guards';
-import { appRoutesExtra } from './routes-extra';
+import { appRoutesExtra, portalRoutes } from './routes-extra';
+import { PortalLayout } from '@/pages/portal/PortalLayout';
 
 const DashboardPage = lazy(() => import('@/pages/dashboard/DashboardPage'));
 const page = (f: () => Promise<{ default: ComponentType }>) => lazy(f);
@@ -56,6 +57,13 @@ export function App() {
         {routes.map((r) => {
           const El = r.element;
           return <Route key={r.path} path={r.path} element={r.perm ? <RequirePerm perm={r.perm}><El /></RequirePerm> : <El />} />;
+        })}
+        <Route path="*" element={<NotFoundPage />} />
+      </Route>
+      <Route path="/portal" element={<RequireAuth><PortalLayout /></RequireAuth>}>
+        {portalRoutes.map((r) => {
+          const El = r.element;
+          return <Route key={r.path} index={r.path === ''} path={r.path || undefined} element={r.perm ? <RequirePerm perm={r.perm}><El /></RequirePerm> : <El />} />;
         })}
         <Route path="*" element={<NotFoundPage />} />
       </Route>
