@@ -12,6 +12,8 @@ const integrationLogs = () => import('@/pages/integration/LogPages') as unknown 
 const messaging = () => import('@/pages/automation/MessagingPages') as unknown as Promise<Mod>;
 const discovery = () => import('@/pages/discovery/DiscoveryPages') as unknown as Promise<Mod>;
 const executions = () => import('@/pages/automation/ExecutionsPage') as unknown as Promise<Mod>;
+const campaigns = () => import('@/pages/marketing/CampaignPages') as unknown as Promise<Mod>;
+const segments = () => import('@/pages/marketing/SegmentPages') as unknown as Promise<Mod>;
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -31,6 +33,11 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
   { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
   { path: '/discovery/sources', perm: P.DiscoveryManage, element: named(discovery, 'SourcesPage') },
+  { path: '/marketing/campaigns', perm: P.CampaignsView, element: named(campaigns, 'CampaignsPage') },
+  { path: '/marketing/campaigns/:id', perm: P.CampaignsView, element: named(campaigns, 'CampaignDetailPage') },
+  { path: '/marketing/segments', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentsPage') },
+  { path: '/marketing/segments/:id', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentEditorPage') },
+  { path: '/marketing/tags', perm: P.SegmentsManage, element: named(() => import('@/pages/marketing/TagsPage') as unknown as Promise<Mod>, 'TagsPage') },
   { path: '/reports', perm: { anyOf: [P.DashboardView, P.ReceivablesView] }, element: page(() => import('@/pages/reports/ReportsPage')) },
   { path: '/system/users', perm: P.UsersView, element: page(() => import('@/pages/system/UsersPage')) },
   { path: '/system/roles', perm: P.RolesManage, element: page(() => import('@/pages/system/RolesPage')) },

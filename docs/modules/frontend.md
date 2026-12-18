@@ -137,6 +137,8 @@ scripts/          screenshot-login.mjs
 | Automation | `/automation/workflows`, `/automation/workflows/:id` (React Flow builder, palette from `automation/meta`, per-node config, validate, save, activate/pause/test-run), `/automation/executions[/:id]` |
 | Messaging | `/messaging/templates` (CRUD + preview), `/messaging/logs`, `/messaging/providers` (masked secrets, test send), `/messaging/unsubscribes` |
 | Lead discovery | `/discovery/campaigns`, `/discovery/results` (approve/reject), `/discovery/sources` |
+| Marketing campaigns | `/marketing/campaigns`, `/marketing/campaigns/:id`; detail described below |
+| Segments and tags | `/marketing/segments`, `/marketing/segments/:id` (segment builder), `/marketing/tags` |
 | Reports | `/reports` (any report from `reports/{name}`, totals row, xlsx download) |
 | Projects | `/projects`, `/projects/:id`; detail described below |
 | Support | `/tickets`, `/tickets/:id`; detail described below |
@@ -166,6 +168,24 @@ The page also has actions for status changes and for setting the baseline.
 - History and files.
 
 The tickets list has filters, including SLA-risk-only and open-only.
+
+**Segment builder (`/marketing/segments/:id`)**:
+- Fields, operators, options and limits all come from `GET marketing/segments/meta`. Nothing is hardcoded. The value editor is chosen from the field kind and operator (`lib/segments.ts`).
+- Changing the entity type drops rules that do not apply to the new type.
+- The match can be ALL or ANY.
+- Live preview is debounced, using `POST marketing/segments/preview` for unsaved rules. It shows the count, a sample, and eligibility for the chosen channel.
+- Users without `segments.manage` get a read-only view that uses the saved-segment preview.
+- `/marketing/tags` adds and removes tags on leads, contacts and customers, and shows tag counts.
+
+**Campaign detail (`/marketing/campaigns/:id`)**:
+- The create/edit dialog covers channel (EMAIL/SMS), template, segment, A/B subject variants (EMAIL only, 2 to 5, splits summing to 100), tracked links, throttle, budget and owner.
+- Action buttons follow the `allowedActions` the backend returns, combined with permissions: build audience (the result dialog shows exclusions by reason), approve (only with `campaigns.approve`), schedule (now or a +07:00 time sent as UTC), unschedule, pause, resume, cancel (a reason is required), update cost, and delete.
+- `trackingWarnings` are shown in a prominent banner. Known messages are localised and anything else is shown as-is.
+- An approval banner shows the threshold and who approved, and says when the campaign is still awaiting approval.
+- Tabs:
+  - Overview.
+  - Recipients: paged, with status and variant filters, and the skip reason for each recipient.
+  - Stats: KPI tiles, the funnel, skipped by reason, excluded from the audience, per-variant table and chart, and per-link clicks. Stats refresh every 15 seconds while the campaign is SENDING.
 
 **Customer portal (`/portal`)** provides:
 - A dashboard with pending approvals, open tickets, tickets waiting for the customer, contracts and amounts due.
@@ -211,3 +231,5 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `quotation.test.ts`: the same cases as the backend `SalesRulesTests`, plus rounding and header-discount edge cases.
 - `workflow.test.ts`: the workflow builder's validator mirror.
 - `delivery.test.ts`: Gantt layout, SLA states, the ticket transition table.
+- `segments.test.ts`: the segment rule editor logic (value editor by kind/op, field/op changes, entity filtering, validation against meta limits, normalisation).
+- `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing.
