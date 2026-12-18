@@ -85,7 +85,11 @@ scripts/          screenshot-login.mjs
 - When a request returns 401, the client calls `POST auth/refresh` and retries the request once.
   - The refresh is single-flight: concurrent 401s share one refresh call.
   - If the refresh fails, tokens are cleared and the user is logged out.
-- Errors are RFC 7807 `ApiError {status, code, errors}`. Field errors are pushed into forms with `applyFieldErrors`.
+- Errors are RFC 7807 `ApiError {status, code, errors}` (`lib/errors.ts`):
+  - `errorMessage` turns a backend `code` into a translated sentence (`errors.codes.<code>`, `ai.errors.<code>`); a bilingual "vi / en" title is cut to the UI language; a 403 keeps a specific server explanation (e.g. separation of duties) and falls back to the generic text only for a bare forbidden. Raw codes are never shown.
+  - `errorLink` adds an "Open existing record" link to the toast when the problem carries `existingCustomerId` / `existingLeadId` / … (duplicate detection).
+  - Field errors land on their inputs: `applyFieldErrors(err, form.setError, Object.keys(form.getValues()))` for react-hook-form (returns true only when every error found a field, so the toast is suppressed only then) and `serverFieldErrors` for plain-state forms. Every `Field` of the CRM forms has its `error` prop wired.
+- `components/layout/ErrorBoundary.tsx` wraps the app, the staff layout outlet (reset on navigation) and the portal, so a render error shows a recoverable message instead of a white screen.
 - `Accept-Language` follows the UI language.
 - `api.stream(path, body, signal)` POSTs with `Accept: text/event-stream` through the same path (bearer token, 401 refresh + one retry, problem+json → `ApiError`) and returns the open `Response`. `lib/sse.ts` parses the body (`SseParser`: chunks split anywhere, several events per chunk, CRLF/LF/CR, CRLF split across chunks, multi-line `data`, comments, BOM; `readSseStream` decodes UTF-8 split inside a character). EventSource is not used because it cannot POST or send the Authorization header.
 
@@ -102,6 +106,7 @@ scripts/          screenshot-login.mjs
   - `{anyOf}`;
   - the wildcards `*` and `module.*`.
 - Menu items, routes and action buttons are gated. A route that is denied renders the Permission Denied page.
+- `visibleMenuGroups` (`app/menu.ts`) drops sidebar groups whose items are all hidden by permissions.
 
 ### Enums and labels
 
@@ -123,7 +128,7 @@ No form asks for a typed numeric id.
   - `ContractPicker` shows code, title, customer and status.
   - `QuotationPicker` can filter by customer and status.
   - `ProjectPicker` resolves labels through `GET projects/{id}`.
-  - `UserPicker`.
+  - `UserPicker` / `UserSelect` / `useUsers` list staff only (`userType=STAFF`); customer portal accounts are never offered as owner/assignee/PM.
   - `RecordPicker` takes the entity type at runtime: lead, customer, contact, opportunity, quotation, contract, payment, task.
 - Where they are used:
   - SLA policy contract.
@@ -151,27 +156,27 @@ No form asks for a typed numeric id.
 
 | Area | Routes |
 |---|---|
-| Dashboards | `/`, `/dashboard/sales`, `/dashboard/marketing` (KPI cards + charts rendered from the payload) |
+| Dashboards | `/`, `/dashboard/sales`, `/dashboard/marketing` — `lib/dashboard.ts` builds the view from the payload: KPI groups with translated labels (`dashboard.kpi.<group>.<key>`), money in compact VND (`1,3 tỷ ₫` / `1.3B ₫`), percentages and counts, the period line; one single-axis bar chart per dataset with a fixed spec (category, series, value kind, month labels `MM/yyyy`), horizontal when labels are long; unknown datasets fall back to a generic spec |
 | Leads | `/leads` (grid, filters, form, import), `/leads/:id` (score reasons, assign/status/convert/duplicates/rescore, activities, tasks, files) |
 | Customers | `/customers`, `/customers/:id` (360°: contacts, opportunities, quotations, contracts, activities, tasks, files), `/contacts` |
-| Opportunities | `/opportunities` (Kanban of 12 stages with drag & drop, WON/LOST reason prompt, column totals; list view), `/opportunities/:id` (stage history) |
+| Opportunities | `/opportunities` (Kanban of 12 stages with drag & drop, WON/LOST reason prompt, column totals; list view), `/opportunities/:id` (stage history). `lib/opportunities.ts`: a new opportunity can only start in an open stage; leaving WON/LOST needs `opportunities.reopen` and a reason (sent as the note); probability is locked on closed stages; 422 `opportunity_has_contract` is translated |
 | Tasks | `/tasks` (my tasks) |
 | Products | `/products`, `/products/:id` (modules), `/price-lists`, `/price-lists/:id` (items editor) |
 | Quotations | `/quotations`, `/quotations/new`, `/quotations/:id/edit` (live totals), `/quotations/:id` (submit/approve/reject/send/accept/decline/new version/PDF, versions) |
-| Contracts | `/contracts`, `/contracts/new` (wizard from a quotation, installments must sum to 100%), `/contracts/:id` (sign, status, payment schedule, renewal) |
-| Payments | `/payments` (record/confirm/reject), `/receivables` |
+| Contracts | `/contracts`, `/contracts/new` (wizard from a quotation, installments must sum to 100%), `/contracts/:id` (sign, status, payment schedule, renewal; "Open delivery project" → `POST projects/from-contract/{id}` for SIGNED/IN_PROGRESS with `projects.manage`, `deployment_not_ready` explained) |
+| Payments | `/payments` (record/confirm/reject; the recorder cannot confirm their own payment — `lib/payments.ts` `canConfirmPayment`, button disabled with a hint, column "recorded by"), `/receivables` (contract status per row) |
 | Integration | `/integration/applications[/:id]` (edit, rotate key / callback secret shown once with copy), `/integration/requests`, `/integration/sync-logs` (retry), `/integration/webhook-events` |
 | Automation | `/automation/workflows`, `/automation/workflows/:id` (React Flow builder, palette from `automation/meta`, per-node config, validate, save, activate/pause/test-run), `/automation/executions[/:id]` |
 | Messaging | `/messaging/templates` (CRUD + preview), `/messaging/logs`, `/messaging/providers` (masked secrets, test send), `/messaging/unsubscribes` |
-| Lead discovery | `/discovery/campaigns`, `/discovery/results` (approve/reject), `/discovery/sources` |
+| Lead discovery | `/discovery/campaigns`, `/discovery/results` (statuses NEW/DUPLICATE/APPROVED/REJECTED/IMPORTED, approve/reject only where the API allows), `/discovery/sources` (active toggle, config, masked secrets, configuration issues) |
 | Marketing campaigns | `/marketing/campaigns`, `/marketing/campaigns/:id`; detail described below |
 | Segments and tags | `/marketing/segments`, `/marketing/segments/:id` (segment builder), `/marketing/tags` |
 | AI Agent | `/ai`, `/ai/c/:id` (chat), `/ai/actions` (proposed actions inbox), `/ai/insights` (management digests), `/ai/settings`; details below |
 | Reports | `/reports` (any report from `reports/{name}`, totals row, xlsx download) |
 | Projects | `/projects`, `/projects/:id`; detail described below |
 | Support | `/tickets`, `/tickets/:id`; detail described below |
-| Support setup | `/change-requests`, `/sla-policies` (CRUD + scan now), `/kb`, `/kb/:id` |
-| System | `/system/users`, `/system/roles` (permission matrix), `/system/departments`, `/system/skills`, `/system/audit-logs`, `/profile` (change password, 2FA setup with QR, language) |
+| Support setup | `/change-requests` (workflow-aware editor, below), `/sla-policies` (CRUD + scan now), `/kb`, `/kb/:id` |
+| System | `/system/users` (staff/customer account type; customer accounts need a customer and only get customer roles; warning when a department-scoped role has no department — `lib/users.ts`), `/system/roles` (permission matrix), `/system/departments`, `/system/holidays` (public holidays, `settings.manage`, below), `/system/skills`, `/system/audit-logs`, `/profile` (change password with errors on the fields, 2FA setup with QR, language) |
 | Customer portal | `/portal`, `/portal/projects[/:id]`, `/portal/tickets[/:id]`, `/portal/kb[/:id]`, `/portal/profile`; details below |
 
 **Project detail (`/projects/:id`)** has these tabs:
@@ -185,6 +190,12 @@ No form asks for a typed numeric id.
 - Files.
 
 The page also has actions for status changes and for setting the baseline.
+
+**Public holidays (`/system/holidays`)**: list per year (`GET settings/holidays?year=`), add/edit/delete with `settings.manage`. The page explains that holidays are skipped by the SLA business-hours clock and the project working-day calendar, that only deadlines computed after a change use it, and that each year must be entered. A duplicate date is shown on the date field (client check against the loaded year and the API's 409); 400 field errors are shown on their fields (`lib/holidays.ts`).
+
+**Change requests (`/change-requests`)**: `lib/changeRequests.ts` mirrors `ChangeRequestWorkflow`. The status select offers only the allowed transitions (APPROVED only with `change_requests.approve`); a reason is required for REJECTED/CANCELLED and for billable → free; the billable flag is editable only in DRAFT/ESTIMATED and towards free only for approvers; billing and quotation are locked once APPROVED/IN_PROGRESS; DONE/CANCELLED requests are read-only. Approval prerequisites (approved quotation / ticket IN_SCOPE) are hinted and the API's codes are translated.
+
+**Workflow builder**: trigger events come from `automation/meta` as objects (`lib/workflow.ts` `normalizeTriggerEvents`), are labelled `automation.events.<code>`, show their entity type, and the node config panel lists the trigger's context roots as copyable `{{root.}}` variables.
 
 **Ticket detail (`/tickets/:id`)** has:
 - A live SLA countdown for first response and resolution. It shows breach flags and pauses while the ticket is waiting for the customer.
@@ -298,4 +309,8 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `aiStream.test.ts`: progress reducer; `streamTurn` against a fake fetch (endpoint, auth and Accept headers, answer, `error` event → ApiError, problem+json before the stream, 401 refresh + retry, interrupted stream, abort).
 - `AiParts.test.tsx`: withheld answer (original only for admins), live progress labels and steps, organisation usage meter.
 - `AiChatPage.test.tsx`: new conversation + streamed progress across the route change + answer, organisation budget error event, Stop, withheld history and send disabled by the organisation budget.
+- `menu.test.ts`: empty sidebar groups are hidden.
+- `dashboard.test.ts`: metric kinds, compact VND, labels, month formatting, chart specs and the generic fallback.
+- `errors.test.ts`: code → message, bilingual titles, 403 handling, existing-record links, field-error mapping.
+- `leads.test.ts`, `opportunities.test.ts`, `payments.test.ts`, `users.test.ts`, `holidays.test.ts`, `changeRequests.test.ts`: the business rules the screens enforce before calling the API (convertible leads, stage changes and reopen, own-payment confirmation, user type/roles/department warning, holiday validation and duplicate conflicts, change request transitions/reason/billing locks).
 - `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing (including the auto-tracking warnings), link clicks by key.
