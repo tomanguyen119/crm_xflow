@@ -32,6 +32,8 @@ public interface IWorkflowEngine
     /// <summary>Runs the workflow's current definition against an entity without side effects. Returns the execution id.</summary>
     Task<long> TestRunAsync(long workflowId, string entityType, long entityId, CancellationToken ct = default);
     Task CancelAsync(long executionId, CancellationToken ct = default);
+    /// <summary>Claims one WAITING execution that is due (e.g. a queued manual re-run) and runs it now. Returns false when it is not due/claimable.</summary>
+    Task<bool> RunQueuedAsync(long executionId, CancellationToken ct = default);
 }
 
 /// <summary>Persisted execution state (wf.WorkflowExecutions.ContextJson). Entity data is reloaded on every run.</summary>
@@ -78,9 +80,11 @@ public sealed class WorkflowEngine : IWorkflowEngine
     public async Task<IReadOnlyList<long>> StartForEventAsync(DomainEventEnvelope evt, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        var workflows = (await conn.QueryAsync<(long Id, int VersionNo, int MaxRunsPerEntityPerDay)>(new CommandDefinition(
-            "SELECT Id, VersionNo, MaxRunsPerEntityPerDay FROM wf.Workflows WHERE TriggerEvent=@t AND Status='ACTIVE' AND IsDeleted=0 ORDER BY Id",
-            new { t = evt.EventType }, cancellationToken: ct))).ToList();
+        var workflows = (await conn.QueryAsync<(long Id, int VersionNo, int MaxRunsPerEntityPerDay, string? TriggerConfigJson)>(new CommandDefinition(
+            "SELECT Id, VersionNo, MaxRunsPerEntityPerDay, TriggerConfigJson FROM wf.Workflows WHERE TriggerEvent=@t AND Status='ACTIVE' AND IsDeleted=0 ORDER BY Id",
+            new { t = evt.EventType }, cancellationToken: ct)))
+            // scheduler triggers address one workflow (schedule.fired) or one setting (customer.inactive: inactiveDays)
+            .Where(w => TriggerConfig.Matches(evt.EventType, w.TriggerConfigJson, w.Id, evt)).ToList();
         var started = new List<long>();
         // campaign events are limited per recipient (lead / contact), every other event per entity
         var limitKey = WorkflowRunLimitKey.For(evt.EntityType, evt.EntityId, evt.PayloadJson);
@@ -176,6 +180,17 @@ OUTPUT INSERTED.Id VALUES (@wf, @ver, NULL, @entityType, @entityId, @limitKey, '
         return execId;
     }
 
+    public async Task<bool> RunQueuedAsync(long executionId, CancellationToken ct = default)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        var now = _clock.UtcNow;
+        var claimed = await conn.ExecuteAsync(new CommandDefinition(@"UPDATE wf.WorkflowExecutions SET Status='RUNNING', LockedUntil=@lease, ResumeAt=NULL
+WHERE Id=@executionId AND Status='WAITING' AND ResumeAt <= @now", new { executionId, now, lease = now.Add(Lease) }, cancellationToken: ct));
+        if (claimed == 0) return false;
+        await RunAsync(conn, executionId, ct);
+        return true;
+    }
+
     public async Task CancelAsync(long executionId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
@@ -186,7 +201,8 @@ OUTPUT INSERTED.Id VALUES (@wf, @ver, NULL, @entityType, @entityId, @limitKey, '
         if (current.Status is not (ExecutionStatuses.Running or ExecutionStatuses.Waiting))
             throw new BusinessRuleException("execution_not_active", $"Execution is {current.Status} and cannot be cancelled.");
         await conn.ExecuteAsync(new CommandDefinition(@"UPDATE wf.WorkflowExecutions SET Status='CANCELLED', FinishedAt=@now, LockedUntil=NULL, ResumeAt=NULL,
-    Error=N'Cancelled by user' WHERE Id=@executionId", new { executionId, now = _clock.UtcNow }, tx, cancellationToken: ct));
+    Error=N'Cancelled by user' WHERE Id=@executionId;
+UPDATE wf.WorkflowReminders SET Status='CANCELLED' WHERE ExecutionId=@executionId AND Status='PENDING';", new { executionId, now = _clock.UtcNow }, tx, cancellationToken: ct));
         await InsertLogAsync(conn, tx, executionId, current.CurrentNodeId ?? "-", "cancel", "CANCELLED", "Cancelled by user", ct);
         await _audit.WriteAsync(conn, tx, "CANCEL", "WORKFLOW_EXECUTION", executionId, new { current.Status }, new { Status = "CANCELLED" }, ct);
         await tx.CommitAsync(ct);
@@ -258,7 +274,7 @@ SELECT COALESCE((SELECT DefinitionJson FROM wf.WorkflowVersions WHERE WorkflowId
             {
                 await tx.RollbackAsync(ct);
                 _log.LogWarning(ex, "Workflow execution {ExecutionId} node {NodeId} effect failed", exec.Id, node.Id);
-                await FinishAsync(conn, exec.Id, ExecutionStatuses.Failed, node.Id, $"{node.Type} failed: {ex.Message}", ct, logNode: node);
+                await FinishAsync(conn, exec.Id, ExecutionStatuses.Failed, node.Id, $"{node.Type} failed: {WorkflowActionRunner.Describe(ex)}", ct, logNode: node);
                 return;
             }
             var finished = nextStatus is ExecutionStatuses.Completed or ExecutionStatuses.Failed;
@@ -418,6 +434,8 @@ JOIN sec.Roles r ON r.Id=ur.RoleId WHERE r.Code=@role AND u.IsActive=1 AND u.IsD
                     return new NodeOutcome("FAILED", ex.Message, null, Fail: true);
                 }
             }
+            case var t when ExtNodeTypes.All.Contains(t):
+                return await _sp.GetRequiredService<WorkflowActionRunner>().ExecuteAsync(n, exec, state, ctx, ct);
             default:
                 return new NodeOutcome("FAILED", $"Unsupported node type '{n.Type}'", null, Fail: true);
         }

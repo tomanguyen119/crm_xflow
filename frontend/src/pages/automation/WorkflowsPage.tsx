@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { FlaskConical, Pause, Play, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { triggerLabel } from '@/lib/workflow';
+import type { TriggerSettings } from '@/lib/automationX';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { ActivityEntityTypes, WorkflowStatuses } from '@/lib/codes';
@@ -19,7 +20,10 @@ import { Modal } from '@/components/ui/Modal';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 
 export interface Workflow {
-  id: number; code: string; name: string; description?: string | null; triggerEvent: string; definitionJson: string; versionNo: number; status: string;
+  id: number; code: string; name: string; description?: string | null; triggerEvent: string; versionNo: number; status: string;
+  /** The API sends the definition as an object; definitionJson is accepted for older payloads. */
+  definition?: unknown; definitionJson?: string | null;
+  triggerConfig?: TriggerSettings | null; nextRunAt?: string | null;
   isSystem?: boolean; maxRunsPerEntityPerDay?: number; updatedAt?: string | null; createdAt?: string; rowVersion?: string;
 }
 
@@ -30,10 +34,10 @@ export function TestRunDialog({ open, onClose, workflowId }: { open: boolean; on
   const [entityId, setEntityId] = useState('');
   useEffect(() => { if (open) setEntityId(''); }, [open]);
   const m = useApiMutation({
-    fn: () => api.post<{ executionId?: number; id?: number }>(`workflows/${workflowId}/test-run`, { entityType, entityId: Number(entityId) }),
+    fn: () => api.post<{ execution?: { id: number }; executionId?: number; id?: number }>(`workflows/${workflowId}/test-run`, { entityType, entityId: Number(entityId) }),
     invalidate: [['workflow-executions']],
     success: t('automation.testStarted'),
-    onSuccess: (r) => { onClose(); const eid = r?.executionId ?? r?.id; if (eid) nav(`/automation/executions/${eid}`); },
+    onSuccess: (r) => { onClose(); const eid = r?.execution?.id ?? r?.executionId ?? r?.id; if (eid) nav(`/automation/executions/${eid}`); },
   });
   return (
     <Modal open={open} onClose={onClose} size="sm" title={t('automation.testRun')}

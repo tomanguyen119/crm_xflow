@@ -20,6 +20,8 @@ public sealed class WorkflowInput
     public JsonElement? Definition { get; set; }
     public int? MaxRunsPerEntityPerDay { get; set; }
     public string? RowVersion { get; set; }
+    /// <summary>Settings of scheduler triggers: customer.inactive {inactiveDays}; schedule.fired {frequency, time, dayOfWeek, dayOfMonth}.</summary>
+    public JsonElement? TriggerConfig { get; set; }
 }
 
 public sealed record WorkflowListItem(long Id, string Code, string Name, string? Description, string TriggerEvent, int VersionNo, string Status,
@@ -28,13 +30,15 @@ public sealed record WorkflowListItem(long Id, string Code, string Name, string?
 
 public sealed record WorkflowDetail(long Id, string Code, string Name, string? Description, string TriggerEvent, int VersionNo, string Status,
     bool IsSystem, int MaxRunsPerEntityPerDay, long? ApprovedBy, DateTime? ApprovedAt, DateTime CreatedAt, DateTime? UpdatedAt,
-    JsonElement Definition, string RowVersion);
+    JsonElement Definition, string RowVersion, JsonElement? TriggerConfig = null, DateTime? NextRunAt = null);
 
-public sealed record WorkflowVersionItem(long Id, int VersionNo, string TriggerEvent, JsonElement Definition, DateTime CreatedAt, long? CreatedBy);
+public sealed record WorkflowVersionItem(long Id, int VersionNo, string TriggerEvent, JsonElement Definition, DateTime CreatedAt, long? CreatedBy,
+    string? Name = null, int? MaxRunsPerEntityPerDay = null, JsonElement? TriggerConfig = null, DateTime? PublishedAt = null, long? PublishedBy = null,
+    string? PublishedByName = null, string? CreatedByName = null, int? RolledBackFromVersionNo = null, bool IsCurrent = false);
 
 public sealed record ExecutionListItem(long Id, long WorkflowId, string WorkflowCode, string WorkflowName, int VersionNo, long? DomainEventId,
     string EntityType, long EntityId, string Status, string? CurrentNodeId, DateTime? ResumeAt, int StepCount, bool IsTestRun, string? Error,
-    DateTime StartedAt, DateTime? FinishedAt);
+    DateTime StartedAt, DateTime? FinishedAt, long? RerunOfExecutionId, long? RerunBy, string? TriggerEvent);
 
 public sealed record ExecutionLogItem(long Id, string NodeId, string NodeType, string Status, string? Message, DateTime CreatedAt);
 
@@ -42,9 +46,9 @@ public sealed record ExecutionMessageItem(long Id, string Channel, string Purpos
     string? BlockReason, string? Error, DateTime CreatedAt, DateTime? SentAt);
 
 public sealed record ExecutionDetail(ExecutionListItem Execution, IReadOnlyList<ExecutionLogItem> Logs, IReadOnlyList<ExecutionMessageItem> Messages,
-    JsonElement? Context);
+    JsonElement? Context, IReadOnlyList<ExecutionResultItem>? Results = null, IReadOnlyList<ExecutionListItem>? Reruns = null);
 
-public sealed class WorkflowAdminService
+public sealed partial class WorkflowAdminService
 {
     private static readonly Regex CodeRegex = new("^[A-Z][A-Z0-9_]{2,79}$", RegexOptions.Compiled);
     private static readonly JsonSerializerOptions DefJson = new() { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull };
@@ -52,9 +56,10 @@ public sealed class WorkflowAdminService
     private readonly IAuditWriter _audit;
     private readonly ICurrentUser _user;
     private readonly IClock _clock;
+    private readonly IServiceProvider _sp;
 
-    public WorkflowAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IClock clock)
-    { _db = db; _audit = audit; _user = user; _clock = clock; }
+    public WorkflowAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IClock clock, IServiceProvider sp)
+    { _db = db; _audit = audit; _user = user; _clock = clock; _sp = sp; }
 
     // ------------------------------------------------------------------ queries
     public async Task<PagedResult<WorkflowListItem>> ListAsync(PageRequest page, string? status, string? triggerEvent, CancellationToken ct)
@@ -88,11 +93,15 @@ FROM wf.Workflows w WHERE {where} ORDER BY {sort} OFFSET @Offset ROWS FETCH NEXT
     {
         var r = await conn.QueryFirstOrDefaultAsync(new CommandDefinition(@"
 SELECT Id, Code, Name, Description, TriggerEvent, VersionNo, Status, IsSystem, MaxRunsPerEntityPerDay, ApprovedBy, ApprovedAt, CreatedAt, UpdatedAt,
-    DefinitionJson, RowVersion FROM wf.Workflows WHERE Id=@id AND IsDeleted=0", new { id }, tx, cancellationToken: ct));
+    DefinitionJson, RowVersion, TriggerConfigJson FROM wf.Workflows WHERE Id=@id AND IsDeleted=0", new { id }, tx, cancellationToken: ct));
         if (r is null) throw new NotFoundException("Workflow", id);
+        var triggerJson = (string?)r.TriggerConfigJson;
+        var settings = TriggerConfig.Parse(triggerJson);
         return new WorkflowDetail((long)r.Id, (string)r.Code, (string)r.Name, (string?)r.Description, (string)r.TriggerEvent, (int)r.VersionNo,
             (string)r.Status, (bool)r.IsSystem, (int)r.MaxRunsPerEntityPerDay, (long?)r.ApprovedBy, (DateTime?)r.ApprovedAt, (DateTime)r.CreatedAt,
-            (DateTime?)r.UpdatedAt, ParseJson((string)r.DefinitionJson), Convert.ToBase64String((byte[])r.RowVersion));
+            (DateTime?)r.UpdatedAt, ParseJson((string)r.DefinitionJson), Convert.ToBase64String((byte[])r.RowVersion),
+            triggerJson is null ? null : ParseJson(triggerJson),
+            (string)r.TriggerEvent == ExtTriggers.Schedule && (string)r.Status == "ACTIVE" && settings is not null ? ScheduleCalculator.NextOccurrenceUtc(settings, DateTime.UtcNow) : null);
     }
 
     private static JsonElement ParseJson(string json)
@@ -101,30 +110,19 @@ SELECT Id, Code, Name, Description, TriggerEvent, VersionNo, Status, IsSystem, M
         return doc.RootElement.Clone();
     }
 
-    public async Task<IReadOnlyList<WorkflowVersionItem>> VersionsAsync(long id, CancellationToken ct)
-    {
-        await using var conn = await _db.OpenAsync(ct);
-        await GetAsync(conn, null, id, ct);
-        var rows = await conn.QueryAsync<(long Id, int VersionNo, string TriggerEvent, string DefinitionJson, DateTime CreatedAt, long? CreatedBy)>(new CommandDefinition(
-            "SELECT Id, VersionNo, TriggerEvent, DefinitionJson, CreatedAt, CreatedBy FROM wf.WorkflowVersions WHERE WorkflowId=@id ORDER BY VersionNo DESC",
-            new { id }, cancellationToken: ct));
-        return rows.Select(r => new WorkflowVersionItem(r.Id, r.VersionNo, r.TriggerEvent, ParseJson(r.DefinitionJson), r.CreatedAt, r.CreatedBy)).ToList();
-    }
-
     // ------------------------------------------------------------------ commands
     public async Task<WorkflowDetail> CreateAsync(WorkflowInput input, CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct);
-        var (code, name, trigger, defJson, maxRuns) = await ValidateAsync(conn, input, requireCode: true, ct);
+        var (code, name, trigger, defJson, maxRuns, triggerJson) = await ValidateAsync(conn, input, requireCode: true, ct);
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
         if (await conn.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM wf.Workflows WHERE Code=@code AND IsDeleted=0", new { code }, tx, cancellationToken: ct)) > 0)
             throw new ConflictException($"Workflow code '{code}' already exists.");
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO wf.Workflows (Code, Name, Description, TriggerEvent, DefinitionJson, VersionNo, Status, MaxRunsPerEntityPerDay, CreatedBy)
-OUTPUT INSERTED.Id VALUES (@code, @name, @desc, @trigger, @defJson, 1, 'DRAFT', @maxRuns, @uid)",
-            new { code, name, desc = input.Description, trigger, defJson, maxRuns, uid = _user.UserId }, tx, cancellationToken: ct));
-        await conn.ExecuteAsync(new CommandDefinition(@"INSERT INTO wf.WorkflowVersions (WorkflowId, VersionNo, TriggerEvent, DefinitionJson, CreatedBy)
-VALUES (@id, 1, @trigger, @defJson, @uid)", new { id, trigger, defJson, uid = _user.UserId }, tx, cancellationToken: ct));
+INSERT INTO wf.Workflows (Code, Name, Description, TriggerEvent, TriggerConfigJson, DefinitionJson, VersionNo, Status, MaxRunsPerEntityPerDay, CreatedBy)
+OUTPUT INSERTED.Id VALUES (@code, @name, @desc, @trigger, @triggerJson, @defJson, 1, 'DRAFT', @maxRuns, @uid)",
+            new { code, name, desc = input.Description, trigger, triggerJson, defJson, maxRuns, uid = _user.UserId }, tx, cancellationToken: ct));
+        await InsertVersionAsync(conn, tx, id, 1, name, trigger, triggerJson, defJson, maxRuns, published: false, rolledBackFrom: null, ct);
         await _audit.WriteAsync(conn, tx, "CREATE", "WORKFLOW", id, null, new { code, name, trigger, versionNo = 1 }, ct);
         await tx.CommitAsync(ct);
         return await GetAsync(conn, null, id, ct);
@@ -133,7 +131,7 @@ VALUES (@id, 1, @trigger, @defJson, @uid)", new { id, trigger, defJson, uid = _u
     public async Task<WorkflowDetail> UpdateAsync(long id, WorkflowInput input, CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct);
-        var (code, name, trigger, defJson, maxRuns) = await ValidateAsync(conn, input, requireCode: false, ct);
+        var (code, name, trigger, defJson, maxRuns, triggerJson) = await ValidateAsync(conn, input, requireCode: false, ct);
         if (string.IsNullOrWhiteSpace(input.RowVersion)) throw ValidationException.For("rowVersion", "rowVersion is required");
         byte[] rv;
         try { rv = Convert.FromBase64String(input.RowVersion); } catch (FormatException) { throw ValidationException.For("rowVersion", "rowVersion is invalid"); }
@@ -154,12 +152,12 @@ VALUES (@id, 1, @trigger, @defJson, @uid)", new { id, trigger, defJson, uid = _u
         var canApprove = _user.Has(Permissions.AutomationApprove);
         var status = cur.Status == "ACTIVE" && !canApprove ? "DRAFT" : cur.Status;
         await conn.ExecuteAsync(new CommandDefinition(@"
-UPDATE wf.Workflows SET Code=@code, Name=@name, Description=@desc, TriggerEvent=@trigger, DefinitionJson=@defJson, VersionNo=@version, Status=@status,
+UPDATE wf.Workflows SET Code=@code, Name=@name, Description=@desc, TriggerEvent=@trigger, TriggerConfigJson=@triggerJson, DefinitionJson=@defJson, VersionNo=@version, Status=@status,
     MaxRunsPerEntityPerDay=@maxRuns, ApprovedBy=CASE WHEN @status='ACTIVE' THEN @uid ELSE NULL END,
     ApprovedAt=CASE WHEN @status='ACTIVE' THEN SYSUTCDATETIME() ELSE NULL END, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
-WHERE Id=@id", new { id, code = code ?? cur.Code, name, desc = input.Description, trigger, defJson, version, status, maxRuns, uid = _user.UserId }, tx, cancellationToken: ct));
-        await conn.ExecuteAsync(new CommandDefinition(@"INSERT INTO wf.WorkflowVersions (WorkflowId, VersionNo, TriggerEvent, DefinitionJson, CreatedBy)
-VALUES (@id, @version, @trigger, @defJson, @uid)", new { id, version, trigger, defJson, uid = _user.UserId }, tx, cancellationToken: ct));
+WHERE Id=@id", new { id, code = code ?? cur.Code, name, desc = input.Description, trigger, triggerJson, defJson, version, status, maxRuns, uid = _user.UserId }, tx, cancellationToken: ct));
+        // saving an ACTIVE workflow with automation.approve publishes the new version right away
+        await InsertVersionAsync(conn, tx, id, version, name, trigger, triggerJson, defJson, maxRuns, published: status == "ACTIVE", rolledBackFrom: null, ct);
         await _audit.WriteAsync(conn, tx, "UPDATE", "WORKFLOW", id, new { cur.Name, cur.TriggerEvent, cur.Status, cur.VersionNo },
             new { name, trigger, status, versionNo = version }, ct);
         await tx.CommitAsync(ct);
@@ -187,19 +185,21 @@ UPDATE wf.WorkflowExecutions SET Status='CANCELLED', FinishedAt=SYSUTCDATETIME()
         if (target == "ACTIVE")
         {
             var def = WorkflowDefinition.Parse(cur.Definition.GetRawText());
-            var errors = WorkflowConfigValidator.Validate(def, cur.TriggerEvent).Concat(await TemplateErrorsAsync(conn, tx, def, ct)).ToList();
+            var errors = WorkflowConfigValidator.Validate(def, cur.TriggerEvent).Concat(await TemplateErrorsAsync(conn, tx, def, ct))
+                .Concat(TriggerConfig.Validate(cur.TriggerEvent, TriggerConfig.Parse(cur.TriggerConfig))).ToList();
             if (errors.Count > 0) throw new ValidationException("Workflow definition is invalid", new Dictionary<string, string[]> { ["definition"] = errors.ToArray() });
         }
         if (cur.Status == target) { await tx.RollbackAsync(ct); return cur; }
         await conn.ExecuteAsync(new CommandDefinition(@"UPDATE wf.Workflows SET Status=@target, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid,
     ApprovedBy=CASE WHEN @target='ACTIVE' THEN @uid ELSE ApprovedBy END, ApprovedAt=CASE WHEN @target='ACTIVE' THEN SYSUTCDATETIME() ELSE ApprovedAt END
 WHERE Id=@id", new { id, target, uid = _user.UserId }, tx, cancellationToken: ct));
+        if (target == "ACTIVE") await MarkPublishedAsync(conn, tx, id, cur.VersionNo, ct);
         await _audit.WriteAsync(conn, tx, target == "ACTIVE" ? "ACTIVATE" : "PAUSE", "WORKFLOW", id, new { cur.Status }, new { Status = target, cur.VersionNo }, ct);
         await tx.CommitAsync(ct);
         return await GetAsync(conn, null, id, ct);
     }
 
-    private async Task<(string? Code, string Name, string Trigger, string DefJson, int MaxRuns)> ValidateAsync(SqlConnection conn, WorkflowInput input,
+    private async Task<(string? Code, string Name, string Trigger, string DefJson, int MaxRuns, string? TriggerJson)> ValidateAsync(SqlConnection conn, WorkflowInput input,
         bool requireCode, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
@@ -210,7 +210,9 @@ WHERE Id=@id", new { id, target, uid = _user.UserId }, tx, cancellationToken: ct
         if (string.IsNullOrWhiteSpace(name) || name.Length > 200) errors["name"] = new[] { "Name is required (max 200 characters)" };
         if (input.Description is { Length: > 2000 }) errors["description"] = new[] { "Description is too long (max 2000)" };
         var trigger = input.TriggerEvent?.Trim() ?? "";
-        if (!EventTypes.Triggerable.Contains(trigger)) errors["triggerEvent"] = new[] { $"Unknown trigger event '{trigger}'" };
+        if (!ExtTriggers.IsKnown(trigger)) errors["triggerEvent"] = new[] { $"Unknown trigger event '{trigger}'" };
+        var triggerSettings = TriggerConfig.Parse(input.TriggerConfig);
+        if (TriggerConfig.Validate(trigger, triggerSettings) is { Count: > 0 } triggerErrors) errors["triggerConfig"] = triggerErrors.ToArray();
         var maxRuns = input.MaxRunsPerEntityPerDay ?? 5;
         if (maxRuns is < 1 or > 1000) errors["maxRunsPerEntityPerDay"] = new[] { "Must be between 1 and 1000" };
         string defJson = "";
@@ -220,7 +222,7 @@ WHERE Id=@id", new { id, target, uid = _user.UserId }, tx, cancellationToken: ct
             try
             {
                 var def = WorkflowDefinition.Parse(d.GetRawText());
-                var defErrors = WorkflowConfigValidator.Validate(def).ToList();
+                var defErrors = WorkflowConfigValidator.Validate(def, ExtTriggers.IsKnown(trigger) ? trigger : null).ToList();
                 defErrors.AddRange(await TemplateErrorsAsync(conn, null, def, ct));
                 if (defErrors.Count > 0) errors["definition"] = defErrors.ToArray();
                 defJson = JsonSerializer.Serialize(def, DefJson);
@@ -228,7 +230,7 @@ WHERE Id=@id", new { id, target, uid = _user.UserId }, tx, cancellationToken: ct
             catch (JsonException ex) { errors["definition"] = new[] { "Invalid definition JSON: " + ex.Message }; }
         }
         if (errors.Count > 0) throw new ValidationException("Workflow is invalid", errors);
-        return (code, name!, trigger, defJson, maxRuns);
+        return (code, name!, trigger, defJson, maxRuns, TriggerConfig.Serialize(trigger, triggerSettings));
     }
 
     private static async Task<IEnumerable<string>> TemplateErrorsAsync(SqlConnection conn, SqlTransaction? tx, WorkflowDefinition def, CancellationToken ct)
@@ -248,23 +250,8 @@ WHERE Id=@id", new { id, target, uid = _user.UserId }, tx, cancellationToken: ct
 
     // ------------------------------------------------------------------ executions
     private const string ExecSelect = @"SELECT e.Id, e.WorkflowId, w.Code AS WorkflowCode, w.Name AS WorkflowName, e.VersionNo, e.DomainEventId, e.EntityType, e.EntityId,
-    e.Status, e.CurrentNodeId, e.ResumeAt, e.StepCount, e.IsTestRun, e.Error, e.StartedAt, e.FinishedAt
+    e.Status, e.CurrentNodeId, e.ResumeAt, e.StepCount, e.IsTestRun, e.Error, e.StartedAt, e.FinishedAt, e.RerunOfExecutionId, e.RerunBy, w.TriggerEvent
 FROM wf.WorkflowExecutions e JOIN wf.Workflows w ON w.Id = e.WorkflowId";
-
-    public async Task<PagedResult<ExecutionListItem>> ListExecutionsAsync(PageRequest page, long? workflowId, string? status, string? entityType, long? entityId,
-        bool? isTestRun, CancellationToken ct)
-    {
-        var where = @"(@workflowId IS NULL OR e.WorkflowId=@workflowId) AND (@status IS NULL OR e.Status=@status)
- AND (@entityType IS NULL OR e.EntityType=@entityType) AND (@entityId IS NULL OR e.EntityId=@entityId) AND (@isTestRun IS NULL OR e.IsTestRun=@isTestRun)
- AND (@search IS NULL OR w.Name LIKE @like OR w.Code LIKE @like)";
-        var p = new { workflowId, status, entityType, entityId, isTestRun, search = page.Search, like = $"%{page.Search}%", page.Offset, size = page.SafePageSize };
-        await using var conn = await _db.OpenAsync(ct);
-        var total = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-            $"SELECT COUNT(*) FROM wf.WorkflowExecutions e JOIN wf.Workflows w ON w.Id=e.WorkflowId WHERE {where}", p, cancellationToken: ct));
-        var items = await conn.QueryAsync<ExecutionListItem>(new CommandDefinition(
-            $"{ExecSelect} WHERE {where} ORDER BY e.Id {(page.SortDesc ? "DESC" : "ASC")} OFFSET @Offset ROWS FETCH NEXT @size ROWS ONLY", p, cancellationToken: ct));
-        return new PagedResult<ExecutionListItem>(items.ToList(), total, page.SafePage, page.SafePageSize);
-    }
 
     public async Task<ExecutionDetail> GetExecutionAsync(long id, CancellationToken ct)
     {
@@ -276,6 +263,9 @@ FROM wf.WorkflowExecutions e JOIN wf.Workflows w ON w.Id = e.WorkflowId";
         var msgs = await conn.QueryAsync<ExecutionMessageItem>(new CommandDefinition(@"SELECT Id, Channel, Purpose, Recipient, TemplateCode, Subject, Status, BlockReason,
     Error, CreatedAt, SentAt FROM mkt.MessageDeliveryLogs WHERE WorkflowExecutionId=@id ORDER BY Id", new { id }, cancellationToken: ct));
         var ctxJson = await conn.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT ContextJson FROM wf.WorkflowExecutions WHERE Id=@id", new { id }, cancellationToken: ct));
-        return new ExecutionDetail(exec, logs.ToList(), msgs.ToList(), ctxJson is null ? null : ParseJson(ctxJson));
+        var results = await conn.QueryAsync<ExecutionResultItem>(new CommandDefinition(
+            "SELECT Id, NodeId, NodeType, ResultType, ResultId, Summary, CreatedAt FROM wf.WorkflowActionResults WHERE ExecutionId=@id ORDER BY Id", new { id }, cancellationToken: ct));
+        var reruns = await conn.QueryAsync<ExecutionListItem>(new CommandDefinition($"{ExecSelect} WHERE e.RerunOfExecutionId=@id ORDER BY e.Id", new { id }, cancellationToken: ct));
+        return new ExecutionDetail(exec, logs.ToList(), msgs.ToList(), ctxJson is null ? null : ParseJson(ctxJson), results.ToList(), reruns.ToList());
     }
 }

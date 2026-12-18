@@ -105,6 +105,48 @@ Provider security:
 - `INotificationWriter` (Identity/System) — optional; without it `notify` is logged `SKIPPED`.
 - Entity tables of CRM/Sales are only read, except the whitelisted `update_field` / `assign_owner` writes (audited, events published).
 
+## Engine extensions (migration `0970_Automation_Extensions.sql`)
+Code: `Core/Automation/AutomationExtensions.cs` (node/trigger catalogue, `TriggerConfig`, `ScheduleCalculator`, validation),
+`Infrastructure/Automation/WorkflowActionRunner.cs`, `AutomationCausation.cs`, `ScheduledScanner.Extensions.cs`, `WorkflowReminderDispatcher.cs`,
+`WorkflowAdminService.Extensions.cs`, `Api/Controllers/Automation/WorkflowExtensionsController.cs`; UI `frontend/src/components/automation/*`, `lib/automationX.ts`.
+
+- **Actor model.** Record-creating nodes resolve `wf.Workflows.ApprovedBy` into a `StoredUserPrincipal` (current roles, permissions, data scope)
+  and run the module service in `ActorScope.Create(sp, principal)`; the node requires the permission of the matching endpoint
+  (`quotations.create`, `contracts.create`, `projects.manage`, `tickets.manage`, `ai.use`). No / inactive approver or missing permission → node FAILED.
+  `CausationOverride` + `CausationEventPublisher` (decorates `IEventPublisher`) give every event published by those services the execution's
+  depth + 1 and correlation id, so the depth guard (5) applies; `create_ticket` is refused on `ticket.created`.
+- **Idempotency.** `wf.WorkflowActionResults (ExecutionId, NodeId, ResultType, ResultId, Summary)` — a node with a recorded result is SKIPPED
+  ("already done"). Quotation/contract creation happen inside the step transaction (record + audit + step log + result commit together).
+  Reminders: `wf.WorkflowReminders` UNIQUE(ExecutionId, NodeId, UserId), delivered by the dispatch loop (`WorkflowReminderDispatcher`, UPDLOCK/READPAST)
+  as `AUTOMATION_REMINDER` notifications; cancelling the execution cancels PENDING reminders.
+- **AI agent node.** `AgentConversationService.CreateAsync/SendAsync` as the approver (budget enforced by the AI module; outcome BudgetExceeded → FAILED);
+  other non-usable outcomes are logged as WARNING and the flow continues. `proposeTask` → `AgentActionService.ProposeAsync` (CREATE_TASK, status PROPOSED,
+  `ToolCallId` NULL); never auto-confirmed. Results `AI_CONVERSATION`, `AI_ACTION`.
+- **Triggers.** `wf.Workflows.TriggerConfigJson` (validated on save/activate; normalised per trigger). Scanner events: `customer.inactive`
+  (entity CUSTOMER, bucket `{N}:{lastInteraction:yyyyMMddHHmm}:{period}`, payload inactiveDays/daysInactive/lastInteractionAt/period, one scan per distinct N)
+  and `schedule.fired` (entity `SCHEDULE`, id = workflow id, bucket = local occurrence `yyyyMMddHHmm`, occurrences before ApprovedAt skipped).
+  `WorkflowEngine.StartForEventAsync` filters candidates with `TriggerConfig.Matches` (same N / own schedule only). `GET workflows/{id}` returns `triggerConfig`, `nextRunAt`.
+- **Versions.** `wf.WorkflowVersions` + Name, MaxRunsPerEntityPerDay, TriggerConfigJson, PublishedAt/By, RolledBackFromVersionNo; trigger
+  `wf.TR_WorkflowVersions_Immutable` (THROW 51070 on delete, 51071 on content change; only PublishedAt NULL→value). Rollback copies an old version into
+  version N+1, status ACTIVE, ApprovedBy = caller, audit `ROLLBACK`; `workflow_rollback_current` (422) for the current version.
+- **Re-run.** `wf.WorkflowExecutions.RerunOfExecutionId/RerunBy`; the event unique index is filtered to original executions. A re-run is a WAITING execution
+  of the current version (log `RERUN/QUEUED`, audit `RERUN` on WORKFLOW_EXECUTION with reason); single re-run runs immediately (`IWorkflowEngine.RunQueuedAsync`),
+  bulk ones are picked up by the worker. Refusals (422): `execution_rerun_test_run`, `execution_rerun_not_failed`, `execution_rerun_workflow_deleted`,
+  `execution_rerun_in_progress`, `execution_rerun_already_succeeded`.
+
+| Endpoint | Permission |
+|---|---|
+| `GET workflows/{id}/versions` (now with publish/rollback info, `isCurrent`) · `GET workflows/{id}/versions/{versionNo}` | automation.view |
+| `POST workflows/{id}/versions/{versionNo}/rollback {rowVersion?}` → workflow detail | automation.approve |
+| `POST workflow-executions/{id}/rerun {reason?}` → execution detail of the new execution | automation.manage |
+| `POST workflow-executions/rerun {executionIds[1..100], reason?}` → `[{executionId, newExecutionId, errorCode, error}]` | automation.manage |
+| `GET workflow-executions` adds `from`, `to` (Vietnamese days, inclusive), `triggerEvent`, `rerunOf`, `origin` (EVENT/TEST/RERUN), `search` (also matches the error) | automation.view |
+| `GET workflow-executions/{id}` adds `results` (records created) and `reruns` | automation.view |
+
+Tests: `AutomationExtensionsTests` (save validation, quotation draft as approver + permission refusal, re-run single/bulk/refusals/audit/filters,
+contract from ACCEPTED quotation + causation depth, ticket/project task/reminder dispatch, AI agent + PROPOSED action, versions/rollback/immutability,
+schedule and inactive-customer scans) and `AutomationExtensionsUnitTests` (schedule maths in VN time, trigger matching, installments).
+
 ## Tests (`tests/XFlow.Crm.Tests/Automation`)
 Unit: condition evaluator, message policy/frequency cap, phone/email normalisation, unsubscribe token, HTML/Zalo rendering, reminder buckets, config validator.
 Integration (`AutomationApiFactory` with stub providers, test task/notification writers, stub webhook handler): seeded lead intake exactly once, depth guard, delay + resume, cancel, round-robin assignment, ai_generate vars, test-run, webhook HMAC + retry, dispatcher retry/backoff/FAILED, marketing consent/cap, unsubscribe link, dedupe, templates CRUD/preview, Zalo/SMS, provider settings masking, NO_PROVIDER, MailKit against an in-process SMTP server, scheduler buckets (maintenance, overdue payment, quotation expiry, task overdue, stale opportunity), workflow validation 400 / versioning / approval / meta.

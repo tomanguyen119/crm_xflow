@@ -1,4 +1,5 @@
 import { tx } from './i18n-helpers';
+import { EXT_FALLBACK_SCHEMAS, EXT_NODE_TYPES, validateExtNode } from './automationX';
 
 /**
  * Workflow definition helpers mirroring backend XFlow.Crm.Core.Automation.WorkflowDefinition / WorkflowValidator.
@@ -23,7 +24,7 @@ export interface ConfigField {
   label?: string;
 }
 
-export const KNOWN_NODE_TYPES = ['condition', 'delay', 'send_email', 'send_zalo', 'send_sms', 'create_task', 'assign_owner', 'notify', 'update_field', 'webhook', 'ai_generate', 'end'];
+export const KNOWN_NODE_TYPES = ['condition', 'delay', 'send_email', 'send_zalo', 'send_sms', 'create_task', 'assign_owner', 'notify', 'update_field', 'webhook', 'ai_generate', ...EXT_NODE_TYPES, 'end'];
 
 /** Used when automation/meta does not describe a node type: the fields the backend validator/engine reads. */
 export const FALLBACK_SCHEMAS: Record<string, ConfigField[]> = {
@@ -38,6 +39,7 @@ export const FALLBACK_SCHEMAS: Record<string, ConfigField[]> = {
   update_field: [{ key: 'field', type: 'string', required: true }, { key: 'value', type: 'string' }],
   webhook: [{ key: 'url', type: 'string', required: true }],
   ai_generate: [{ key: 'prompt', type: 'text', required: true }, { key: 'outputKey', type: 'string', required: true }],
+  ...EXT_FALLBACK_SCHEMAS,
   end: [],
 };
 
@@ -94,7 +96,7 @@ const int = (n: WfNode, k: string) => {
 };
 
 /** Client-side mirror of WorkflowValidator.Validate (returns i18n keys under automation.*). */
-export function validateWorkflow(def: WfDefinition): ValidationIssue[] {
+export function validateWorkflow(def: WfDefinition, triggerEvent?: string | null): ValidationIssue[] {
   const errors: ValidationIssue[] = [];
   if (def.nodes.length === 0) return [{ key: 'automation.noNodes' }];
   const ids = new Set(def.nodes.map((n) => n.id));
@@ -111,7 +113,7 @@ export function validateWorkflow(def: WfDefinition): ValidationIssue[] {
       case 'update_field': need('field'); break;
       case 'webhook': if (!/^https:\/\/\S+$/i.test(str(n, 'url') ?? '')) errors.push({ key: 'automation.webhookHttps', params: { id: n.id } }); break;
       case 'ai_generate': need('prompt'); need('outputKey'); break;
-      default: break;
+      default: errors.push(...validateExtNode(n, triggerEvent)); break;
     }
   }
   if (errors.length === 0 && hasCycleWithoutDelay(def)) errors.push({ key: 'automation.cycle' });

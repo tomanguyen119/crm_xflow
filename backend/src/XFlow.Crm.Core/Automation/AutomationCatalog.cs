@@ -14,9 +14,9 @@ public static class EntityTypes
 {
     public const string Lead = "LEAD", Customer = "CUSTOMER", Contact = "CONTACT", Opportunity = "OPPORTUNITY", Quotation = "QUOTATION",
         Contract = "CONTRACT", Payment = "PAYMENT", PaymentSchedule = "PAYMENT_SCHEDULE", Task = "TASK", WebsiteEvent = "WEBSITE_EVENT",
-        Project = "PROJECT", Ticket = "TICKET", ChangeRequest = "CHANGE_REQUEST", Campaign = "CAMPAIGN";
+        Project = "PROJECT", Ticket = "TICKET", ChangeRequest = "CHANGE_REQUEST", Campaign = "CAMPAIGN", Schedule = "SCHEDULE";
     public static readonly string[] All = { Lead, Customer, Contact, Opportunity, Quotation, Contract, Payment, PaymentSchedule, Task, WebsiteEvent,
-        Project, Ticket, ChangeRequest, Campaign };
+        Project, Ticket, ChangeRequest, Campaign, Schedule };
 }
 
 /// <summary>Static metadata for the visual workflow builder and the semantic workflow validator.</summary>
@@ -51,6 +51,7 @@ public static class AutomationCatalog
         _ when eventType.StartsWith("ticket.") => EntityTypes.Ticket,
         _ when eventType.StartsWith("change_request.") => EntityTypes.ChangeRequest,
         _ when eventType.StartsWith("campaign.") => EntityTypes.Campaign,
+        _ when eventType.StartsWith("schedule.") => EntityTypes.Schedule,
         _ => EntityTypes.WebsiteEvent
     };
 
@@ -104,8 +105,8 @@ public static class AutomationCatalog
         [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",
     };
 
-    public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = EventTypes.Triggerable
-        .Select(e => new TriggerEventMeta(e, EventLabels.GetValueOrDefault(e, e), EntityTypeOf(e), ContextRootsOf(EntityTypeOf(e))))
+    public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = ExtTriggers.AllTriggerable
+        .Select(e => new TriggerEventMeta(e, EventLabels.GetValueOrDefault(e) ?? ExtTriggers.Labels.GetValueOrDefault(e, e), EntityTypeOf(e), ContextRootsOf(EntityTypeOf(e))))
         .ToList();
 
     private static ConfigField F(string name, string type, bool req, string label, string? desc = null, IReadOnlyList<string>? opts = null, object? def = null)
@@ -181,7 +182,7 @@ public static class AutomationCatalog
             F("maxTokens", "number", false, "Số token tối đa", null, null, 1024),
         }),
         new NodeTypeMeta(Automation.NodeTypes.End, "Kết thúc", "logic", false, Array.Empty<ConfigField>()),
-    };
+    }.Concat(ExtNodeCatalog.NodeTypes).ToList();
 }
 
 /// <summary>Structural validation (<see cref="WorkflowValidator"/>) plus semantic checks of node configuration.</summary>
@@ -190,10 +191,11 @@ public static class WorkflowConfigValidator
     public static IReadOnlyList<string> Validate(WorkflowDefinition def, string? triggerEvent = null)
     {
         var errors = new List<string>(WorkflowValidator.Validate(def));
-        if (triggerEvent is not null && !EventTypes.Triggerable.Contains(triggerEvent))
+        if (triggerEvent is not null && !ExtTriggers.IsKnown(triggerEvent))
             errors.Add($"Unknown trigger event '{triggerEvent}'");
         foreach (var n in def.Nodes)
         {
+            errors.AddRange(ExtNodeCatalog.Validate(n, triggerEvent));
             switch (n.Type)
             {
                 case NodeTypes.Condition when n.Str("op") is { } op && !ConditionEvaluator.Ops.Contains(op):

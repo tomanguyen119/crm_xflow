@@ -23,6 +23,9 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { ErrorState, LoadingState } from '@/components/ui/states';
+import { definitionText, defaultTriggerSettings, hasTriggerSettings, normalizeTriggerSettings, validateTriggerSettings, type TriggerSettings } from '@/lib/automationX';
+import { TriggerSettingsEditor } from '@/components/automation/TriggerSettingsEditor';
+import { WorkflowVersionsPanel } from '@/components/automation/WorkflowVersionsPanel';
 import { TestRunDialog, type Workflow } from './WorkflowsPage';
 
 /** `automation/meta`: triggerEvents are objects {code,label,entityType,contextRoots} (see normalizeTriggerEvents). */
@@ -134,13 +137,14 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
   const { can } = useAuth();
   const nav = useNavigate();
   const rf = useReactFlow();
-  const initial = useMemo(() => toFlow(parseDefinition(workflow?.definitionJson)), [workflow]);
+  const initial = useMemo(() => toFlow(parseDefinition(definitionText(workflow))), [workflow]);
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(initial.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
-  const [start, setStart] = useState(parseDefinition(workflow?.definitionJson).start);
+  const [start, setStart] = useState(parseDefinition(definitionText(workflow)).start);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null);
   const [head, setHead] = useState({ code: workflow?.code ?? '', name: workflow?.name ?? '', description: workflow?.description ?? '', triggerEvent: workflow?.triggerEvent ?? '', maxRunsPerEntityPerDay: workflow?.maxRunsPerEntityPerDay ?? 5 });
+  const [triggerSettings, setTriggerSettings] = useState<TriggerSettings | null>(workflow?.triggerConfig ?? (workflow ? defaultTriggerSettings(workflow.triggerEvent) : null));
   const [rawText, setRawText] = useState('');
   const [rawError, setRawError] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -197,14 +201,14 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
 
   const definition = () => fromFlow(nodes, edges, start);
   const runValidation = () => {
-    const errs = validateWorkflow(definition());
+    const errs = [...validateTriggerSettings(head.triggerEvent, triggerSettings), ...validateWorkflow(definition(), head.triggerEvent)];
     if (!head.name.trim() || !head.code.trim() || !head.triggerEvent) errs.unshift({ key: 'validation.required' });
     setIssues(errs);
     return errs.length === 0;
   };
   const save = useApiMutation({
     fn: () => {
-      const body = { ...head, maxRunsPerEntityPerDay: Number(head.maxRunsPerEntityPerDay) || 5, definitionJson: JSON.stringify(definition()), rowVersion: workflow?.rowVersion };
+      const body = { ...head, maxRunsPerEntityPerDay: Number(head.maxRunsPerEntityPerDay) || 5, definition: definition(), triggerConfig: normalizeTriggerSettings(head.triggerEvent, triggerSettings), rowVersion: workflow?.rowVersion };
       return workflow ? api.put<Workflow>(`workflows/${workflow.id}`, body) : api.post<Workflow>('workflows', body);
     },
     invalidate: [['workflows']],
@@ -233,7 +237,7 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
           <Field label={t('common.code')} required><Input value={head.code} disabled={!!workflow} onChange={(e) => setHead({ ...head, code: e.target.value })} /></Field>
           <Field label={t('common.name')} required className="md:col-span-2"><Input value={head.name} disabled={!manage} onChange={(e) => setHead({ ...head, name: e.target.value })} /></Field>
           <Field label={t('automation.triggerEvent')} required>
-            <Select value={head.triggerEvent} disabled={!manage} onChange={(e) => setHead({ ...head, triggerEvent: e.target.value })}>
+            <Select value={head.triggerEvent} disabled={!manage} onChange={(e) => { setHead({ ...head, triggerEvent: e.target.value }); setTriggerSettings(e.target.value === workflow?.triggerEvent && workflow.triggerConfig ? workflow.triggerConfig : defaultTriggerSettings(e.target.value)); }}>
               <option value="">{t('common.select')}</option>
               {triggerOptions(triggerEvents, head.triggerEvent).map((ev) => <option key={ev.code} value={ev.code}>{triggerLabel(ev)}</option>)}
             </Select>
@@ -241,6 +245,8 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
           </Field>
           <Field label={t('automation.maxRuns')}><Input type="number" min={1} value={head.maxRunsPerEntityPerDay} disabled={!manage} onChange={(e) => setHead({ ...head, maxRunsPerEntityPerDay: Number(e.target.value) })} /></Field>
           <Field label={t('common.description')} className="md:col-span-5"><Input value={head.description} disabled={!manage} onChange={(e) => setHead({ ...head, description: e.target.value })} /></Field>
+          {hasTriggerSettings(head.triggerEvent) && <div className="md:col-span-5"><TriggerSettingsEditor trigger={head.triggerEvent} value={triggerSettings} onChange={setTriggerSettings} disabled={!manage}
+            nextRunAt={workflow?.status === 'ACTIVE' && workflow.triggerEvent === head.triggerEvent ? workflow.nextRunAt : null} /></div>}
         </div>
       </Card>
       {issues && (
@@ -296,6 +302,7 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
         </Card>
       </div>
       {workflow && <p className="mt-3 text-xs text-slate-500"><Link className="text-brand-700 hover:underline" to={`/automation/executions?workflowId=${workflow.id}`}>{t('automation.executions')}</Link></p>}
+      {workflow && <WorkflowVersionsPanel workflow={workflow} />}
       {workflow && <TestRunDialog open={testing} onClose={() => setTesting(false)} workflowId={workflow.id} />}
     </div>
   );
