@@ -5,11 +5,12 @@ removes companies already in the CRM, and hands approved ones to the CRM as lead
 
 Code: `Core/Discovery` (connector contracts, website analyser, robots.txt policy, fit scoring & pitch),
 `Infrastructure/Discovery` (sources, campaigns, runner, dedupe, importer, worker, connectors), `Api/Controllers/Discovery`.
-Tables (`discovery` schema, migration 0700): `Sources`, `Campaigns`, `CampaignRuns`, `Results`.
+Tables (`discovery` schema, migration 0700): `Sources`, `Campaigns`, `CampaignRuns`, `Results`; migration 1010 adds `SourceRequestLogs`,
+`ImportBatches`, source limits (`RateLimitPerMinute`, `DailyQuota`) and registry verification columns on `Results`.
 Permissions: `discovery.view` (ADMIN, EXECUTIVE, MARKETING_MANAGER, MARKETING_STAFF, SALES_MANAGER), `discovery.manage` (ADMIN, MARKETING_MANAGER, SALES_MANAGER).
 
 ## Compliance rules (enforced in code)
-* Only licensed APIs (Google Places API (New)) and the **public homepage** of companies those APIs return. No logins, no form posts, no CAPTCHA handling, no crawling beyond `/`.
+* Only licensed APIs (Google Places API (New), web search APIs, business-register APIs), files the user is allowed to use, and the **public homepage** of companies those APIs return. No logins, no form posts, no CAPTCHA handling, no crawling beyond `/`.
 * `robots.txt` is fetched first and honoured for the user agent `xFlowCRM-Discovery` (5xx ⇒ treated as disallow, RFC 9309). 10 s timeout, 1 MB cap, UA `xFlowCRM-Discovery/1.0`, max 3 redirects.
 * Social profiles / marketplaces (facebook.com, zalo.me, shopee.vn, ...) are not analysed. Requests to private / loopback / link-local networks are blocked (DNS pre-check + connect-time check, SSRF protection).
 * Contact data is **never invented**: phone/email are stored only if published by the source listing or visibly on the homepage (`mailto:`/`tel:` links, or numbers next to a phone label), together with `PhoneSourceUrl` / `EmailSourceUrl`. Tax code only when printed next to "MST / Mã số thuế".
@@ -28,6 +29,13 @@ Permissions: `discovery.view` (ADMIN, EXECUTIVE, MARKETING_MANAGER, MARKETING_ST
 | `GET discovery/results` (`campaignId`, `status`, `minScore`, paging, `search`, `sortBy=fitScore|collectedAt|confidence|companyName|province`) / `GET discovery/results/{id}` (incl. `raw`) | view |
 | `POST discovery/results/{id}/approve { ownerUserId? }` → `{ leadId, leadCode, ... }` | manage |
 | `POST discovery/results/{id}/reject { reason }` | manage |
+| `PUT discovery/sources/{code}` also takes `rateLimitPerMinute`, `dailyQuota` (null = keep, 0 = no limit); `GET` returns them with `usedToday`, `canTest`, `searchIssue`, `capabilities` | manage |
+| `POST discovery/sources/{code}/test { input?, config?, secrets? }` – real request with stored settings + unsaved edits → `{ success, message, httpStatus, durationMs, billableRequests, sample[] }` (provider errors are returned, not thrown; 422 `source_quota_exceeded` / `source_rate_limited` / `source_not_testable`) | manage |
+| `GET discovery/sources/{code}/stats?days=30` – calls, requests, results, errors per Vietnam day, `usedToday`, `remainingToday`, last success / error | manage |
+| `GET discovery/sources/{code}/logs?page&pageSize&errorsOnly` – request log (operation SEARCH/ENRICH/LOOKUP/TEST/IMPORT, request text, HTTP status, counts, duration, error, campaign) | manage |
+| `POST discovery/imports/preview` (multipart `file`, optional `mapping` JSON `{field: columnIndex}`) → headers, suggested/applied mapping, mapping errors, row validation (codes `required`, `too_long`, `invalid_tax_code`, `invalid_phone`, `invalid_email`, `invalid_website`, `invalid_number`, `invalid_url`), duplicates of the first 50 rows | manage |
+| `POST discovery/imports` (multipart `file`, `campaignId`, `mapping?`, `enrichWebsite?`) → import batch (total/valid/invalid rows, new, duplicates, skipped, row errors) | manage |
+| `GET discovery/imports?campaignId` – import history | view |
 
 Campaign fields: `name, productLine, sourceCodes[], enrichWebsite, industries[], provinces[], keywords[], companySizeMin/Max, targetCount,
 dailyLimit, budget, costPerRequest, scheduleType (MANUAL|INTERVAL|CRON), scheduleCron, scheduleIntervalMinutes (≥15), requireReview,
@@ -71,6 +79,26 @@ lead) and breakdowns by source, industry and province.
 `scheduleType` INTERVAL/CRON whose `NextRunAt` is due and runs them (`triggerType = SCHEDULE`). Cron expressions (5 or 6 fields) are
 evaluated in `Discovery:TimeZone` (default Asia/Ho_Chi_Minh). It also purges raw payloads older than the retention period.
 
+## Connectors (migration 1010)
+| Code | Role | Connector | Notes |
+|---|---|---|---|
+| `GOOGLE_PLACES` | SEARCH | `GooglePlacesConnector` | Places API (New) Text Search |
+| `SEARCH_ENGINE` | SEARCH | `SearchEngineConnector` | Google Custom Search JSON API / Bing Web Search v7 / Brave Search (`provider`). One candidate per company domain (social networks, marketplaces and `excludeDomains` dropped); name from the page title, `SourceUrl` = result URL. Campaigns using it always run the website analyser on the homepage. The HTTP client has URL logging removed (Google takes the key in the query string). |
+| `BUSINESS_REGISTRY` | SEARCH (+ lookup) | `BusinessRegistryConnector` | `VIETQR` (tax-code lookup only – `searchIssue` explains it cannot be a campaign search source) or `GENERIC` JSON API with path templates and field paths (search by keyword/province and lookup). When active and configured (`verifyTaxCodes` ≠ false) every result with a tax code is checked: `RegistryVerified` (1 found / 0 not found / null not checked), `RegistryName`, `RegistryNote`; a missing address is filled from the register. |
+| `FILE_IMPORT` | IMPORT | `FileImportConnector` + `DiscoveryFileImportService` | CSV/XLSX lists; rows → `CompanyFileImport.ParseRow` (only values from the file; ExternalId = `tax:<mst>` or `name:<normalised name>\|<province>`), then `DiscoveryRunner.ImportCompaniesAsync` (run with `TriggerType = FILE_IMPORT`, stop reason `FILE_IMPORTED`; campaign status and search cursor unchanged). |
+| `WEBSITE_ANALYZER` | ENRICHMENT | `WebsiteAnalyzerConnector` | public homepage |
+
+**Quota & statistics** (`DiscoverySourceUsage`): every external call goes through `TrackAsync` – checks `DailyQuota` (sum of
+`RequestCount` for the Vietnam day) and `RateLimitPerMinute` (waits ≤ 5 s, otherwise `DiscoveryQuotaException`), then logs the call in
+`discovery.SourceRequestLogs` (secret values scrubbed from error messages). A quota hit ends the run with `SOURCE_QUOTA` /
+`SOURCE_RATE_LIMIT` (run COMPLETED, campaign stays RUNNING). Enrichment / registry lookups that hit a quota only mark that company as not
+checked. Log rows are purged after `Discovery:RequestLogRetentionDays` (default 180). Provider setup: docs/INTEGRATION_GUIDE.md §12.
+
+**UI**: Sources cards show usage today vs quota, limits, test-connection panel (input + inline result with HTTP status and sample) and the
+statistics / request-log dialog (`SourceConnectorPanel.tsx`); the campaign dashboard has **Import from file** (`FileImportDialog.tsx`: file,
+column mapping, preview with row errors and duplicates, website-check option, result and import history); the result detail shows the
+business-register check.
+
 ## Configuring Google Places
 1. Google Cloud console: enable **Places API (New)**, create an API key restricted to that API and to the server's egress IP, set a billing budget/alert.
 2. CRM: Discovery > Sources > GOOGLE_PLACES: `secrets.apiKey`, optional config `languageCode` (vi), `regionCode` (VN), `pageSize` (≤ 20),
@@ -85,9 +113,11 @@ phones, website, types, business status and Maps URL (Text Search Pro/Enterprise
    (`EmployeeCount`, `TaxCode`, `Email` are welcome when the provider licenses them). Return `BillableRequests` for cost accounting and a
    `NextPageToken` for paging; throw `DiscoverySourceException` with a readable message for provider errors.
 2. Register it in `ReportingModule` (`services.AddSingleton<IDiscoveryConnector, MyConnector>()`, plus a named `HttpClient`).
-3. Add a `discovery.Sources` row in a new migration (0700–0799 range) with `SourceType` DIRECTORY/PARTNER, `Role`, default `ConfigJson`, `IsActive = 0`.
+3. Add a `discovery.Sources` row in a new migration with `SourceType` DIRECTORY/PARTNER, `Role`, default `ConfigJson`, `IsActive = 0`.
 4. Confirm the provider's terms allow storing the data in a CRM and contacting the companies; document retention limits.
-5. Add tests with a stub `HttpMessageHandler` returning the provider's recorded response shape (see `tests/XFlow.Crm.Tests/Discovery`).
+5. Implement `ITestableDiscoveryConnector` (test-connection button) and, for lookup-only providers, override `CheckSearchConfiguration`.
+   Call the provider through `IDiscoverySourceUsage.TrackAsync` if you call it outside the runner (quota + request log).
+6. Add tests with a stub `HttpMessageHandler` returning the provider's recorded response shape (see `tests/XFlow.Crm.Tests/Discovery`).
 
 ## UI (frontend/src/pages/discovery)
 - **Campaigns** (`/discovery/campaigns`): list of `CampaignDto` (found/target, duplicates/imported, cost/budget, schedule + next run, status filter);

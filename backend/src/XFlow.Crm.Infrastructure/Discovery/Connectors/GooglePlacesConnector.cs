@@ -10,7 +10,7 @@ namespace XFlow.Crm.Infrastructure.Discovery.Connectors;
 /// X-Goog-FieldMask. Each HTTP call is one billable request. Only fields returned by Google are stored; the place's
 /// Google Maps URL is kept as the source URL. Usage is subject to the Google Maps Platform Terms of Service.
 /// </summary>
-public sealed class GooglePlacesConnector : IDiscoverySearchConnector
+public sealed class GooglePlacesConnector : IDiscoverySearchConnector, ITestableDiscoveryConnector
 {
     public const string HttpClientName = "discovery-places";
     public const string Endpoint = "https://places.googleapis.com/v1/places:searchText";
@@ -63,10 +63,18 @@ public sealed class GooglePlacesConnector : IDiscoverySearchConnector
             {
                 var message = TryReadError(json) ?? res.ReasonPhrase ?? "request failed";
                 _log.LogWarning("Google Places search failed {Status}: {Message}", (int)res.StatusCode, message);
-                throw new DiscoverySourceException(SourceCode, $"Google Places API error {(int)res.StatusCode}: {message}");
+                throw new DiscoverySourceException(SourceCode, $"Google Places API error {(int)res.StatusCode}: {message}", httpStatus: (int)res.StatusCode);
             }
             return Parse(json);
         }
+    }
+
+    /// <summary>Test connection: one real Text Search request (page size 3) with the given text.</summary>
+    public async Task<ConnectorTestResult> TestAsync(DiscoverySourceSettings settings, string? input, CancellationToken ct)
+    {
+        var text = string.IsNullOrWhiteSpace(input) ? "công ty xây dựng Hà Nội" : input.Trim();
+        var page = await SearchAsync(new DiscoverySearchQuery(text, text, null, "", null), 3, settings, ct);
+        return new ConnectorTestResult(true, $"Kết nối thành công: {page.Companies.Count} địa điểm cho \"{text}\".", 200, page.BillableRequests, page.Companies);
     }
 
     /// <summary>Parses a searchText response (public for tests and for re-processing stored raw JSON).</summary>

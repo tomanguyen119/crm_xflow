@@ -34,6 +34,7 @@ public static class DiscoveryFit
 
     public static (string? Industry, string? Source) GuessIndustry(DiscoveredCompany company, CompanyEnrichment? enrichment)
     {
+        if (!string.IsNullOrWhiteSpace(company.Industry)) return (company.Industry.Trim(), "SOURCE_DATA");
         foreach (var t in company.Types)
             if (PlaceTypeIndustry.TryGetValue(t, out var ind)) return (ind, "PLACE_TYPE");
         if (enrichment is { Verified: true } && WebsiteContentAnalyzer.IndustryFromSignals(enrichment.IndustrySignals) is { } w)
