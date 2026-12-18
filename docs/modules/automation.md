@@ -1,0 +1,97 @@
+# Module: Automation & Messaging (agent 5)
+
+The shared automation engine of xFlow AI CRM. **Every reminder, customer message, automatic task and webhook goes through this module** — other modules only publish domain events (outbox) and never send messages inline.
+
+## Components
+| Component | File | Purpose |
+|---|---|---|
+| `EventDispatcher` (`IEventDispatcher`) | `Infrastructure/Automation/EventDispatcher.cs` | Claims `wf.DomainEvents` (READPAST/UPDLOCK, 5-min lease), calls every `IDomainEventHandler.CanHandle` in its own DI scope as the `AUTOMATION` actor, marks `PROCESSED`; on failure re-queues with backoff 30s·2^(n-1), `FAILED` after 5 attempts. Handlers that already succeeded are recorded in `wf.DomainEventHandlerRuns` and skipped on retry. |
+| `AutomationEventHandler` | same | Built-in handler `automation.workflows`: starts workflow executions. |
+| `WorkflowEngine` (`IWorkflowEngine`) | `Infrastructure/Automation/WorkflowEngine.cs` | Start / resume / test-run / cancel executions; runs nodes. |
+| `EntityContextLoader` | `Infrastructure/Automation/EntityContextLoader.cs` | Read-only data context (`lead.*`, `customer.*`, `contract.*`, `owner.*`, `event.payload.*`, flat template aliases). |
+| `ScheduledScanner` (`IScheduledScanner.RunAsync(now)`) | `Infrastructure/Automation/ScheduledScanner.cs` | Time-based events, de-duplicated via `wf.ScheduledEventMarks`. |
+| Workers | `AutomationWorkers.cs` | `AutomationDispatchWorker` (every 2s: dispatch + resume due executions), `AutomationSchedulerWorker` (every 5 min). Registered only when `Workers:Enabled` (default `true`). |
+| `MessageService` (`IMessageService`, `IMessageDispatcher`) | `Infrastructure/Messaging/MessageService.cs` | The only path for outbound customer messages. |
+| Providers | `Infrastructure/Messaging/Providers.cs` | `SmtpEmailProvider` (MailKit), `ZaloZnsProvider` (Zalo OA ZNS), `EsmsSmsProvider` (eSMS.vn) behind `IEmailProvider` / `IZaloProvider` / `ISmsProvider`. |
+| `AnthropicTextGenerator` (`IAiTextGenerator`) | `Infrastructure/Automation/AnthropicTextGenerator.cs` | `ai_generate` node via Anthropic Messages API. |
+| `ProviderSettingsStore` | `Infrastructure/Messaging/ProviderSettings.cs` | Provider settings in `core.Settings`, secrets encrypted with `ISecretProtector`, masked on read. |
+| Admin services | `WorkflowAdminService.cs`, `MessagingAdminService.cs` | CRUD/versioning/validation behind the controllers in `Api/Controllers/Automation`. |
+| Pure logic (unit-tested) | `Core/Automation/ConditionEvaluator.cs`, `AutomationCatalog.cs` (meta, `WorkflowConfigValidator`, `ReminderBuckets`), `Core/Messaging/Messaging.cs` (`MessagePolicy`, `RecipientNormalizer`, `UnsubscribeToken`) | |
+
+## Background actor
+`AddAutomationModule` decorates the host's `ICurrentUser` registration (`ActorScope.AddActorOverride`). A scope created with `ActorScope.Create(sp, ActorScope.Automation)` resolves `ICurrentUser` as `SystemUser("AUTOMATION")`, so audit rows/outbox events written by workers are attributed to `AUTOMATION` (scheduler: `SYSTEM`).
+
+## Execution guard rails
+- `CausationDepth >= 5` → execution recorded as `CANCELLED` (infinite loop protection). Events published by actions carry `depth + 1` and the original `CorrelationId`.
+- Unique `(WorkflowId, DomainEventId)` → an event re-delivered never starts a second execution.
+- `MaxRunsPerEntityPerDay` per workflow+entity (rolling 24h, serialized with `sp_getapplock`) → excess recorded as `CANCELLED`.
+- `StepCount` cap 200; unknown node / exception → `FAILED` with message; each node logged in `wf.WorkflowExecutionLogs` (`OK`, `SKIPPED`, `BLOCKED`, `FAILED`, `WAITING`, `RETRY`, `CANCELLED`).
+- Each step (DB side effect + log + state) is one transaction guarded by `Status='RUNNING'`, so a cancel between steps rolls the pending step back.
+- Executions run the definition of their own `VersionNo` (from `wf.WorkflowVersions`); entity data is reloaded on every resume, `vars`/event/retry counters persist in `ContextJson`.
+- Lease `LockedUntil` 5 min; a `RUNNING` execution whose lease expired (crashed worker) is resumed by the worker.
+
+## Idempotency keys
+| Effect | Key |
+|---|---|
+| Message | `mkt.MessageDeliveryLogs.DedupeKey = wf:{executionId}:{nodeId}` (row inserted `QUEUED` before the provider call) |
+| Task | `CreateTaskCommand.SourceKey = wf:{executionId}:{nodeId}` |
+| Webhook | header `Idempotency-Key: wf:{executionId}:{nodeId}` |
+| Scheduler event | `wf.ScheduledEventMarks (EventType, EntityType, EntityId, Bucket)` |
+
+## Scheduler events
+| Event | Entity | Condition | Bucket |
+|---|---|---|---|
+| `opportunity.stale` | OPPORTUNITY | open, `COALESCE(LastActivityAt, UpdatedAt, CreatedAt)` older than `Automation:StaleOpportunityDays` (7) | last activity + period index (re-reminds each period) |
+| `payment.overdue` | PAYMENT_SCHEDULE | `sales.vReceivables` PENDING/PARTIAL, due date passed | due date + 1/7/15/30/60/90 days overdue |
+| `contract.maintenance_expiring`, `contract.warranty_expiring` | CONTRACT | SIGNED/IN_PROGRESS/COMPLETED, end date within 90 days ahead / 30 days behind | end date + 90/60/30/7/0/-7 days; payload `daysRemaining`, `bucket`, `endDate` |
+| `quotation.expired` | QUOTATION | `SENT` and `ValidUntil` passed → status set to `EXPIRED` (audited) | valid-until date |
+| `task.overdue` | TASK | OPEN/IN_PROGRESS, `DueAt` passed (last 30 days) | due time |
+
+## Messaging rules (`MessageService`)
+1. Channel EMAIL / ZALO / SMS; template resolved by Code + Channel + Language with fallback to `vi`; inactive/missing → `FAILED`.
+2. Recipient normalised (email lower-case; phone `84xxxxxxxxx`); invalid/missing → `FAILED`.
+3. Purpose = MARKETING if either the template or the caller says so.
+4. `UnsubscribeRecords` channel `ALL` blocks everything; a channel unsubscribe blocks MARKETING only (service notices still go out).
+5. MARKETING requires `marketingConsent` in the context (lead or contact consent, filled by the engine), and at most `Messaging:MarketingCapPerWeek` (3) marketing messages per recipient per 7 days.
+6. ZALO only for TRANSACTIONAL templates with `ProviderTemplateId`; SMS daily budget `messaging.sms.dailyLimit`.
+7. Marketing emails get a signed unsubscribe link (`{{unsubscribeUrl}}`, appended automatically if the template does not include it) and `List-Unsubscribe` + `List-Unsubscribe-Post` headers. Requires `Messaging:PublicBaseUrl` or `messaging.email.publicBaseUrl`.
+8. Provider not configured → `BLOCKED NO_PROVIDER`; provider rejection/transport error → `FAILED`.
+Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DAILY_LIMIT`, `ZALO_TEMPLATE_REQUIRED`, `TEST_RUN`.
+
+## Settings (`core.Settings`)
+| Key | Fields (secret*) |
+|---|---|
+| `messaging.email` | host, port, security (AUTO/NONE/SSL/STARTTLS), username, password*, fromEmail, fromName, replyTo, publicBaseUrl |
+| `messaging.zalo` | accessToken*, apiUrl (default `https://business.openapi.zalo.me/message/template`), oaName |
+| `messaging.sms` | apiKey*, secretKey*, brandname, smsType (2), dailyLimit (500), apiUrl (eSMS SendMultipleMessage_V4_post_json) |
+| `ai` | apiKey*, model (`claude-sonnet-5-5`), baseUrl, maxTokens, fallbacks (`default`/`none`), timeoutSeconds |
+| `automation.webhook` | secret* (HMAC-SHA256 signing key, ≥16 chars) |
+
+Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchIntervalSeconds|ScanIntervalMinutes|TaskOverdueLookbackDays`, `Messaging:MarketingCapPerWeek|PublicBaseUrl|UnsubscribeSecret` (defaults to a key derived from `Security:DataEncryptionKey`).
+
+## API (`/api/v1`)
+| Endpoint | Permission |
+|---|---|
+| `GET workflows` (status, triggerEvent, search) · `GET workflows/{id}` · `GET workflows/{id}/versions` | automation.view |
+| `POST workflows` · `PUT workflows/{id}` (rowVersion; new version; ACTIVE → DRAFT unless caller has automation.approve) · `DELETE workflows/{id}` (not system) · `POST workflows/{id}/pause` · `POST workflows/{id}/test-run {entityType, entityId}` | automation.manage |
+| `POST workflows/{id}/activate` (re-validates) | automation.approve |
+| `GET workflow-executions` (workflowId, status, entityType, entityId, isTestRun) · `GET workflow-executions/{id}` (logs, messages, context) | automation.view |
+| `POST workflow-executions/{id}/cancel` | automation.manage |
+| `GET automation/meta` → triggerEvents, nodeTypes (configSchema), conditionOps, updateFieldWhitelist, channels, limits | automation.view |
+| `GET message-templates` (channel, purpose) · `GET message-templates/{id}` | automation.view |
+| `POST/PUT/DELETE message-templates` · `POST message-templates/{id}/preview {context?, entityType?, entityId?}` → subject, body, missing placeholders | messaging.manage |
+| `GET message-logs` (channel, status, recipient, entityType, entityId, workflowExecutionId, from, to) · `GET/POST/DELETE unsubscribes` | messaging.manage |
+| `GET messaging/providers` (masked) · `PUT messaging/providers/{email|zalo|sms|ai|webhook}` (ai/webhook also need settings.manage; secret `********`/empty keeps stored value) · `POST messaging/providers/{channel}/test {recipient, templateId?, templateData?, message?}` | messaging.manage |
+| `GET|POST /api/public/unsubscribe?token=` (no auth, HMAC token, RFC 8058 one-click) | public |
+
+## Database (migration `0500_Automation_Engine.sql`)
+`wf.DomainEventHandlerRuns`, `wf.ScheduledEventMarks`, `wf.AssignmentCursors`; indexes for frequency cap / execution messages; templates `MAINTENANCE_EXPIRING` (vi, en), `MAINTENANCE_EXPIRED` (vi); ACTIVE system workflows `CONTRACT_MAINTENANCE_RENEWAL` (contract.maintenance_expiring → renewal task for contract owner + service email to the customer's primary contact) and `PAYMENT_OVERDUE_REMINDER` (payment.overdue → collection task + notification for the contract owner).
+
+## Dependencies on other modules
+- `ITaskWriter` (CRM) — required by `create_task`; without it the node fails with a clear error.
+- `INotificationWriter` (Identity/System) — optional; without it `notify` is logged `SKIPPED`.
+- Entity tables of CRM/Sales are only read, except the whitelisted `update_field` / `assign_owner` writes (audited, events published).
+
+## Tests (`tests/XFlow.Crm.Tests/Automation`)
+Unit: condition evaluator, message policy/frequency cap, phone/email normalisation, unsubscribe token, HTML/Zalo rendering, reminder buckets, config validator.
+Integration (`AutomationApiFactory` with stub providers, test task/notification writers, stub webhook handler): seeded lead intake exactly once, depth guard, delay + resume, cancel, round-robin assignment, ai_generate vars, test-run, webhook HMAC + retry, dispatcher retry/backoff/FAILED, marketing consent/cap, unsubscribe link, dedupe, templates CRUD/preview, Zalo/SMS, provider settings masking, NO_PROVIDER, MailKit against an in-process SMTP server, scheduler buckets (maintenance, overdue payment, quotation expiry, task overdue, stale opportunity), workflow validation 400 / versioning / approval / meta.

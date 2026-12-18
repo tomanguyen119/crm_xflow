@@ -1,0 +1,216 @@
+# xFlow AI CRM – Deployment guide
+
+Components: **SQL Server 2022** (schemas `sec, core, crm, sales, intg, wf, mkt, discovery`), the **API** (ASP.NET Core 8,
+`backend/`), and the **web** front end (React SPA served by nginx, which also proxies `/api`). Database migrations
+(`backend/src/XFlow.Crm.Infrastructure/Database/Migrations/*.sql`) run automatically on API start-up
+(`Database:MigrateOnStartup=true`, journal table `dbo.SchemaVersions`).
+
+| Artifact | Purpose |
+|---|---|
+| `backend/Dockerfile` | Multi-stage API image, non-root (uid 1654), port 8080, `HEALTHCHECK` on `/health` |
+| `deploy/frontend.Dockerfile` | Builds `frontend/` (`npm ci && npm run build` → `dist`) and serves it from unprivileged nginx (port 8080) |
+| `deploy/nginx/default.conf.template` | SPA fallback, `/api` reverse proxy, gzip, cache rules and security headers (CSP, X-Frame-Options, ...) |
+| `docker-compose.yml` | `sqlserver` + `api` + `web` on one host |
+| `.env.example` | Every configuration key (no secrets) |
+| `.github/workflows/ci.yml` | Backend build + tests against a SQL Server service container, frontend lint/build/test, image builds, compose validation, API smoke test |
+
+## 1. Configuration reference
+
+Configuration comes from `appsettings.json` and is overridden by environment variables (`Section__Key`).
+
+| Key | Required | Notes |
+|---|---|---|
+| `ConnectionStrings__Crm` | yes | SQL Server connection string. Use `Encrypt=true`; `TrustServerCertificate=true` only with a self-signed cert on a private network |
+| `Database__MigrateOnStartup` | – | default `true`. Set `false` on all but one instance if you prefer running migrations from a release job |
+| `Database__CreateIfMissing` | – | `true` only for the first start against an empty server |
+| `Jwt__SigningKey` | yes | ≥ 32 random chars. Changing it logs everybody out |
+| `Jwt__Issuer`, `Jwt__Audience`, `Jwt__AccessTokenMinutes`, `Jwt__RefreshTokenDays` | – | token settings |
+| `Security__DataEncryptionKey` | yes | ≥ 32 random chars. AES-GCM key for secrets stored in the DB (integration HMAC secrets, provider passwords, 2FA secrets, discovery API keys). **Back it up separately from the database** |
+| `Bootstrap__AdminEmail`, `Bootstrap__AdminPassword`, `Bootstrap__AdminName` | first start | first administrator account; remove the password from the environment after the first login |
+| `Cors__Origins__0..n` | yes | public origin(s) of the web app |
+| `Storage__RootPath`, `Storage__MaxUploadMb` | – | file storage folder (a volume / shared disk) and upload limit (keep nginx `client_max_body_size` in line) |
+| `Workers__Enabled` | – | background workers (outbox dispatcher, automation, website sync, lead discovery scheduler). Exactly **one** instance must run them |
+| `Swagger__Enabled` | – | `false` in production |
+| `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
+| `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | behind a proxy | `true` so the API sees the client IP / scheme from `X-Forwarded-*` (audit log, rate limiting) |
+
+Provider credentials (SMTP, Zalo, SMS, e-sign, Google Places ...) are **not** environment variables: administrators enter
+them in the application (stored encrypted in `core.Settings` / `discovery.Sources`).
+
+## 2. Docker deployment (single host)
+
+Prerequisites: Docker Engine 24+ with Compose v2, 4 vCPU / 8 GB RAM minimum (SQL Server needs ≥ 2 GB).
+
+```bash
+git clone <repo> xflow-crm && cd xflow-crm
+cp .env.example .env            # fill in every empty value; chmod 600 .env
+openssl rand -base64 48         # use for Jwt__SigningKey and Security__DataEncryptionKey (different values)
+sudo chown 10001:0 deploy/backups   # SQL Server container user must be able to write backups
+docker compose up -d --build
+docker compose ps               # sqlserver/api/web healthy
+docker compose logs -f api      # "Applied migration ..." on first start
+```
+
+* The web container listens on `WEB_BIND:WEB_PORT` (default `127.0.0.1:8080`). Put a TLS reverse proxy in front (section 5).
+* SQL Server is not published to the host. For admin access publish `127.0.0.1:1433:1433` temporarily or use `docker compose exec sqlserver /opt/mssql-tools18/bin/sqlcmd -C ...`.
+* After the first successful start set `Database__CreateIfMissing=false` and remove `Bootstrap__AdminPassword` from `.env`.
+* Use a licensed edition in production: `MSSQL_PID=Standard|Enterprise|<key>` (Developer edition is not licensed for production), or point `ConnectionStrings__Crm` to an existing SQL Server and remove the `sqlserver` service.
+
+Upgrade: `git pull && docker compose build && docker compose up -d` (migrations run on start; take a backup first – section 4).
+Rollback: re-deploy the previous image tag (`TAG=...`) – migrations are forward-only, so restore the pre-upgrade backup if the new version changed the schema.
+
+## 3. IIS deployment (Windows Server)
+
+1. Install **IIS** (Web Server role, incl. *WebSocket Protocol*), the **ASP.NET Core 8 Hosting Bundle** (then `iisreset`) and, for the SPA, the **URL Rewrite** and **Application Request Routing (ARR)** modules.
+2. Publish the API: `dotnet publish backend/src/XFlow.Crm.Api -c Release -o C:\publish\crm-api` and copy it to e.g. `D:\sites\crm-api`.
+3. Application pool `xflow-crm-api`: *No Managed Code*, *Integrated*, Start Mode *AlwaysRunning*, Idle Time-out `0`, identity `ApplicationPoolIdentity`. Turn off overlapping recycle **only** if the pool runs workers (avoids two worker instances during recycle) – or better, keep workers on a separate pool/instance.
+4. Site (or application `/api`) bound to the publish folder. Grant `IIS AppPool\xflow-crm-api` *Modify* on the storage folder (e.g. `D:\crm-storage`) and *Read* on the site folder.
+5. Environment variables – in `web.config` (keep the file out of source control) or as machine-level environment variables:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <location path="." inheritInChildApplications="false">
+    <system.webServer>
+      <handlers>
+        <add name="aspNetCore" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" />
+      </handlers>
+      <aspNetCore processPath="dotnet" arguments=".\XFlow.Crm.Api.dll" stdoutLogEnabled="false" stdoutLogFile=".\logs\stdout" hostingModel="inprocess">
+        <environmentVariables>
+          <environmentVariable name="ASPNETCORE_ENVIRONMENT" value="Production" />
+          <environmentVariable name="ConnectionStrings__Crm" value="Server=SQL01;Database=XFlowCrm;Integrated Security=true;Encrypt=true" />
+          <environmentVariable name="Jwt__SigningKey" value="..." />
+          <environmentVariable name="Security__DataEncryptionKey" value="..." />
+          <environmentVariable name="Cors__Origins__0" value="https://crm.example.com" />
+          <environmentVariable name="Storage__RootPath" value="D:\crm-storage" />
+          <environmentVariable name="Workers__Enabled" value="true" />
+        </environmentVariables>
+      </aspNetCore>
+      <security><requestFiltering><requestLimits maxAllowedContentLength="52428800" /></requestFiltering></security>
+    </system.webServer>
+  </location>
+</configuration>
+```
+
+   With `Integrated Security=true` create a SQL login for `IIS APPPOOL\xflow-crm-api` (or a domain service account used as the pool identity).
+   Protect secrets: restrict NTFS ACLs on `web.config` to Administrators + the pool identity, or encrypt the section with `aspnet_regiis -pe`.
+6. Front end: copy `frontend/dist` to a second site (e.g. `D:\sites\crm-web`). Add a URL Rewrite rule that proxies `^api/(.*)` to the API site (ARR, *Enable proxy*) and a fallback rule that rewrites non-file requests to `/index.html`. Add the response headers from `deploy/nginx/default.conf.template` (CSP, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`) under *HTTP Response Headers*. Alternatively host the API under the same site as application `/api`.
+7. Bind HTTPS (certificate in the machine store), redirect HTTP → HTTPS, enable HSTS. Check `https://crm.example.com/health` → `Healthy`.
+
+## 4. SQL Server setup, backup and restore
+
+**Setup**
+* SQL Server 2022 (Standard or higher for production), collation `SQL_Latin1_General_CP1_CI_AS` or `Vietnamese_CI_AS` (all text columns are `NVARCHAR` where Vietnamese text is stored).
+* Create the database and a dedicated login instead of `sa`:
+
+```sql
+CREATE DATABASE XFlowCrm;
+ALTER DATABASE XFlowCrm SET RECOVERY FULL;
+ALTER DATABASE XFlowCrm SET READ_COMMITTED_SNAPSHOT ON;   -- readers (dashboards) do not block writers
+CREATE LOGIN xflow_crm WITH PASSWORD = '<strong password>', CHECK_POLICY = ON;
+USE XFlowCrm; CREATE USER xflow_crm FOR LOGIN xflow_crm; ALTER ROLE db_owner ADD MEMBER xflow_crm;  -- db_owner: migrations create schemas/tables
+```
+
+  (If migrations are run by a separate release identity, the runtime login only needs `db_datareader`, `db_datawriter` and `EXECUTE`.)
+* Enable TLS on SQL Server and use `Encrypt=true` in the connection string.
+
+**Backup strategy** (RPO ≤ 15 min, RTO ≤ 1 h):
+
+| Backup | Schedule | Retention |
+|---|---|---|
+| Full (`WITH COMPRESSION, CHECKSUM`) | daily 01:00 | 14 days local, 90 days off-site |
+| Differential | every 6 h | 7 days |
+| Transaction log | every 15 min | 7 days |
+| `DBCC CHECKDB` | weekly | – |
+| Storage folder (`Storage__RootPath` volume) | daily, same time as the full backup | 90 days |
+| `.env` / `Security__DataEncryptionKey` | on every change, in a password vault | permanent |
+
+Run the jobs with SQL Server Agent (Windows/Linux non-container) or, in Docker, a host cron job, e.g.:
+
+```bash
+docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q \
+ "BACKUP DATABASE XFlowCrm TO DISK='/var/opt/mssql/backup/XFlowCrm_$(date +%F).bak' WITH COMPRESSION, CHECKSUM, INIT"
+docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q \
+ "BACKUP LOG XFlowCrm TO DISK='/var/opt/mssql/backup/XFlowCrm_$(date +%F_%H%M).trn' WITH COMPRESSION, CHECKSUM"
+```
+
+Copy `deploy/backups` off the host (object storage with immutability / a different site) after each run.
+
+**Restore** (test it monthly on a staging server):
+
+```sql
+RESTORE DATABASE XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm_2026-12-01.bak' WITH NORECOVERY, REPLACE;
+RESTORE LOG XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm_2026-12-01_0915.trn' WITH NORECOVERY;
+-- ... remaining log backups in order, optionally WITH STOPAT = '2026-12-01T09:12:00'
+RESTORE DATABASE XFlowCrm WITH RECOVERY;
+```
+
+Restore the matching storage-folder backup and start the API with the **same** `Security__DataEncryptionKey`
+(otherwise encrypted secrets can no longer be read and must be re-entered).
+
+## 5. HTTPS and reverse proxy
+
+* Terminate TLS at a reverse proxy / load balancer (nginx, Traefik, Caddy, Azure Application Gateway, IIS ARR) in front of the `web` container. TLS 1.2+, HSTS (`max-age=31536000; includeSubDomains`), HTTP → HTTPS redirect.
+* Forward `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`; keep `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` on the API.
+* Only the web container is exposed; the API and SQL Server stay on the internal network.
+* Website integration endpoints (`/api/integration/v1/...`) are served through the same host; restrict by IP at the proxy if the partner websites have fixed IPs (the API additionally enforces API keys, HMAC signatures and per-application IP allowlists).
+* Example edge nginx server block:
+
+```nginx
+server {
+  listen 443 ssl http2;
+  server_name crm.example.com;
+  ssl_certificate     /etc/letsencrypt/live/crm.example.com/fullchain.pem;
+  ssl_certificate_key /etc/letsencrypt/live/crm.example.com/privkey.pem;
+  ssl_protocols TLSv1.2 TLSv1.3;
+  add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+  client_max_body_size 50m;
+  location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_read_timeout 300s;
+  }
+}
+```
+
+## 6. Secrets and key rotation
+
+* Never commit `.env`, `web.config` with secrets or `appsettings.*.json` with secrets (`.gitignore` covers `.env*` and `appsettings.Local.json`). Prefer a secret store (Docker/Swarm secrets, Kubernetes secrets, Azure Key Vault, Windows DPAPI-encrypted config) that injects the environment variables.
+* **`Jwt__SigningKey`**: rotate every 6–12 months or on suspicion of leak. Rotation invalidates all issued access tokens immediately (they are signed with the old key); clients obtain new ones through the refresh flow or by signing in again.
+* **`Security__DataEncryptionKey`**: protects secrets stored in the database. Changing it makes existing encrypted values unreadable, so rotate by: (1) export the list of configured integrations/providers, (2) deploy the new key, (3) re-enter provider credentials, discovery API keys and regenerate integration HMAC secrets (Integration > Applications > Rotate key), (4) users with 2FA re-enroll. Plan it as a maintenance window.
+* **Website integration API keys / HMAC secrets**: rotate per application from the admin UI; share the new key with the website team over a secure channel.
+* **Provider keys (Google Places, SMTP, Zalo, SMS)**: rotate at the provider, then update them in the admin UI. Restrict the Google API key to the *Places API (New)* and to the server's egress IP.
+* **SQL login password**: change the login password, update `ConnectionStrings__Crm`, restart the API.
+
+## 7. Scaling and background workers
+
+* The API is stateless (JWT auth; files on `Storage__RootPath`), so it scales horizontally behind a load balancer. With more than one instance, `Storage__RootPath` must be a shared volume (NFS/SMB/Azure Files) and the instances must share the same `Jwt__SigningKey` and `Security__DataEncryptionKey`.
+* Set `Workers__Enabled=true` on **exactly one** instance (e.g. a dedicated `api-worker` service with the same image and no public traffic) and `false` on the web-facing replicas. Outbox and discovery processing use row locks / leases (`LockedUntil`) as an extra safety net, but message frequency caps and schedules assume a single worker.
+* Set `Database__MigrateOnStartup=true` only on the worker instance (or run migrations once from a release job) to avoid concurrent migration attempts.
+* Compose example: duplicate the `api` service as `api-worker` with `Workers__Enabled=true`, set `Workers__Enabled=false` on `api`, then `docker compose up -d --scale api=3`.
+* SQL Server: enable `READ_COMMITTED_SNAPSHOT`; size `tempdb` (one file per core up to 8); monitor index fragmentation monthly. Reporting queries use covering indexes created by migration `0700`.
+
+## 8. Logging and monitoring
+
+* Logs go to stdout/stderr (`docker compose logs`, IIS: enable `stdoutLogEnabled` only for troubleshooting or configure the Windows Event Log provider). Ship container logs with the Docker logging driver (e.g. `json-file` with rotation `max-size=50m,max-file=5`, or Loki / Elasticsearch / Azure Monitor).
+* Levels: `Logging__LogLevel__Default=Information`, `Microsoft.AspNetCore=Warning`. Unhandled errors are logged with the request `traceId`, which is also returned in every error response (`problem+json`) – ask users for it.
+* Business audit trail: `core.AuditLogs` (who changed what, from which IP). Keep it for at least 1 year; archive older rows.
+* Health: `GET /health` (API, also proxied by the web container) – use it for the load balancer, Docker `HEALTHCHECK` and an external uptime monitor.
+* Alert on: health check failures, HTTP 5xx rate, outbox backlog (`SELECT COUNT(*) FROM wf.DomainEvents WHERE Status IN ('PENDING','FAILED')`), failed message deliveries (`mkt.MessageDeliveryLogs.Status='FAILED'`), failed integration sync (`intg.IntegrationSyncLogs.Status='DEAD'`), failed discovery runs (`discovery.CampaignRuns.Status='FAILED'`), SQL Server disk space and backup job failures, certificate expiry.
+
+## 9. Production checklist
+
+- [ ] `.env` / `web.config` filled; secrets random (≥ 32 chars), stored in a vault, file permissions restricted
+- [ ] `ASPNETCORE_ENVIRONMENT=Production`, `Swagger__Enabled=false`
+- [ ] Dedicated SQL login (not `sa`), `Encrypt=true`, licensed SQL Server edition, `READ_COMMITTED_SNAPSHOT ON`
+- [ ] First start done → `Database__CreateIfMissing=false`, `Bootstrap__AdminPassword` removed, admin password changed, 2FA enabled for admins
+- [ ] HTTPS with valid certificate, HTTP → HTTPS redirect, HSTS; only the web container reachable from outside
+- [ ] `Cors__Origins__*` = the real public origin(s) only
+- [ ] `Workers__Enabled=true` on exactly one instance; `Storage__RootPath` on a persistent (shared) volume
+- [ ] Full / differential / log backups scheduled, copied off-site, restore tested; storage folder and encryption key backed up
+- [ ] Monitoring: `/health` uptime check, log shipping, alerts listed in section 8
+- [ ] Website integration applications: API keys generated, HMAC enabled, IP allowlists where possible
+- [ ] Provider credentials (SMTP/Zalo/SMS/Google Places) entered in the admin UI and tested; discovery sources reviewed for provider terms
+- [ ] CI pipeline green on the release commit; image tag recorded for rollback

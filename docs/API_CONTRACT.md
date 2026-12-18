@@ -57,3 +57,65 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `reports/{name}?from&to&format=json|xlsx` (name: sales-by-owner, sales-by-product, revenue-by-month, leads-by-source, receivables, pipeline)
 - `discovery/sources` GET / PUT {code} (config, masked keys) · `discovery/campaigns` GET / GET {id} / POST / PUT {id} / `POST discovery/campaigns/{id}/run` / `POST .../pause`
 - `discovery/results` GET(campaignId, status) / GET {id} / `POST discovery/results/{id}/approve {ownerUserId?}` (→ lead via ILeadIntakeService) / `POST discovery/results/{id}/reject {reason}`
+
+## Delivery: projects, customer portal, support (implemented)
+
+All JSON is camelCase (including rows returned as dictionaries). Errors are problem+json: 400 validation, 403 forbidden, 404 not found / other customer's data, 409 concurrency, 422 business rule.
+
+### Projects (staff) — `projects.view` / `projects.manage` / `projects.tasks.update`
+| Method | Route | Notes |
+|---|---|---|
+| GET | /api/v1/projects?page&pageSize&search&status&customerId&projectManagerId&productLine&delayedOnly | paged `ProjectListItem` |
+| GET | /api/v1/projects/{id} | `{ project, phases, members, tasks, approvals }` |
+| POST | /api/v1/projects | `{ name, customerId, contractId?, productId?, productLine?, scope?, startDate?, projectManagerId?, budget?, templateCode? }` → 201 |
+| POST | /api/v1/projects/from-contract/{contractId} | idempotent; also runs automatically on `contract.deployment_ready` |
+| PUT | /api/v1/projects/{id} | `{ name, scope, startDate, plannedEndDate, projectManagerId, budget, customerSummary, healthStatus, rowVersion }` |
+| POST | /api/v1/projects/{id}/status | `{ status, note }`; WARRANTY/COMPLETED need an APPROVED ACCEPTANCE approval (422 `acceptance_required`) |
+| POST | /api/v1/projects/{id}/baseline | snapshot planned dates |
+| POST/DELETE | /api/v1/projects/{id}/members[/{userId}] | `{ userId, projectRole: PM/CONSULTANT/DEVELOPER/TESTER/SUPPORT/OBSERVER, allocationPercent }` |
+| GET/POST | /api/v1/projects/{id}/tasks | `UpsertTaskRequest` |
+| PUT/DELETE | /api/v1/projects/{id}/tasks/{taskId} | |
+| POST | /api/v1/projects/{id}/tasks/{taskId}/progress | `{ status?, progressPercent?, checklistJson? }`; DONE on a task requiring customer approval → 422 |
+| POST | /api/v1/projects/{id}/dependencies | `{ predecessorId, successorId, type: FS/SS/FF/SF, lagDays }`; cycles → 422 |
+| DELETE | /api/v1/projects/{id}/dependencies/{pred}/{succ} | |
+| GET | /api/v1/projects/{id}/gantt | `{ bars[{id,parentId,phaseCode,title,start,end,baselineStart,baselineEnd,progress,status,isMilestone,isCritical,totalFloatDays,isDelayed,assigneeName}], links, projectStart, projectEnd, baselineEnd, criticalTaskCount, delayedTaskCount }` |
+| GET/POST | /api/v1/projects/{id}/comments[?taskId] | `{ body, taskId?, parentId?, isInternal, mentionUserIds? }` |
+| POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` |
+| POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
+| GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
+| POST | /api/v1/projects/{id}/data-submissions/{sid}/review | `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote }` |
+| GET | /api/v1/projects/staff-suggestions?skillCode&minLevel | ranked staff with reason |
+| GET/POST | /api/v1/projects/checklist-templates | `projects.templates.manage` for POST |
+
+### Customer portal — customer accounts only (staff get 403); always limited to the user's own company
+| Method | Route | Permission |
+|---|---|---|
+| GET | /api/v1/portal/dashboard | portal.access — `{ customerName, projects, pendingApprovals, openTickets, ticketsWaitingForYou, contracts, openReceivables }` |
+| GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
+| GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
+| GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first |
+| POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
+| GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
+| POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |
+| POST | /api/v1/portal/tickets/{id}/confirm | `{ resolved, note? }` — closes or reopens |
+| POST | /api/v1/portal/tickets/{id}/rating | `{ score 1..5, note? }` after CLOSED |
+| GET | /api/v1/portal/kb?q&productLine, /kb/{id} | public + published articles only |
+
+### Support (staff)
+| Method | Route | Permission |
+|---|---|---|
+| GET | /api/v1/tickets?page&pageSize&search&status&priority&ticketType&customerId&assigneeUserId&slaRiskOnly&openOnly | tickets.view |
+| GET | /api/v1/tickets/{id} | `{ ticket, comments, history, changeRequests }` |
+| POST/PUT | /api/v1/tickets[/{id}] | tickets.manage |
+| POST | /api/v1/tickets/{id}/assign `{ assigneeUserId }` | tickets.assign |
+| POST | /api/v1/tickets/{id}/status `{ status, note }` | tickets.manage — NEW→ACKNOWLEDGED→ANALYZING→IN_PROGRESS→WAITING_TEST→RESOLVED→WAITING_CONFIRMATION→CLOSED (+WAITING_CUSTOMER pauses SLA); invalid jump 422 |
+| POST | /api/v1/tickets/{id}/comments `{ body, isInternal }` | tickets.view |
+| POST | /api/v1/tickets/{id}/scope `{ scopeDecision: IN_SCOPE/BILLABLE/OUT_OF_SCOPE, scopeNote }` | tickets.manage |
+| POST | /api/v1/tickets/{id}/change-request `{ title?, estimatedEffortDays?, estimatedCost?, isBillable }` | change_requests.manage — free work requires IN_SCOPE |
+| POST | /api/v1/tickets/{id}/project-task `{ projectId, phaseId?, assigneeUserId?, dueDate? }` | tickets.manage |
+| GET/PUT | /api/v1/change-requests[?status&customerId], /{id} | billable CR cannot start before APPROVED |
+| GET/POST/PUT | /api/v1/sla-policies[/{id}] | sla.manage — `{ name, contractId?, productLine?, ticketType?, priority, firstResponseMinutes, resolutionMinutes, businessHoursOnly, warningPercent, isActive }` |
+| POST | /api/v1/sla-policies/scan | sla.manage (also runs every 5 min in the background) |
+| GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
+
+Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created (entity types PROJECT, TICKET, CHANGE_REQUEST).
