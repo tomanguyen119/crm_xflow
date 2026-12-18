@@ -134,6 +134,41 @@ public class ReviewFixesQuotationGroupTests : IClassFixture<SalesConfiguredApiFa
     }
 }
 
+public class ReviewFixesInstallmentTests : IClassFixture<SalesConfiguredApiFactory>
+{
+    private readonly SalesConfiguredApiFactory _f;
+    private readonly SalesTestKit _kit;
+    public ReviewFixesInstallmentTests(SalesConfiguredApiFactory f) { _f = f; _kit = new SalesTestKit(f); }
+
+    [Fact]
+    public void Split_never_produces_an_installment_of_zero_or_less()
+    {
+        XFlow.Crm.Core.Sales.QuotationCalculator.SplitByPercent(2m, new[] { 50m, 50m }).Should().Equal(1m, 1m);
+        foreach (var (total, percents) in new[] { (1m, new[] { 50m, 50m }), (2m, new[] { 30m, 30m, 40m }), (0m, new[] { 100m }) })
+            FluentActions.Invoking(() => XFlow.Crm.Core.Sales.QuotationCalculator.SplitByPercent(total, percents))
+                .Should().Throw<XFlow.Crm.Core.Common.BusinessRuleException>().Which.Code.Should().Be("installment_amount_not_positive");
+    }
+
+    [Fact]
+    public async Task A_contract_schedule_that_would_contain_an_empty_installment_is_refused()
+    {
+        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var customerId = await _kit.InsertCustomerAsync("Công ty Giá Rất Nhỏ", "kt@gianho.vn");
+        var licence = await _kit.ProductIdAsync("XFLOW-PLATFORM");
+        var qid = (await PostAsync(staff, "/api/v1/quotations", QuotationBody(customerId, null, licencePrice: 1m, implPrice: 1m, licenceProductId: licence),
+            HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        (await PostAsync(staff, $"/api/v1/quotations/{qid}/submit")).GetProperty("status").GetString().Should().Be("APPROVED");
+        var three = new[] { 30m, 30m, 40m }.Select((p, i) => new { name = $"Đợt {i + 1}", percent = p, isDeploymentTrigger = i == 0 }).ToArray();
+        var refused = await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = qid, startDate = DateTime.UtcNow.Date, installments = three },
+            HttpStatusCode.UnprocessableEntity);
+        refused.GetProperty("code").GetString().Should().Be("installment_amount_not_positive");
+        await PostAsync(staff, "/api/v1/contracts/from-quotation", new
+        {
+            quotationId = qid, startDate = DateTime.UtcNow.Date, installments = new[] { new { name = "Một đợt", percent = 100m, isDeploymentTrigger = true } }
+        }, HttpStatusCode.Created);
+    }
+}
+
 /// <summary>R09: phones stored before the trunk-zero fix are re-normalised by migration 0220.</summary>
 public class ReviewFixesPhoneMigrationTests : IClassFixture<XFlow.Crm.Tests.Infrastructure.CrmApiFactory>
 {

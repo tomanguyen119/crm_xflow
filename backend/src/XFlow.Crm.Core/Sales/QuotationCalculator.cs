@@ -35,7 +35,11 @@ public static class QuotationCalculator
         return new PricedDocument(result, result.Sum(x => x.SubTotal), result.Sum(x => x.Discount), result.Sum(x => x.Vat), result.Sum(x => x.Total));
     }
 
-    /// <summary>Splits a total into installments by percentage; the last installment absorbs rounding.</summary>
+    /// <summary>
+    /// Splits a total into installments by percentage; the last installment absorbs rounding. Every installment must be a positive
+    /// amount (a zero installment can never be paid, and a zero deployment-trigger installment would block or fake readiness):
+    /// when the total is too small for the requested split, 422 installment_amount_not_positive.
+    /// </summary>
     public static IReadOnlyList<decimal> SplitByPercent(decimal total, IReadOnlyList<decimal> percents, string currency = "VND")
     {
         if (percents.Count == 0) throw new ArgumentException("At least one installment is required");
@@ -45,6 +49,10 @@ public static class QuotationCalculator
         var amounts = new List<decimal>();
         for (var i = 0; i < percents.Count - 1; i++) amounts.Add(Round(total * percents[i] / 100m, decimals));
         amounts.Add(total - amounts.Sum());
+        var bad = amounts.FindIndex(a => a <= 0);
+        if (bad >= 0)
+            throw new Common.BusinessRuleException("installment_amount_not_positive",
+                $"Installment {bad + 1} ({percents[bad]}% of {total:0.##} {currency}) would be {amounts[bad]:0.##}; every installment must be greater than 0. Use fewer installments.");
         return amounts;
     }
 
