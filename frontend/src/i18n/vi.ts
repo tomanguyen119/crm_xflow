@@ -341,6 +341,9 @@ const vi = {
   },
   users: {
     title: 'Người dùng', create: 'Tạo người dùng', edit: 'Sửa người dùng', fullName: 'Họ tên', email: 'Email', phone: 'Điện thoại', title2: 'Chức danh',
+    customer: 'Khách hàng (công ty)', passwordRule: 'Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường và chữ số',
+    staffTypeHint: 'Nhân viên dùng giao diện CRM.', customerTypeHint: 'Tài khoản cổng khách hàng: chỉ xem dữ liệu của công ty được chọn, chỉ có vai trò dành cho khách hàng.',
+    departmentScopeWarning: 'Vai trò {{roles}} chỉ xem dữ liệu trong phòng ban của người dùng. Người dùng chưa thuộc phòng ban nào sẽ không thấy bản ghi nào — hãy chọn phòng ban.',
     department: 'Phòng ban', roles: 'Vai trò', password: 'Mật khẩu', userType: 'Loại tài khoản', lastLogin: 'Đăng nhập gần nhất', twoFactor: '2FA',
     activate: 'Kích hoạt', deactivate: 'Vô hiệu hóa', resetPassword: 'Đặt lại mật khẩu', newPassword: 'Mật khẩu mới', setRoles: 'Phân vai trò',
     skills: 'Kỹ năng', rolesSaved: 'Đã cập nhật vai trò', passwordReset: 'Đã đặt lại mật khẩu', language: 'Ngôn ngữ',

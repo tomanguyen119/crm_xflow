@@ -11,12 +11,13 @@ import type { ProjectDetail, ProjectListItem } from '@/types/delivery';
 import { EntityPicker } from './EntityPicker';
 import { RemoteSelect } from './RemoteSelect';
 
-/** Active staff users (needs users.view). Users without that permission can only pick themselves. */
+/** Active staff users, customer portal accounts excluded (needs users.view). Users without that permission can only pick themselves. */
 export function useUsers() {
   const { can } = useAuth();
   return useQuery({
-    queryKey: ['users', 'all-active'],
-    queryFn: () => api.get<Paged<UserLite> | UserLite[]>('users', { page: 1, pageSize: 200, isActive: true }).then((d) => normalizePaged(d).items),
+    queryKey: ['users', 'all-active', 'STAFF'],
+    // userType=STAFF: customer portal accounts are never owners/assignees.
+    queryFn: () => api.get<Paged<UserLite> | UserLite[]>('users', { page: 1, pageSize: 200, isActive: true, userType: 'STAFF' }).then((d) => normalizePaged(d).items),
     enabled: can(P.UsersView),
     staleTime: 5 * 60_000,
   });
@@ -135,9 +136,9 @@ export function ProjectPicker({ onChange, customerId, ...rest }: PickerBase & { 
     getDescription={(p) => p.customerName} lookup={(id) => api.get<ProjectDetail>(`projects/${id}`).then((d) => projectLabel(d.project))} {...rest} />;
 }
 
-/** Async user search (needs users.view). */
-export function UserPicker({ onChange, ...rest }: PickerBase & { onChange: (id: number | null, u: UserLite | null) => void }) {
-  return <EntityPicker<UserLite> path="users" onChange={onChange} extraQuery={{ isActive: true }} getLabel={(u) => u.fullName} getDescription={(u) => u.email} {...rest} />;
+/** Async user search (needs users.view); staff only unless another userType is given. */
+export function UserPicker({ onChange, userType = 'STAFF', ...rest }: PickerBase & { onChange: (id: number | null, u: UserLite | null) => void; userType?: 'STAFF' | 'CUSTOMER' | null }) {
+  return <EntityPicker<UserLite> path="users" onChange={onChange} extraQuery={{ isActive: true, userType: userType ?? undefined }} getLabel={(u) => u.fullName} getDescription={(u) => u.email} {...rest} />;
 }
 
 type AnyRecord = Lead & Customer & Contact & Opportunity & Quotation & Contract & Payment & Task;

@@ -345,6 +345,9 @@ const en: Dict<typeof vi> = {
   },
   users: {
     title: 'Users', create: 'New user', edit: 'Edit user', fullName: 'Full name', email: 'Email', phone: 'Phone', title2: 'Job title',
+    customer: 'Customer (company)', passwordRule: 'At least 8 characters with upper-case, lower-case letters and a digit',
+    staffTypeHint: 'Staff use the CRM.', customerTypeHint: 'Customer portal account: sees only the selected company\'s data and can only hold customer roles.',
+    departmentScopeWarning: 'Role {{roles}} only sees records of the user\'s department. A user without a department will see nothing — choose a department.',
     department: 'Department', roles: 'Roles', password: 'Password', userType: 'Account type', lastLogin: 'Last login', twoFactor: '2FA',
     activate: 'Activate', deactivate: 'Deactivate', resetPassword: 'Reset password', newPassword: 'New password', setRoles: 'Assign roles',
     skills: 'Skills', rolesSaved: 'Roles updated', passwordReset: 'Password reset', language: 'Language',

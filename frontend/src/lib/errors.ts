@@ -24,6 +24,18 @@ export function errorMessage(err: unknown): string {
 
 const camel = (k: string) => k.replace(/^\$\./, '').split('.').map((p) => p.charAt(0).toLowerCase() + p.slice(1)).join('.');
 
+/** RFC7807 `errors` as `{field: message}` with camelCased keys (for forms not built on react-hook-form). */
+export function serverFieldErrors(err: unknown, fields?: readonly string[]): Record<string, string> {
+  if (!(err instanceof ApiError) || !err.errors) return {};
+  const out: Record<string, string> = {};
+  for (const [key, messages] of Object.entries(err.errors)) {
+    const name = camel(key);
+    if (fields && !fields.includes(name)) continue;
+    out[name] = messages.join(' ');
+  }
+  return out;
+}
+
 /** Pushes RFC7807 `errors` into react-hook-form fields. Returns true when at least one field was matched. */
 export function applyFieldErrors<T extends FieldValues>(err: unknown, setError: UseFormSetError<T>, fields?: readonly string[]): boolean {
   if (!(err instanceof ApiError) || !err.errors) return false;
