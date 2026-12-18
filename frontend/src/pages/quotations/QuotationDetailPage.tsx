@@ -21,6 +21,7 @@ import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { QuotationSendEmailDialog, QuotationTrackingCard, SHAREABLE_QUOTATION_STATUSES } from '@/components/salesDocs/QuotationShare';
+import { PackageLineTag } from '@/components/products/PackageLine';
 
 type Action = 'submit' | 'approve' | 'reject' | 'send' | 'accept' | 'decline' | 'new-version';
 
@@ -76,7 +77,7 @@ export default function QuotationDetailPage() {
                 <Card title={t('quotations.items')} bodyClassName="p-0">
                   <DataTable<QuotationItem> rows={x.items} rowKey={(r, i) => r.id ?? i} columns={[
                     { key: 'lineNumber', header: '#', render: (r) => r.lineNumber },
-                    { key: 'description', header: t('quotations.description'), render: (r) => <div><div className="font-medium">{r.description}</div><div className="text-xs text-slate-500">{label('itemType', r.itemType)}{r.phase ? ` · ${r.phase}` : ''}</div></div> },
+                    { key: 'description', header: t('quotations.description'), render: (r) => <div><div className="font-medium">{r.description}</div><div className="text-xs text-slate-500">{label('itemType', r.itemType)}{r.phase ? ` · ${r.phase}` : ''}</div><PackageLineTag item={r} /></div> },
                     { key: 'quantity', header: t('quotations.quantity'), align: 'right', render: (r) => `${r.quantity} ${r.unit}` },
                     { key: 'unitPrice', header: t('quotations.unitPrice'), align: 'right', render: (r) => formatMoney(r.unitPrice, x.currency) },
                     { key: 'discountPercent', header: t('quotations.discount'), align: 'right' },

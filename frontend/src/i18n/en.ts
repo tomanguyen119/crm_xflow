@@ -34,6 +34,9 @@ const en: Dict<typeof vi> = {
     boundaryTitle: 'This page could not be displayed', boundaryText: 'Something went wrong while showing this content. Your data is not affected. Reload the page or go back to the home page; if it keeps happening, please tell your administrator.',
     boundaryDetails: 'Technical details', reload: 'Reload page',
     codes: {
+      reply_wait_not_waiting: 'This recipient is no longer waiting for a reply (replied, timed out or the workflow stopped).',
+      package_in_use: 'The package is used by quotations or contracts and cannot be deleted; stop selling it instead.',
+      package_product_inactive: 'The product of this package is inactive; activate the product first.',
       quotation_not_shareable: 'Only approved, sent or accepted quotations can be shared.',
       public_base_url_missing: 'The public base URL is not configured (Messaging:PublicBaseUrl or the email channel settings), so no quotation link can be created.',
       esign_request_open: 'This contract already has an e-signature request in progress.',
@@ -318,7 +321,7 @@ const en: Dict<typeof vi> = {
     language: { vi: 'Tiếng Việt', en: 'English' },
     nodeType: {
       condition: 'Condition', delay: 'Delay', send_email: 'Send email', send_zalo: 'Send Zalo', send_sms: 'Send SMS', create_task: 'Create task',
-      assign_owner: 'Assign owner', notify: 'Internal notification', update_field: 'Update field', webhook: 'Call webhook', ai_generate: 'AI generate', end: 'End', create_quotation: 'Create draft quotation', create_contract: 'Create draft contract', create_project_task: 'Create project task', create_ticket: 'Create support ticket', create_reminder: 'Create reminder', run_ai_agent: 'Run AI agent',
+      assign_owner: 'Assign owner', notify: 'Internal notification', update_field: 'Update field', webhook: 'Call webhook', ai_generate: 'AI generate', end: 'End', create_quotation: 'Create draft quotation', create_contract: 'Create draft contract', create_project_task: 'Create project task', create_ticket: 'Create support ticket', create_reminder: 'Create reminder', run_ai_agent: 'Run AI agent', wait_for_reply: 'Wait for reply', branch_field: 'Branch on field', update_opportunity: 'Update opportunity', convert_lead: 'Convert lead',
     },
     report: {
       'sales-by-owner': 'Sales by owner', 'sales-by-product': 'Sales by product', 'revenue-by-month': 'Revenue by month',
@@ -1686,6 +1689,49 @@ const en: Dict<typeof vi> = {
     origin: { EVENT: 'Event', TEST: 'Test run', RERUN: 'Re-run' },
     results: { title: 'Created records', rerunOf: 'Re-run of execution', reruns: 'Re-runs' },
     resultType: { QUOTATION: 'Quotation', CONTRACT: 'Contract', PROJECT_TASK: 'Project task', TICKET: 'Ticket', REMINDER: 'Reminder', AI_CONVERSATION: 'AI conversation', AI_ACTION: 'AI action proposal' },
+  },
+  campaignX: {
+    node: {
+      waitDays: 'Node "{{id}}": wait days must be a whole number from 0 to {{max}}', waitHours: 'Node "{{id}}": extra hours must be 0 to 23',
+      waitRequired: 'Node "{{id}}": set how long to wait (days or hours greater than 0)', channel: 'Node "{{id}}": reply channel must be Any, Email, Zalo or SMS',
+      needsRecipient: 'Node "{{id}}": the trigger has no lead, contact or customer to act on',
+      branchField: 'Node "{{id}}": choose the field to branch on (lead score, grade, status, priority or tag)', branchOp: 'Node "{{id}}": operator must be one of {{ops}}',
+      score: 'Node "{{id}}": lead score must be a whole number from 0 to 100', branchValue: 'Node "{{id}}": the value does not fit the chosen field',
+      openStage: 'Node "{{id}}": choose an open stage (Won / Lost are closed by a person)', estimatedValue: 'Node "{{id}}": estimated value must be a non-negative number',
+      nameTooLong: 'Node "{{id}}": opportunity name is limited to 300 characters', needsLead: 'Node "{{id}}": converting a lead needs a lead or campaign trigger',
+    },
+    outcome: {
+      WAITING: 'Waiting', REPLIED: 'Replied', TIMED_OUT: 'No reply in time', NO_RECIPIENT: 'No recipient', TRUE: 'True', FALSE: 'False',
+      CREATED: 'Opportunity created', MOVED: 'Stage moved', UNCHANGED: 'Unchanged', NO_CUSTOMER: 'No customer yet', NO_OPPORTUNITY: 'No opportunity',
+      CONVERTED: 'Converted', ALREADY_CONVERTED: 'Already converted', NOT_CONVERTIBLE: 'Not convertible', NO_LEAD: 'No lead', TEST_RUN: 'Test run',
+    },
+    stats: {
+      title: 'Per-step statistics', includeTestRuns: 'Include test runs', empty: 'The workflow has not run in this period.',
+      node: 'Step', executions: 'Executions', visits: 'Visits', steps: 'Step results', outcomes: 'Outcomes per recipient', waitingNow: 'Waiting for a reply',
+      recipientsOf: 'Recipients at step {{node}}', outcome: 'Outcome', noRecipients: 'No matching recipients.', recipient: 'Recipient',
+      testRun: 'Test run', detail: 'Detail', deadline: 'Waits until {{at}}', execution: 'Execution',
+      markReplied: 'Mark as replied', markRepliedTitle: 'Mark {{name}} as replied', markRepliedNote: 'Note (optional)',
+      markRepliedHint: 'Use this when the customer answered on a channel the system does not capture (phone call, meeting…). The workflow continues on the "replied" branch.',
+      markedReplied: 'Reply recorded; the workflow continues in a moment',
+    },
+    packages: {
+      title: 'Product packages / editions', hint: 'A package is a set of modules with a user tier, a list price and a maintenance rate. Changing its content creates a new version; existing quotations and contracts keep theirs.',
+      empty: 'This product has no packages yet.', add: 'Add package', edit: 'Edit package', edition: 'Edition', editionHint: 'E.g. Basic, Standard, Enterprise',
+      minUsers: 'Users from', maxUsers: 'Users up to', maxUsersHint: 'Leave empty for no limit', currency: 'Currency', listPrice: 'List price',
+      maintenancePercent: 'Maintenance rate (%/year)', maintenanceHint: "Leave empty to use the product's default rate", maintenanceShort: 'Maintenance',
+      modules: 'Modules', noModules: 'The product has no active modules.', changeNote: 'Change note',
+      newVersionHint: 'The package content changed: saving creates version v{{version}}.', sameVersionHint: 'Only name / description changed: the current version is kept.',
+      versionsTitle: 'Version history of package {{code}}', version: 'Version', current: 'Current', tierCol: 'User tier', savedAt: 'Saved',
+      inUse: 'In use', versions: 'Version history', activate: 'Activate', deactivate: 'Stop selling',
+      deleteConfirm: 'Delete package {{code}}? It is not used by any quotation or contract.',
+      pick: 'Product package', noPackage: '— No package —', unavailable: 'Package #{{id}} (no longer sold)', partOf: 'part of package {{name}}', lineTag: 'Package {{code}} v{{version}}', unit: 'Package',
+      tier: { range: '{{min}}–{{max}} users', from: 'from {{min}} users', upTo: 'up to {{max}} users', unlimited: 'unlimited users' },
+      errors: {
+        code: 'Code may only contain letters, digits, "-", "_", "." (max 50 characters)', users: 'User count must be a whole number from 1 to 1,000,000',
+        tier: '"Users up to" must be greater than or equal to "Users from"', price: 'List price must be a non-negative number with at most 2 decimals',
+        currency: 'Currency is a 3-letter code (e.g. VND)', maintenance: 'Maintenance rate must be between 0 and 100', modules: 'Select at least one module', tooManyModules: 'At most 200 modules',
+      },
+    },
   },
   comingSoon: { title: 'Coming soon', text: 'This feature will be available in an upcoming release.' },
 };

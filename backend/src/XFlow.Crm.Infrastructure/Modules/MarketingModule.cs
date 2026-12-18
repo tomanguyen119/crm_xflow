@@ -23,6 +23,7 @@ public static class MarketingModule
         services.AddScoped<CampaignService>();
         services.AddScoped<CampaignSender>();
         services.AddScoped<CampaignTrackingService>();
+        services.AddScoped<MessageReplyService>();
         services.AddActorOverride();
         if (configuration.GetValue("Workers:Enabled", true))
             services.AddHostedService<CampaignSendWorker>();

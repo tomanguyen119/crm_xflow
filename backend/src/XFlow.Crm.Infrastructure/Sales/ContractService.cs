@@ -184,9 +184,11 @@ LEFT JOIN sec.Users u ON u.Id = c.OwnerUserId";
             ?? throw new NotFoundException("Contract", id);
         c.Items = (await conn.QueryAsync<SalesItemDto>(new CommandDefinition(@"
 SELECT i.Id, i.LineNumber, i.ProductId, pr.Code AS ProductCode, pr.Name AS ProductName, i.ModuleId, m.Name AS ModuleName, i.ItemType, i.Description,
-       i.Phase, i.Quantity, i.Unit, i.UnitPrice, i.DiscountPercent, i.VatPercent, i.LineSubTotal, i.LineDiscount, i.LineVat, i.LineTotal
+       i.Phase, i.Quantity, i.Unit, i.UnitPrice, i.DiscountPercent, i.VatPercent, i.LineSubTotal, i.LineDiscount, i.LineVat, i.LineTotal,
+       i.PackageVersionId, pv.PackageId, pk.Code AS PackageCode, pk.Name AS PackageName, pv.VersionNo AS PackageVersionNo, i.ParentItemId
 FROM sales.ContractItems i LEFT JOIN crm.Products pr ON pr.Id = i.ProductId LEFT JOIN crm.ProductModules m ON m.Id = i.ModuleId
-WHERE i.ContractId=@id ORDER BY i.LineNumber", new { id }, tx, cancellationToken: ct))).ToList();
+LEFT JOIN crm.ProductPackageVersions pv ON pv.Id = i.PackageVersionId LEFT JOIN crm.ProductPackages pk ON pk.Id = pv.PackageId
+WHERE i.ContractId=@id ORDER BY i.LineNumber, CASE WHEN i.ParentItemId IS NULL THEN 0 ELSE 1 END, i.Id", new { id }, tx, cancellationToken: ct))).ToList();
         c.PaymentSchedules = (await LoadSchedulesAsync(conn, tx, id, ct)).ToList();
         return c;
     }
@@ -292,10 +294,11 @@ VALUES (@ContractNumber, @contractType, @parent, @CustomerId, @OpportunityId, @q
             }, tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(@"
 INSERT INTO sales.ContractItems (ContractId, LineNumber, ProductId, ModuleId, ItemType, Description, Phase, Quantity, Unit, UnitPrice,
-  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal)
+  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal, PackageVersionId)
 SELECT @id, LineNumber, ProductId, ModuleId, ItemType, Description, Phase, Quantity, Unit, UnitPrice,
-  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal
+  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal, PackageVersionId
 FROM sales.QuotationItems WHERE QuotationId=@qid", new { id, qid = q.Id }, tx, cancellationToken: ct));
+        await ProductPackageService.ExpandContractPackagesAsync(conn, tx, id, ct); // package licence → module lines (price stays on the package line)
         await WriteScheduleAsync(conn, tx, id, q.TotalAmount, q.Currency, r.Installments!, ct);
         await _audit.WriteAsync(conn, tx, "CONTRACT_CREATED", SalesEntityTypes.Contract, id, null, r, ct);
         var dto = await LoadAsync(conn, tx, id, false, ct);

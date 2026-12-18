@@ -46,7 +46,7 @@ public static class NodeTypes
         AiGenerate = "ai_generate", End = "end";
 
     public static readonly string[] All = new[] { Condition, Delay, SendEmail, SendZalo, SendSms, CreateTask, AssignOwner, Notify, UpdateField, Webhook, AiGenerate, End }
-        .Concat(ExtNodeTypes.All).ToArray();
+        .Concat(ExtNodeTypes.All).Concat(CampaignNodeTypes.All).ToArray();
 }
 
 public static class WorkflowValidator

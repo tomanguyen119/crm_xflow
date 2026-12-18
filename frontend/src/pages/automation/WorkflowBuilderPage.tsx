@@ -27,6 +27,8 @@ import { definitionText, defaultTriggerSettings, hasTriggerSettings, normalizeTr
 import { TriggerSettingsEditor } from '@/components/automation/TriggerSettingsEditor';
 import { WorkflowVersionsPanel } from '@/components/automation/WorkflowVersionsPanel';
 import { TestRunDialog, type Workflow } from './WorkflowsPage';
+import { defaultConfig, hasElsePort } from '@/lib/campaignNodes';
+import { NodeStatsPanel } from '@/components/automation/NodeStatsPanel';
 
 /** `automation/meta`: triggerEvents are objects {code,label,entityType,contextRoots} (see normalizeTriggerEvents). */
 interface Meta { triggerEvents?: unknown; nodeTypes?: { type: string; configSchema?: unknown }[] }
@@ -71,7 +73,7 @@ function WfNodeView({ id, data, selected }: NodeProps<FlowNode>) {
       {!isEnd && (
         <>
           <Handle type="source" id="next" position={Position.Bottom} className="!h-2.5 !w-2.5 !bg-brand-600" title={t('automation.nextPort')} />
-          {data.type === 'condition' && <Handle type="source" id="else" position={Position.Right} className="!h-2.5 !w-2.5 !bg-amber-500" title={t('automation.elsePort')} />}
+          {hasElsePort(data.type) && <Handle type="source" id="else" position={Position.Right} className="!h-2.5 !w-2.5 !bg-amber-500" title={t('automation.elsePort')} />}
         </>
       )}
     </div>
@@ -177,7 +179,7 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
     while (nodes.some((n) => n.id === `${base}${i}`)) i++;
     const id = `${base}${i}`;
     const pos = position ?? { x: 80 + (nodes.length % 4) * 240, y: 60 + Math.floor(nodes.length / 4) * 140 };
-    setNodes((ns) => [...ns, { id, type: 'wf', position: pos, data: { type, config: {}, isStart: false, hasError: false } }]);
+    setNodes((ns) => [...ns, { id, type: 'wf', position: pos, data: { type, config: defaultConfig(type), isStart: false, hasError: false } }]);
     if (!start) setStart(id);
     setSelectedId(id);
   };
@@ -302,6 +304,7 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
         </Card>
       </div>
       {workflow && <p className="mt-3 text-xs text-slate-500"><Link className="text-brand-700 hover:underline" to={`/automation/executions?workflowId=${workflow.id}`}>{t('automation.executions')}</Link></p>}
+      {workflow && <NodeStatsPanel workflowId={workflow.id} />}
       {workflow && <WorkflowVersionsPanel workflow={workflow} />}
       {workflow && <TestRunDialog open={testing} onClose={() => setTesting(false)} workflowId={workflow.id} />}
     </div>

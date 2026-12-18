@@ -242,6 +242,33 @@ Dùng cho những gì xảy ra **sau** khi đăng ký: kích hoạt dùng thử,
 `status`: `processed` (đã ghi hoạt động vào lead và kích hoạt automation `website.event_received`), `ignored` (loại sự kiện chưa hỗ trợ).
 `duplicate: true` khi `eventId` đã nhận trước đó. Lỗi và retry như mục 5–6.
 
+## 8b. Phản hồi của khách (`POST /api/integration/v1/message-replies`)
+
+Dành cho cổng nhận thư, Zalo OA relay hoặc bộ chuyển tiếp SMS chiều về: báo cho CRM khi khách **trả lời** email / Zalo / SMS. Phản hồi được lưu
+vào lịch sử hoạt động của lead/khách hàng, gắn với chiến dịch đã gửi (nếu tìm được) và đánh thức các quy trình đang ở bước "Chờ phản hồi".
+Xác thực và chữ ký như mục 3.
+
+```json
+{ "channel": "EMAIL", "from": "binh@abc.com.vn", "messageId": "<CAF=abc@mail.gmail.com>", "inReplyTo": "STUB-EMAIL-123",
+  "receivedAt": "2026-12-18T10:02:11+07:00", "subject": "Re: Demo HrOnline", "text": "Chúng tôi muốn hẹn lịch demo." }
+```
+
+| Trường | Quy tắc |
+|---|---|
+| `channel` | Bắt buộc: `EMAIL`, `ZALO` hoặc `SMS` |
+| `from` | Bắt buộc: email người gửi (EMAIL) hoặc số điện thoại Việt Nam (ZALO/SMS) |
+| `messageId` | Khuyến nghị, 1–200 ký tự ASCII; CRM chống trùng theo (ứng dụng, `messageId`) |
+| `inReplyTo` | Tùy chọn: mã tin nhắn nhà cung cấp của tin CRM đã gửi (để gắn đúng chiến dịch) |
+| `receivedAt` | Tùy chọn, ISO-8601, không ở tương lai, không quá 1 năm |
+| `subject`, `text` | Tùy chọn; `subject` ≤ 300 ký tự, CRM chỉ lưu 1000 ký tự đầu của `text` |
+
+Phản hồi **201** (mới) hoặc **200** (trùng `messageId`):
+
+```json
+{ "replyId": 57, "duplicate": false, "channel": "EMAIL", "sender": "binh@abc.com.vn", "leadId": 1290, "contactId": null, "customerId": null,
+  "campaignId": 12, "wokenExecutions": 1 }
+```
+
 ## 9. Đồng bộ ngược CRM → website (callback)
 
 Khi admin bật **SyncEnabled** và nhập **callback URL** (`https://`), CRM gửi `POST` tới URL đó mỗi khi trạng thái của lead do website đó gửi thay đổi.
