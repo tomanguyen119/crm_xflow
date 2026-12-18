@@ -96,7 +96,7 @@ public static class PaymentMethods
 
 public static class PaymentSources
 {
-    public const string Manual = "MANUAL", BankWebhook = "BANK_WEBHOOK", Gateway = "GATEWAY";
+    public const string Manual = "MANUAL", BankWebhook = "BANK_WEBHOOK", BankImport = "BANK_IMPORT", Gateway = "GATEWAY";
 }
 
 public static class BankTransactionStatuses

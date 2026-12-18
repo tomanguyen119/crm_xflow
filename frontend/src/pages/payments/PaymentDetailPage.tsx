@@ -13,6 +13,8 @@ import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
 import { QueryView } from '@/components/ui/states';
+import { FilesPanel } from '@/components/shared/FilesPanel';
+import { PaymentProofsPanel } from '@/components/salesDocs/PaymentProofsPanel';
 import { RefundDialog } from './RefundDialog';
 import { RefundsTable } from './RefundsTable';
 
@@ -57,6 +59,10 @@ export default function PaymentDetailPage() {
           <Card title={t('refunds.title')} bodyClassName="p-0">
             <RefundsTable rows={p.refunds ?? []} empty={<div className="py-6 text-center text-sm text-slate-500">{t('refunds.noneForPayment')}</div>} />
           </Card>
+          <div className="mt-4 space-y-4">
+            <PaymentProofsPanel paymentId={p.id} />
+            <FilesPanel entityType="PAYMENT" entityId={p.id} canUpload={can(P.PaymentsRecord)} />
+          </div>
           {refunding && <RefundDialog paymentId={p.id} onClose={() => setRefunding(false)} />}
         </div>
       )}

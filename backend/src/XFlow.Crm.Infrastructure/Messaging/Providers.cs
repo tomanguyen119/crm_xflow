@@ -35,7 +35,10 @@ public sealed class SmtpEmailProvider : IEmailProvider
         if (!string.IsNullOrWhiteSpace(s["replyTo"])) msg.ReplyTo.Add(MailboxAddress.Parse(s["replyTo"]!));
         msg.Subject = email.Subject;
         foreach (var h in email.Headers) msg.Headers.Add(h.Key, h.Value);
-        msg.Body = new BodyBuilder { HtmlBody = email.HtmlBody, TextBody = HtmlToText(email.HtmlBody) }.ToMessageBody();
+        var builder = new BodyBuilder { HtmlBody = email.HtmlBody, TextBody = HtmlToText(email.HtmlBody) };
+        foreach (var a in email.Attachments ?? Array.Empty<EmailAttachment>())
+            builder.Attachments.Add(a.FileName, a.Content, ContentType.Parse(a.ContentType));
+        msg.Body = builder.ToMessageBody();
 
         var security = (s["security"] ?? "AUTO") switch
         {

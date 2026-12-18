@@ -188,9 +188,20 @@ WHERE IsDeleted = 0 AND QuotationGroupId = @g ORDER BY VersionNo", new { g = q.Q
         return q;
     }
 
-    public async Task<QuotationDto> LoadAsync(IDbConnection conn, IDbTransaction? tx, long id, bool forUpdate, CancellationToken ct)
+    public Task<QuotationDto> LoadAsync(IDbConnection conn, IDbTransaction? tx, long id, bool forUpdate, CancellationToken ct)
     {
         var (scope, p) = DataScopeFilter.For(_user, "q.OwnerUserId");
+        return LoadCoreAsync(conn, tx, id, forUpdate, scope, p, ct);
+    }
+
+    /// <summary>Loads a quotation (with items) WITHOUT data scope: only for callers that authorised the access otherwise
+    /// (the signed public quotation link).</summary>
+    internal static Task<QuotationDto> LoadUnscopedAsync(IDbConnection conn, IDbTransaction? tx, long id, bool forUpdate, CancellationToken ct) =>
+        LoadCoreAsync(conn, tx, id, forUpdate, "1=1", new DynamicParameters(), ct);
+
+    private static async Task<QuotationDto> LoadCoreAsync(IDbConnection conn, IDbTransaction? tx, long id, bool forUpdate, string scope, DynamicParameters p,
+        CancellationToken ct)
+    {
         p.Add("id", id);
         if (forUpdate)
             await conn.ExecuteAsync(new CommandDefinition("SELECT Id FROM sales.Quotations WITH (UPDLOCK, ROWLOCK) WHERE Id=@id", new { id }, tx, cancellationToken: ct));

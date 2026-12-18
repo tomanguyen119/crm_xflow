@@ -69,8 +69,8 @@ public sealed class PaymentsController : ControllerBase
     // ---- bank transfers received through the bank webhook (manual review of unmatched ones) ----
     [HttpGet("bank-transactions"), HasPermission(Permissions.PaymentsView)]
     public Task<PagedResult<BankTransactionDto>> BankTransactions([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20,
-        [FromQuery] string? search = null, CancellationToken ct = default) =>
-        _svc.ListBankTransactionsAsync(status, new PageRequest(page, pageSize, search), ct);
+        [FromQuery] string? search = null, [FromQuery] string? source = null, CancellationToken ct = default) =>
+        _svc.ListBankTransactionsAsync(status, new PageRequest(page, pageSize, search), ct, source);
 
     [HttpPost("bank-transactions/{id:long}/match"), HasPermission(Permissions.PaymentsRecord)]
     public Task<PaymentDto> MatchBankTransaction(long id, [FromBody] MatchBankTransactionRequest body, CancellationToken ct) =>

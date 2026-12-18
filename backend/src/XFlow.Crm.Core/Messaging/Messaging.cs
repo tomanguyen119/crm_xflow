@@ -135,7 +135,11 @@ public sealed class ProviderRejectedException : Exception
 
 public sealed record ProviderSendResult(string Provider, string? ProviderMessageId, decimal? Cost = null);
 
-public sealed record EmailEnvelope(string To, string? ToName, string Subject, string HtmlBody, IReadOnlyDictionary<string, string> Headers);
+/// <summary>File attached to an outbound email (e.g. the quotation PDF).</summary>
+public sealed record EmailAttachment(string FileName, string ContentType, byte[] Content);
+
+public sealed record EmailEnvelope(string To, string? ToName, string Subject, string HtmlBody, IReadOnlyDictionary<string, string> Headers,
+    IReadOnlyList<EmailAttachment>? Attachments = null);
 
 public interface IEmailProvider
 {
@@ -168,8 +172,9 @@ public interface IEmailBodyTransformer
     Task<string> TransformAsync(string htmlBody, string? unsubscribeUrl, CancellationToken ct);
 }
 
-/// <summary>Options beyond <see cref="IMessageService"/>: test-run mode renders and logs without sending; optional EMAIL body transformer.</summary>
-public sealed record SendOptions(bool DryRun = false, IEmailBodyTransformer? EmailBodyTransformer = null);
+/// <summary>Options beyond <see cref="IMessageService"/>: test-run mode renders and logs without sending; optional EMAIL body transformer;
+/// optional EMAIL attachments (ignored for other channels).</summary>
+public sealed record SendOptions(bool DryRun = false, IEmailBodyTransformer? EmailBodyTransformer = null, IReadOnlyList<EmailAttachment>? Attachments = null);
 
 public interface IMessageDispatcher : IMessageService
 {

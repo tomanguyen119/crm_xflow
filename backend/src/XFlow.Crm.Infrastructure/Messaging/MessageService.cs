@@ -201,7 +201,7 @@ WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','D
         // hand to provider (outside the transaction)
         try
         {
-            var r = await DeliverAsync(m.Channel, template, log, unsubscribeUrl, logId, ct);
+            var r = await DeliverAsync(m.Channel, template, log, unsubscribeUrl, logId, options.Attachments, ct);
             await UpdateLogAsync(conn, logId, DeliveryStatuses.Sent, null, null, r.Provider, r.ProviderMessageId, r.Cost, ct);
             return new SendResult(logId, DeliveryStatuses.Sent, null, null);
         }
@@ -219,7 +219,8 @@ WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','D
         }
     }
 
-    private async Task<ProviderSendResult> DeliverAsync(string channel, MessageTemplateRow t, LogRow log, string? unsubscribeUrl, long logId, CancellationToken ct)
+    private async Task<ProviderSendResult> DeliverAsync(string channel, MessageTemplateRow t, LogRow log, string? unsubscribeUrl, long logId,
+        IReadOnlyList<EmailAttachment>? attachments, CancellationToken ct)
     {
         switch (channel)
         {
@@ -230,7 +231,7 @@ WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','D
                     headers["List-Unsubscribe"] = $"<{unsubscribeUrl}>";
                     headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click";
                 }
-                return await _email.SendAsync(new EmailEnvelope(log.Recipient, null, log.Subject ?? t.Name, log.Body!, headers), ct);
+                return await _email.SendAsync(new EmailEnvelope(log.Recipient, null, log.Subject ?? t.Name, log.Body!, headers, attachments), ct);
             case Channels.Zalo:
                 var data = JsonSerializer.Deserialize<Dictionary<string, string>>(log.Body!)!;
                 return await _zalo.SendAsync(new ZaloEnvelope(log.Recipient, t.ProviderTemplateId!, data, $"xflow-{logId}"), ct);

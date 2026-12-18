@@ -23,6 +23,9 @@ import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { RecordPaymentDialog } from '@/pages/payments/RecordPaymentDialog';
+import { ContractAppendicesPanel } from '@/components/salesDocs/ContractAppendicesPanel';
+import { ContractESignPanel } from '@/components/salesDocs/ContractESignPanel';
+import { PaymentProofsPanel } from '@/components/salesDocs/PaymentProofsPanel';
 import { InstallmentEditor, installmentsValid, type Installment } from './InstallmentEditor';
 import { ContractSupportPackageCard } from '@/pages/support/sla/SupportSlaComponents';
 
@@ -205,6 +208,9 @@ export default function ContractDetailPage() {
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },
               { key: 'payments', label: t('contracts.payments'), count: c.payments?.length },
+              { key: 'appendices', label: t('salesDocs.appendix.tab') },
+              { key: 'esign', label: t('salesDocs.esign.tab') },
+              ...(can(P.PaymentsView) ? [{ key: 'proofs', label: t('salesDocs.proof.tab') }] : []),
               ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
@@ -237,6 +243,9 @@ export default function ContractDetailPage() {
                 ]} />
               </Card>
             )}
+            {tab === 'appendices' && <ContractAppendicesPanel contract={c} />}
+            {tab === 'esign' && <ContractESignPanel contract={c} />}
+            {tab === 'proofs' && <PaymentProofsPanel contractId={c.id} />}
             {tab === 'activities' && <ActivityTimeline entityType="CONTRACT" entityId={c.id} customerId={c.customerId} />}
             {tab === 'files' && <FilesPanel entityType="CONTRACT" entityId={c.id} canUpload={can(P.ContractsUpdate)} />}
             <ConfirmDialog open={dialog === 'submit' || dialog === 'approve'} onClose={close} loading={act.isPending} message={dialog === 'approve' ? `${t('contracts.approve')}?` : `${t('contracts.submit')}?`} onConfirm={() => (dialog === 'submit' || dialog === 'approve') && act.mutate(dialog)} />

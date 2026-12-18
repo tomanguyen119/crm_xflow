@@ -34,6 +34,7 @@ import { KbArticleView, KbList, TicketSla } from '@/pages/support/SupportPages';
 import { TicketFormDialog } from '@/pages/support/TicketForm';
 import { PortalAgreedDeadlineCard } from '@/pages/support/sla/SupportSlaComponents';
 import { PortalMilestonesCard, PortalProjectProgressLine, usePortalProjectOverview } from '@/components/portal/PortalProjectOverview';
+import { PortalPaymentProofDialog, PortalPaymentProofsCard, type ProofReceivable } from '@/components/salesDocs/PortalPaymentProof';
 
 function Stat({ icon: Icon, label, value, tone = 'brand', to }: { icon: typeof Wallet; label: string; value: ReactNode; tone?: 'brand' | 'warning' | 'accent'; to?: string }) {
   const body = (
@@ -49,6 +50,7 @@ export function PortalDashboardPage() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['portal', 'dashboard'], queryFn: () => api.get<PortalDashboard>('portal/dashboard') });
   const overview = usePortalProjectOverview();
+  const [proofFor, setProofFor] = useState<ProofReceivable | null>(null);
   if (q.isLoading) return <LoadingState />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const d = q.data;
@@ -112,8 +114,11 @@ export function PortalDashboardPage() {
             { key: 'installment', header: t('portal.installment'), render: (r) => <div><div>{r.installmentName}</div><div className="text-xs text-slate-500">{r.contractCode}</div></div> },
             { key: 'dueDate', header: t('projects.due'), render: (r) => <span className={clsx(r.isOverdue && 'font-semibold text-red-600')}>{formatDate(r.dueDate)}</span> },
             { key: 'remainingAmount', header: t('portal.remaining'), align: 'right', render: (r) => formatMoney(r.remainingAmount) },
+            { key: 'proof', header: '', render: (r) => <Button size="sm" variant="ghost" onClick={() => setProofFor(r)}>{t('salesDocs.proof.portalSend')}</Button> },
           ]} />
         </Card>
+        <PortalPaymentProofsCard className="xl:col-span-3" />
+        <PortalPaymentProofDialog receivable={proofFor} onClose={() => setProofFor(null)} />
       </div>
     </div>
   );
