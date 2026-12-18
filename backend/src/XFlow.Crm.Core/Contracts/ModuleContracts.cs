@@ -91,6 +91,19 @@ public interface INotificationWriter
         string? link = null, string? entityType = null, long? entityId = null, CancellationToken ct = default);
 }
 
+// ---------------- Public holidays (Identity) → SLA deadlines (Delivery/Support) -------------
+/// <summary>One change of the holiday calendar (a calendar version, core.HolidayChanges). Dates are Vietnamese calendar days.</summary>
+public sealed record HolidayCalendarChange(long ChangeId, DateOnly? AddedDate, DateOnly? RemovedDate, IReadOnlyCollection<DateOnly> HolidaysAfter);
+
+/// <summary>Result of applying a holiday change to open SLA deadlines. Deferred = too many tickets: queued as sla.recalculation_requested.</summary>
+public sealed record SlaRecalculationOutcome(int TicketsRecalculated, bool Deferred);
+
+/// <summary>Recomputes open SLA deadlines after a holiday change, inside the transaction that changed the holiday.</summary>
+public interface ISlaHolidayRecalculator
+{
+    Task<SlaRecalculationOutcome> OnHolidayChangedAsync(IDbConnection conn, IDbTransaction tx, HolidayCalendarChange change, CancellationToken ct = default);
+}
+
 // ---------------- Messaging (Automation/Messaging module) -------------
 // SubjectOverride (EMAIL only): replaces the template subject, rendered with the same placeholders (used by campaign A/B subjects).
 public sealed record OutboundMessage(string Channel, string Purpose, string Recipient, string TemplateCode, string Language,

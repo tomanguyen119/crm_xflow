@@ -28,12 +28,15 @@ public sealed class SlaCalculator
     private bool IsBusinessDay(DateTime local) =>
         local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.IsHoliday(DateOnly.FromDateTime(local));
 
-    public DateTime AddMinutes(DateTime startUtc, int minutes, bool businessHoursOnly)
+    public DateTime AddMinutes(DateTime startUtc, int minutes, bool businessHoursOnly) => AddMinutesExact(startUtc, minutes, businessHoursOnly);
+
+    /// <summary>Like <see cref="AddMinutes"/> with fractional minutes (used to move a deadline without losing seconds).</summary>
+    public DateTime AddMinutesExact(DateTime startUtc, double minutes, bool businessHoursOnly)
     {
         if (minutes < 0) throw new ArgumentOutOfRangeException(nameof(minutes));
         if (!businessHoursOnly) return startUtc.AddMinutes(minutes);
         var local = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(startUtc, DateTimeKind.Utc), _tz);
-        var remaining = (double)minutes;
+        var remaining = minutes;
         while (true)
         {
             if (!IsBusinessDay(local) || local.TimeOfDay >= _close) { local = local.Date.AddDays(1).Add(_open); continue; }
@@ -54,6 +57,14 @@ public sealed class SlaCalculator
     {
         if (toUtc <= fromUtc) return 0;
         if (!businessHoursOnly) return (int)(toUtc - fromUtc).TotalMinutes;
+        return (int)Math.Floor(ElapsedMinutesExact(fromUtc, toUtc, true));
+    }
+
+    /// <summary>Elapsed SLA minutes with the fractional part.</summary>
+    public double ElapsedMinutesExact(DateTime fromUtc, DateTime toUtc, bool businessHoursOnly)
+    {
+        if (toUtc <= fromUtc) return 0;
+        if (!businessHoursOnly) return (toUtc - fromUtc).TotalMinutes;
         var a = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(fromUtc, DateTimeKind.Utc), _tz);
         var b = TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(toUtc, DateTimeKind.Utc), _tz);
         double total = 0;
@@ -65,7 +76,20 @@ public sealed class SlaCalculator
             if (day == b.Date && b < e) e = b;
             if (e > s) total += (e - s).TotalMinutes;
         }
-        return (int)Math.Floor(total);
+        return total;
+    }
+
+    /// <summary>
+    /// Moves a deadline that has not been reached yet from one holiday calendar to another, keeping the SLA time left at
+    /// <paramref name="nowUtc"/>: remaining = business time between now and the deadline counted with <paramref name="before"/>,
+    /// new deadline = now + remaining counted with <paramref name="after"/>. Time already consumed (and pauses) is untouched.
+    /// </summary>
+    public static DateTime MoveDeadline(SlaCalculator before, SlaCalculator after, DateTime nowUtc, DateTime deadlineUtc)
+    {
+        if (deadlineUtc <= nowUtc) return deadlineUtc;
+        var moved = after.AddMinutesExact(nowUtc, before.ElapsedMinutesExact(nowUtc, deadlineUtc, true), true);
+        // DATETIME2(3) storage: keep millisecond precision
+        return new DateTime((moved.Ticks + TimeSpan.TicksPerMillisecond / 2) / TimeSpan.TicksPerMillisecond * TimeSpan.TicksPerMillisecond, DateTimeKind.Utc);
     }
 }
 
@@ -74,6 +98,8 @@ public static class TicketStatuses
     public const string New = "NEW", Acknowledged = "ACKNOWLEDGED", Analyzing = "ANALYZING", WaitingCustomer = "WAITING_CUSTOMER",
         InProgress = "IN_PROGRESS", WaitingTest = "WAITING_TEST", Resolved = "RESOLVED", WaitingConfirmation = "WAITING_CONFIRMATION", Closed = "CLOSED";
     public static readonly string[] All = { New, Acknowledged, Analyzing, WaitingCustomer, InProgress, WaitingTest, Resolved, WaitingConfirmation, Closed };
+    /// <summary>States in which the resolution SLA clock does not run.</summary>
+    public static readonly string[] SlaStopped = { WaitingCustomer, Resolved, WaitingConfirmation, Closed };
 
     private static readonly Dictionary<string, string[]> Allowed = new()
     {

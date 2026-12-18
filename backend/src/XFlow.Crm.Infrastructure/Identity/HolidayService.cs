@@ -1,5 +1,7 @@
 using System.Data;
+using System.Text.Json;
 using Dapper;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
@@ -15,6 +17,13 @@ public sealed class HolidayDto
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
     public string? RowVersion { get; set; }
+    /// <summary>
+    /// Only in POST/PUT/DELETE responses: open tickets whose not-yet-reached SLA deadlines were moved by this change (0 on reads,
+    /// on a name-only edit, or when the work was queued).
+    /// </summary>
+    public int TicketsRecalculated { get; set; }
+    /// <summary>True when too many tickets were affected (or an earlier change is still applying): deadlines are moved shortly by the background worker.</summary>
+    public bool SlaRecalculationDeferred { get; set; }
 }
 
 public sealed record HolidayRequest(DateTime? Date, string? Name, string? RowVersion);
@@ -62,7 +71,11 @@ public sealed class HolidayCalendar : IHolidayCalendar
     }
 }
 
-/// <summary>Administration of public holidays (settings.manage). Changes apply to SLA deadlines and project dates computed afterwards.</summary>
+/// <summary>
+/// Administration of public holidays (settings.manage). Changes apply to project dates computed afterwards; open SLA deadlines that
+/// are still ahead are moved in the same transaction (or queued when many tickets are affected) by the Support module's
+/// <see cref="ISlaHolidayRecalculator"/>. Every date change is recorded as a calendar version in core.HolidayChanges.
+/// </summary>
 public sealed class HolidayService
 {
     private readonly IDbConnectionFactory _db;
@@ -70,9 +83,41 @@ public sealed class HolidayService
     private readonly ICurrentUser _user;
     private readonly IAuditWriter _audit;
     private readonly HolidayCalendar _calendar;
+    private readonly IServiceProvider _services;
 
-    public HolidayService(IDbConnectionFactory db, IClock clock, ICurrentUser user, IAuditWriter audit, HolidayCalendar calendar)
-    { _db = db; _clock = clock; _user = user; _audit = audit; _calendar = calendar; }
+    public HolidayService(IDbConnectionFactory db, IClock clock, ICurrentUser user, IAuditWriter audit, HolidayCalendar calendar, IServiceProvider services)
+    { _db = db; _clock = clock; _user = user; _audit = audit; _calendar = calendar; _services = services; }
+
+    /// <summary>Holiday changes are serialized so that each calendar version sees the complete list left by the previous one.</summary>
+    private static Task LockCalendarAsync(IDbConnection conn, IDbTransaction tx, CancellationToken ct) =>
+        conn.ExecuteAsync(new CommandDefinition(
+            "EXEC sp_getapplock @Resource='core.PublicHolidays', @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=30000",
+            transaction: tx, cancellationToken: ct));
+
+    /// <summary>Records the calendar version and moves open SLA deadlines (no-op when the date did not change).</summary>
+    private async Task<SlaRecalculationOutcome> OnDatesChangedAsync(IDbConnection conn, IDbTransaction tx, long holidayId, string changeType,
+        DateTime? added, DateTime? removed, CancellationToken ct)
+    {
+        if (added == removed) return new SlaRecalculationOutcome(0, false);
+        var after = (await conn.QueryAsync<DateTime>(new CommandDefinition("SELECT HolidayDate FROM core.PublicHolidays ORDER BY HolidayDate",
+            transaction: tx, cancellationToken: ct))).Select(d => DateOnly.FromDateTime(d)).ToList();
+        var changeId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
+INSERT INTO core.HolidayChanges (HolidayId, ChangeType, AddedDate, RemovedDate, HolidaysAfterJson, CreatedAt, CreatedBy)
+OUTPUT INSERTED.Id VALUES (@holidayId, @changeType, @added, @removed, @json, @now, @me)",
+            new { holidayId, changeType, added, removed, json = JsonSerializer.Serialize(after.Select(d => d.ToString("yyyy-MM-dd"))), now = _clock.UtcNow, me = _user.UserId },
+            tx, cancellationToken: ct));
+        var recalculator = _services.GetService<ISlaHolidayRecalculator>();
+        if (recalculator is null) return new SlaRecalculationOutcome(0, false);
+        return await recalculator.OnHolidayChangedAsync(conn, tx, new HolidayCalendarChange(changeId,
+            added is null ? null : DateOnly.FromDateTime(added.Value), removed is null ? null : DateOnly.FromDateTime(removed.Value), after), ct);
+    }
+
+    private static HolidayDto With(HolidayDto dto, SlaRecalculationOutcome o)
+    {
+        dto.TicketsRecalculated = o.TicketsRecalculated;
+        dto.SlaRecalculationDeferred = o.Deferred;
+        return dto;
+    }
 
     private const string Select = "SELECT Id, CAST(HolidayDate AS DATETIME2) AS Date, Name, CreatedAt, UpdatedAt, RowVersion AS RowVersionRaw FROM core.PublicHolidays";
 
@@ -132,15 +177,17 @@ public sealed class HolidayService
         var (date, name) = Validate(r);
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await LockCalendarAsync(conn, tx, ct);
         await EnsureDateFreeAsync(conn, tx, date, null, ct);
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(
             "INSERT INTO core.PublicHolidays (HolidayDate, Name, CreatedAt, CreatedBy) OUTPUT INSERTED.Id VALUES (@date, @name, @now, @me)",
             new { date, name, now = _clock.UtcNow, me = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "holiday.created", "HOLIDAY", id, null, new { date = date.ToString("yyyy-MM-dd"), name }, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "CREATED", date, null, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
-        return dto;
+        return With(dto, outcome);
     }
 
     public async Task<HolidayDto> UpdateAsync(long id, HolidayRequest r, CancellationToken ct = default)
@@ -149,6 +196,7 @@ public sealed class HolidayService
         var rv = IdentityRules.ParseRowVersion(r.RowVersion) ?? throw ValidationException.For("rowVersion", "rowVersion là bắt buộc / rowVersion is required.");
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await LockCalendarAsync(conn, tx, ct);
         var old = await GetAsync(conn, tx, id, ct);
         await EnsureDateFreeAsync(conn, tx, date, id, ct);
         var n = await conn.ExecuteAsync(new CommandDefinition(
@@ -157,20 +205,25 @@ public sealed class HolidayService
         if (n == 0) throw new ConflictException("Dữ liệu đã bị thay đổi bởi người khác / The record was modified by someone else.");
         await _audit.WriteAsync(conn, tx, "holiday.updated", "HOLIDAY", id, new { date = old.Date.ToString("yyyy-MM-dd"), old.Name },
             new { date = date.ToString("yyyy-MM-dd"), name }, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "UPDATED", date, old.Date.Date, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
-        return dto;
+        return With(dto, outcome);
     }
 
-    public async Task DeleteAsync(long id, CancellationToken ct = default)
+    /// <summary>Deletes the holiday and returns it as it was, with the SLA recalculation result.</summary>
+    public async Task<HolidayDto> DeleteAsync(long id, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await LockCalendarAsync(conn, tx, ct);
         var old = await GetAsync(conn, tx, id, ct);
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM core.PublicHolidays WHERE Id=@id", new { id }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "holiday.deleted", "HOLIDAY", id, new { date = old.Date.ToString("yyyy-MM-dd"), old.Name }, null, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "DELETED", null, old.Date.Date, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
+        return With(old, outcome);
     }
 }

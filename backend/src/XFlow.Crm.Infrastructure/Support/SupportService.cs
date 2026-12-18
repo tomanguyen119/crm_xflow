@@ -63,12 +63,13 @@ public sealed class SupportService
 
     private sealed record TicketRow(long Id, string Code, long CustomerId, long? ContractId, string? ProductLine, string TicketType, string Priority, string Status,
         long? AssigneeUserId, long? RequesterUserId, long? SlaPolicyId, DateTime CreatedAt, DateTime? FirstRespondedAt, DateTime? SlaPausedAt, int SlaPausedMinutes,
-        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision, DateTime? ResolvedAt);
+        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision, DateTime? ResolvedAt, int? SlaResolutionRemainingMinutes);
 
     private async Task<TicketRow> LoadAsync(SqlConnection c, long id, IDbTransaction? tx = null, bool forUpdate = false)
     {
         var t = await c.QuerySingleOrDefaultAsync<TicketRow>($@"SELECT Id, Code, CustomerId, ContractId, ProductLine, TicketType, Priority, Status, AssigneeUserId, RequesterUserId,
-SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision, ResolvedAt
+SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision, ResolvedAt,
+SlaResolutionRemainingMinutes
 FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDeleted=0", new { id }, tx);
         if (t is null) throw new NotFoundException("Ticket", id);
         if (IsCustomer && t.CustomerId != _user.CustomerId) throw new NotFoundException("Ticket", id);
@@ -173,9 +174,9 @@ ORDER BY ct.SignedAt DESC", new { customerId, r.ProductId }, tx);
 
         var id = await c.ExecuteScalarAsync<long>(@"
 INSERT INTO sup.Tickets (CustomerId, ContractId, ProjectId, ProductId, ProductLine, SoftwareVersion, TicketType, Title, Description, Impact, Priority, Status, Channel,
-  RequesterUserId, RequesterName, AssigneeUserId, SlaPolicyId, FirstResponseDueAt, ResolutionDueAt, ScopeDecision, ScopeNote, CreatedAt, CreatedBy)
+  RequesterUserId, RequesterName, AssigneeUserId, SlaPolicyId, FirstResponseDueAt, ResolutionDueAt, ScopeDecision, ScopeNote, CreatedAt, CreatedBy, SlaHolidayChangeId)
 OUTPUT INSERTED.Id VALUES (@customerId, @contractId, @ProjectId, @ProductId, @productLine, @SoftwareVersion, @TicketType, @Title, @Description, @impact, @priority, 'NEW', @channel,
-  @requester, @RequesterName, @assignee, @policyId, @respDue, @resolDue, @scopeDecision, @scopeNote, @now, @uid)",
+  @requester, @RequesterName, @assignee, @policyId, @respDue, @resolDue, @scopeDecision, @scopeNote, @now, @uid, (SELECT MAX(Id) FROM core.HolidayChanges))",
             new
             {
                 customerId, contractId, r.ProjectId, r.ProductId, productLine, r.SoftwareVersion, r.TicketType, r.Title, r.Description, impact, priority,
@@ -261,7 +262,9 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
     /// <summary>
     /// Priority/type change: due dates are recomputed from the NEW policy (time already paused or spent resolved stays excluded via
     /// SlaPausedMinutes). Breach flags are cleared when the new deadline has not been missed (the scanner flags it again — once per
-    /// deadline — if it is missed later); a ticket paused right now keeps its pause and is shifted when it resumes.
+    /// deadline — if it is missed later); a ticket paused right now keeps its pause and is shifted when it resumes (its stored
+    /// remaining minutes are cleared so that the resume uses the new deadline). The deadlines are based on the current holiday
+    /// calendar version (SlaHolidayChangeId).
     /// </summary>
     private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
     {
@@ -273,6 +276,7 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
             resol = _sla.AddMinutes(createdAt, policy.ResolutionMinutes + pausedMinutes, policy.BusinessHoursOnly);
         }
         await c.ExecuteAsync(@"UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol,
+  SlaHolidayChangeId = (SELECT MAX(Id) FROM core.HolidayChanges), SlaResolutionRemainingMinutes = NULL,
   ResponseBreached = CASE WHEN @resp IS NULL THEN 0 WHEN COALESCE(FirstRespondedAt, @now) > @resp THEN ResponseBreached ELSE 0 END,
   ResolutionBreached = CASE WHEN @resol IS NULL THEN 0 WHEN COALESCE(ResolvedAt, @now) > @resol THEN ResolutionBreached ELSE 0 END
 WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, tx);
@@ -314,28 +318,40 @@ WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, t
         var reopen = t.Status is TicketStatuses.Closed or TicketStatuses.Resolved or TicketStatuses.WaitingConfirmation && to == TicketStatuses.InProgress;
         // The SLA clock stops while waiting for the customer and while the ticket is resolved. When it restarts, the deadline moves by
         // the time that was LEFT when it stopped, counted in the policy's own time (business minutes for business-hours policies,
-        // wall-clock minutes for 24/7 policies) — never by the paused wall-clock duration.
+        // wall-clock minutes for 24/7 policies) — never by the paused wall-clock duration. The time left is stored when the clock
+        // stops (SlaResolutionRemainingMinutes), so that public holidays added or removed meanwhile do not change it; tickets
+        // stopped before that column existed fall back to the business time between the stop and the stored deadline.
         DateTime? stoppedAt = t.Status == TicketStatuses.WaitingCustomer ? t.SlaPausedAt : reopen ? t.ResolvedAt : null;
         var pausedAdd = 0;
         var newDue = t.ResolutionDueAt;
         if (stoppedAt is not null && stoppedAt < now)
         {
             pausedAdd = _sla.ElapsedMinutes(stoppedAt.Value, now, policyBh);
-            if (t.ResolutionDueAt is not null && t.ResolutionDueAt > stoppedAt)
-                newDue = _sla.AddMinutes(now, _sla.ElapsedMinutes(stoppedAt.Value, t.ResolutionDueAt.Value, policyBh), policyBh);
+            var remaining = t.SlaResolutionRemainingMinutes
+                ?? (t.ResolutionDueAt is not null && t.ResolutionDueAt > stoppedAt ? _sla.ElapsedMinutes(stoppedAt.Value, t.ResolutionDueAt.Value, policyBh) : null);
+            if (remaining is not null && t.ResolutionDueAt is not null)
+                newDue = _sla.AddMinutes(now, remaining.Value, policyBh);
         }
+        // time left to store: none while the clock runs; computed when it stops (or moves between stopped states after a resume
+        // computation); kept as is between stopped states otherwise (RESOLVED → CLOSED)
+        var fromStopped = TicketStatuses.SlaStopped.Contains(t.Status);
+        int? remainingAfter = !TicketStatuses.SlaStopped.Contains(to) ? null
+            : (!fromStopped || stoppedAt is not null) ? (newDue is { } d && d > now ? _sla.ElapsedMinutes(now, d, policyBh) : null)
+            : t.SlaResolutionRemainingMinutes;
         await c.ExecuteAsync(@"UPDATE sup.Tickets SET Status=@to,
   FirstRespondedAt = CASE WHEN FirstRespondedAt IS NULL AND @to <> 'NEW' THEN @now ELSE FirstRespondedAt END,
   SlaPausedAt = CASE WHEN @to='WAITING_CUSTOMER' THEN @now ELSE NULL END,
   SlaPausedMinutes = SlaPausedMinutes + @pausedAdd,
   ResolutionDueAt = @newDue,
+  SlaResolutionRemainingMinutes = @remainingAfter,
+  SlaHolidayChangeId = CASE WHEN @dueMoved=1 THEN (SELECT MAX(Id) FROM core.HolidayChanges) ELSE SlaHolidayChangeId END,
   ResolvedAt = CASE WHEN @to IN ('RESOLVED','WAITING_CONFIRMATION') AND ResolvedAt IS NULL THEN @now WHEN @reopen=1 THEN NULL ELSE ResolvedAt END,
   ClosedAt = CASE WHEN @to='CLOSED' THEN @now WHEN @reopen=1 THEN NULL ELSE ClosedAt END,
   ReopenCount = ReopenCount + @reopen,
   UpdatedAt=@now, UpdatedBy=@uid WHERE Id=@Id",
             new
             {
-                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId, newDue
+                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId, newDue, remainingAfter, dueMoved = newDue != t.ResolutionDueAt ? 1 : 0
             }, tx);
         if (newDue != t.ResolutionDueAt)
             await History(c, tx, t.Id, "ResolutionDueAt", t.ResolutionDueAt?.ToString("O"), newDue?.ToString("O"),
