@@ -6,6 +6,8 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { ChangeRequestStatuses, KbStatuses, ProductLines, ScopeDecisions, TicketPriorities, TicketStatuses, TicketTypes, nextTicketStatuses } from '@/lib/codes';
+import { crEditState, crStatusOptions, isCrClosed, isCrCommitted, isCrDecisionPhase, type CrIssueKey } from '@/lib/changeRequests';
+import { serverFieldErrors } from '@/lib/errors';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useDebounced, useListParams, usePaged } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
@@ -279,15 +281,6 @@ export function ChangeRequestsPage() {
   const [status, setStatus] = useState('');
   const q = useQuery({ queryKey: ['change-requests', status], queryFn: () => api.get<ChangeRequest[]>('change-requests', { status: status || undefined }) });
   const [editing, setEditing] = useState<ChangeRequest | null>(null);
-  const [v, setV] = useState({ title: '', description: '', estimatedEffortDays: '', estimatedCost: '', isBillable: true, status: 'DRAFT', quotationId: '' });
-  useEffect(() => { if (editing) setV({ title: editing.title, description: editing.description ?? '', estimatedEffortDays: editing.estimatedEffortDays?.toString() ?? '', estimatedCost: editing.estimatedCost?.toString() ?? '', isBillable: editing.isBillable, status: editing.status, quotationId: editing.quotationId?.toString() ?? '' }); }, [editing]);
-  const save = useApiMutation({
-    fn: () => api.put(`change-requests/${editing!.id}`, { title: v.title.trim(), description: v.description || null, estimatedEffortDays: v.estimatedEffortDays ? Number(v.estimatedEffortDays) : null,
-      estimatedCost: v.estimatedCost ? Number(v.estimatedCost) : null, isBillable: v.isBillable, status: v.status, quotationId: v.quotationId ? Number(v.quotationId) : null }),
-    invalidate: [['change-requests'], ['tickets']],
-    onSuccess: () => setEditing(null),
-  });
-  const quotedInvalid = v.status === 'QUOTED' && !v.quotationId;
   return (
     <div>
       <PageHeader title={t('changeRequests.title')} />
@@ -304,24 +297,81 @@ export function ChangeRequestsPage() {
           { key: 'cost', header: t('changeRequests.cost'), align: 'right', render: (c) => (c.estimatedCost != null ? formatMoney(c.estimatedCost) : '—') },
           { key: 'billable', header: t('changeRequests.billable'), render: (c) => <BoolBadge value={c.isBillable} yes={t('common.yes')} no={t('common.no')} /> },
           { key: 'createdAt', header: t('common.createdAt'), render: (c) => formatDate(c.createdAt) },
-          { key: 'x', header: '', align: 'right', render: (c) => can(P.ChangeRequestsManage) && <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} aria-label={t('common.edit')} onClick={() => setEditing(c)} /> },
+          { key: 'x', header: '', align: 'right', render: (c) => can(P.ChangeRequestsManage) && !isCrClosed(c.status) && <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} aria-label={t('common.edit')} onClick={() => setEditing(c)} /> },
         ]} />
       </Card>
-      <Modal open={!!editing} onClose={() => setEditing(null)} title={`${t('changeRequests.edit')} — ${editing?.code ?? ''}`}
-        footer={<><Button variant="secondary" onClick={() => setEditing(null)}>{t('common.cancel')}</Button><Button disabled={!v.title.trim() || quotedInvalid} loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button></>}>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('common.name')} required className="sm:col-span-2"><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
-          <Field label={t('common.status')}><EnumSelect group="crStatus" codes={ChangeRequestStatuses} placeholder={false} value={v.status} onChange={(e) => setV({ ...v, status: e.target.value })} /></Field>
-          <Field label={t('changeRequests.quotation')} error={quotedInvalid ? t('changeRequests.quotedNeedsQuotation') : undefined}>
-            <QuotationPicker value={v.quotationId ? Number(v.quotationId) : null} customerId={editing?.customerId} invalid={quotedInvalid} onChange={(qid) => setV({ ...v, quotationId: qid ? String(qid) : '' })} />
-          </Field>
-          <Field label={t('changeRequests.effort')}><Input type="number" min={0} step="0.5" value={v.estimatedEffortDays} onChange={(e) => setV({ ...v, estimatedEffortDays: e.target.value })} /></Field>
-          <Field label={t('changeRequests.cost')}><Input type="number" min={0} value={v.estimatedCost} onChange={(e) => setV({ ...v, estimatedCost: e.target.value })} /></Field>
-          <div className="sm:col-span-2"><Checkbox label={t('changeRequests.billable')} checked={v.isBillable} onChange={(e) => setV({ ...v, isBillable: e.target.checked })} /></div>
-          <Field label={t('common.description')} className="sm:col-span-2"><Textarea rows={3} value={v.description} onChange={(e) => setV({ ...v, description: e.target.value })} /></Field>
-        </div>
-      </Modal>
+      {editing && <ChangeRequestEditor cr={editing} onClose={() => setEditing(null)} />}
     </div>
+  );
+}
+
+function ChangeRequestEditor({ cr, onClose }: { cr: ChangeRequest; onClose: () => void }) {
+  const { t } = useTranslation();
+  const { can } = useAuth();
+  const canApprove = can(P.ChangeRequestsApprove);
+  const [v, setV] = useState({ title: cr.title, description: cr.description ?? '', estimatedEffortDays: cr.estimatedEffortDays?.toString() ?? '', estimatedCost: cr.estimatedCost?.toString() ?? '',
+    isBillable: cr.isBillable, status: cr.status, quotationId: cr.quotationId ?? null as number | null, reason: '' });
+  const [touched, setTouched] = useState(false);
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const state = crEditState(cr, v, canApprove);
+  const set = (patch: Partial<typeof v>) => { setV({ ...v, ...patch }); setServerErrors({}); };
+  const err = (k: 'status' | 'isBillable' | 'quotationId' | 'reason' | 'title' | 'estimatedCost') => {
+    if (serverErrors[k]) return serverErrors[k];
+    const key = (state.errors as Record<string, CrIssueKey | undefined>)[k];
+    // the reason and quotation hints wait for a save attempt; contradictions with the workflow show at once
+    if (key && (touched || (k !== 'reason' && k !== 'quotationId'))) return t(key);
+    if (k === 'title' && touched && !v.title.trim()) return t('validation.required');
+    return undefined;
+  };
+  const save = useApiMutation({
+    fn: () => api.put(`change-requests/${cr.id}`, { title: v.title.trim(), description: v.description || null, estimatedEffortDays: v.estimatedEffortDays ? Number(v.estimatedEffortDays) : null,
+      estimatedCost: v.estimatedCost ? Number(v.estimatedCost) : null, isBillable: v.isBillable, status: v.status, quotationId: v.quotationId, reason: v.reason.trim() || null }),
+    invalidate: [['change-requests'], ['tickets']],
+    success: t('common.saved'),
+    onSuccess: onClose,
+    onError: (e) => {
+      const fields = serverFieldErrors(e, ['title', 'status', 'quotationId', 'estimatedCost', 'reason']);
+      setServerErrors(fields);
+      return Object.keys(fields).length > 0;
+    },
+  });
+  const submit = () => {
+    setTouched(true);
+    if (!v.title.trim() || Object.keys(state.errors).length) return;
+    save.mutate();
+  };
+  const billingHint = !state.billingEditable
+    ? t(isCrCommitted(cr.status) ? 'changeRequests.committedLocked' : !isCrDecisionPhase(cr.status) ? 'changeRequests.billingLocked' : 'changeRequests.freeForbidden')
+    : cr.isBillable ? t('changeRequests.freeHint') : undefined;
+  return (
+    <Modal open onClose={onClose} title={`${t('changeRequests.edit')} — ${cr.code}`} size="lg"
+      footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={submit}>{t('common.save')}</Button></>}>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label={t('common.name')} required className="sm:col-span-2" error={err('title')}><Input value={v.title} invalid={!!err('title')} onChange={(e) => set({ title: e.target.value })} /></Field>
+        <Field label={t('common.status')} error={err('status')} hint={canApprove ? undefined : t('changeRequests.approveHint')}>
+          <EnumSelect group="crStatus" codes={crStatusOptions(cr.status, canApprove)} placeholder={false} value={v.status} invalid={!!err('status')} onChange={(e) => set({ status: e.target.value })} />
+        </Field>
+        <Field label={t('changeRequests.quotation')} error={err('quotationId')} hint={state.quotationEditable ? undefined : t('changeRequests.committedLocked')}>
+          <QuotationPicker value={v.quotationId} customerId={cr.customerId} disabled={!state.quotationEditable} invalid={!!err('quotationId')} onChange={(qid) => set({ quotationId: qid })} />
+        </Field>
+        <Field label={t('changeRequests.effort')}><Input type="number" min={0} step="0.5" value={v.estimatedEffortDays} onChange={(e) => set({ estimatedEffortDays: e.target.value })} /></Field>
+        <Field label={t('changeRequests.cost')} error={err('estimatedCost')}><Input type="number" min={0} value={v.estimatedCost} onChange={(e) => set({ estimatedCost: e.target.value })} /></Field>
+        <div className="sm:col-span-2">
+          <Checkbox label={t('changeRequests.billable')} checked={v.isBillable} disabled={!state.billingEditable} onChange={(e) => set({ isBillable: e.target.checked })} />
+          {err('isBillable') ? <p className="mt-1 text-xs text-red-600">{err('isBillable')}</p> : billingHint && <p className="mt-1 text-xs text-slate-500">{billingHint}</p>}
+        </div>
+        {state.reasonRequired && (
+          <Field label={t('changeRequests.reason')} required className="sm:col-span-2" error={err('reason')}
+            hint={!v.isBillable && cr.isBillable ? t('changeRequests.reasonFreeHint') : t('changeRequests.reasonStatusHint')}>
+            <Textarea rows={2} maxLength={1000} value={v.reason} invalid={!!err('reason')} onChange={(e) => set({ reason: e.target.value })} />
+          </Field>
+        )}
+        {v.status !== cr.status && (v.status === 'APPROVED' || v.status === 'IN_PROGRESS') && (
+          <p className="text-xs text-amber-700 sm:col-span-2">{t(v.isBillable ? 'changeRequests.approveNeedsQuotation' : 'changeRequests.approveNeedsScope')}</p>
+        )}
+        <Field label={t('common.description')} className="sm:col-span-2"><Textarea rows={3} value={v.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+      </div>
+    </Modal>
   );
 }
 
