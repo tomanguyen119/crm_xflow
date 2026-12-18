@@ -1,0 +1,188 @@
+using System.Text.Json;
+using Dapper;
+using XFlow.Crm.Core.Common;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Infrastructure.Data;
+
+namespace XFlow.Crm.Infrastructure.Messaging;
+
+public sealed record ProviderField(string Name, bool Secret, bool Required, string? Default = null);
+
+/// <summary>Schema of a provider settings group stored as one core.Settings row (secrets encrypted with ISecretProtector).</summary>
+public sealed record ProviderSchema(string Channel, string SettingsKey, string Provider, IReadOnlyList<ProviderField> Fields)
+{
+    public bool IsConfigured(IReadOnlyDictionary<string, string?> values) =>
+        Fields.Where(f => f.Required).All(f => !string.IsNullOrWhiteSpace(values.GetValueOrDefault(f.Name)));
+}
+
+public static class ProviderSchemas
+{
+    public const string Mask = "********";
+    public static readonly ProviderSchema Email = new("EMAIL", "messaging.email", "SMTP", new ProviderField[]
+    {
+        new("host", false, true), new("port", false, true, "587"), new("security", false, false, "AUTO"),
+        new("username", false, false), new("password", true, false), new("fromEmail", false, true), new("fromName", false, false, "xFlow AI"),
+        new("replyTo", false, false), new("publicBaseUrl", false, false),
+    });
+    public static readonly ProviderSchema Zalo = new("ZALO", "messaging.zalo", "ZALO_ZNS", new ProviderField[]
+    {
+        new("accessToken", true, true), new("apiUrl", false, false, "https://business.openapi.zalo.me/message/template"), new("oaName", false, false),
+    });
+    public static readonly ProviderSchema Sms = new("SMS", "messaging.sms", "ESMS", new ProviderField[]
+    {
+        new("apiKey", true, true), new("secretKey", true, true), new("brandname", false, true), new("smsType", false, false, "2"),
+        new("dailyLimit", false, false, "500"),
+        new("apiUrl", false, false, "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/"),
+    });
+    public static readonly ProviderSchema Ai = new("AI", "ai", "ANTHROPIC", new ProviderField[]
+    {
+        new("apiKey", true, true), new("model", false, false, "claude-sonnet-5-5"), new("baseUrl", false, false, "https://api.anthropic.com"),
+        new("maxTokens", false, false, "1024"), new("fallbacks", false, false, "default"), new("timeoutSeconds", false, false, "60"),
+    });
+    public static readonly ProviderSchema Webhook = new("WEBHOOK", "automation.webhook", "HMAC_SHA256", new ProviderField[]
+    {
+        new("secret", true, true),
+    });
+
+    public static readonly ProviderSchema[] All = { Email, Zalo, Sms, Ai, Webhook };
+
+    public static ProviderSchema? ForChannel(string channel) =>
+        All.FirstOrDefault(s => string.Equals(s.Channel, channel, StringComparison.OrdinalIgnoreCase));
+}
+
+public interface IProviderSettingsStore
+{
+    /// <summary>Settings with defaults applied and secrets decrypted. Never returns null (missing → defaults only).</summary>
+    Task<IReadOnlyDictionary<string, string?>> GetAsync(ProviderSchema schema, CancellationToken ct = default);
+    /// <summary>Settings for display: secrets replaced by a mask, plus "configured".</summary>
+    Task<object> GetMaskedAsync(ProviderSchema schema, CancellationToken ct = default);
+    /// <summary>Merges values; a secret left empty or equal to the mask keeps its stored value.</summary>
+    Task SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, CancellationToken ct = default);
+}
+
+public sealed class ProviderSettingsStore : IProviderSettingsStore
+{
+    private const string EncPrefix = "enc:";
+    private readonly IDbConnectionFactory _db;
+    private readonly ISecretProtector _protector;
+    private readonly IAuditWriter _audit;
+    private readonly ICurrentUser _user;
+
+    public ProviderSettingsStore(IDbConnectionFactory db, ISecretProtector protector, IAuditWriter audit, ICurrentUser user)
+    { _db = db; _protector = protector; _audit = audit; _user = user; }
+
+    private async Task<Dictionary<string, string?>> LoadRawAsync(ProviderSchema schema, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        var json = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+            "SELECT ValueJson FROM core.Settings WHERE [Key]=@k", new { k = schema.SettingsKey }, cancellationToken: ct));
+        return Parse(json);
+    }
+
+    private static Dictionary<string, string?> Parse(string? json)
+    {
+        var d = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(json)) return d;
+        using var doc = JsonDocument.Parse(json);
+        if (doc.RootElement.ValueKind != JsonValueKind.Object) return d;
+        foreach (var p in doc.RootElement.EnumerateObject())
+            d[p.Name] = p.Value.ValueKind switch
+            {
+                JsonValueKind.String => p.Value.GetString(),
+                JsonValueKind.Null => null,
+                _ => p.Value.GetRawText()
+            };
+        return d;
+    }
+
+    public async Task<IReadOnlyDictionary<string, string?>> GetAsync(ProviderSchema schema, CancellationToken ct = default)
+    {
+        var raw = await LoadRawAsync(schema, ct);
+        var result = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in schema.Fields)
+        {
+            var v = raw.GetValueOrDefault(f.Name);
+            if (f.Secret && v is not null && v.StartsWith(EncPrefix)) v = _protector.Unprotect(v[EncPrefix.Length..]);
+            result[f.Name] = string.IsNullOrWhiteSpace(v) ? f.Default : v;
+        }
+        return result;
+    }
+
+    public async Task<object> GetMaskedAsync(ProviderSchema schema, CancellationToken ct = default)
+    {
+        var values = await GetAsync(schema, ct);
+        var settings = schema.Fields.ToDictionary(f => f.Name,
+            f => f.Secret ? (string.IsNullOrEmpty(values[f.Name]) ? null : ProviderSchemas.Mask) : values[f.Name]);
+        return new
+        {
+            channel = schema.Channel.ToLowerInvariant(), provider = schema.Provider, configured = schema.IsConfigured(values),
+            settings, fields = schema.Fields.Select(f => new { f.Name, f.Secret, f.Required, f.Default })
+        };
+    }
+
+    public async Task SaveAsync(ProviderSchema schema, IReadOnlyDictionary<string, string?> values, CancellationToken ct = default)
+    {
+        var unknown = values.Keys.Where(k => schema.Fields.All(f => !string.Equals(f.Name, k, StringComparison.OrdinalIgnoreCase))).ToList();
+        if (unknown.Count > 0) throw ValidationException.For("settings", $"Unknown settings: {string.Join(", ", unknown)}");
+        Validate(schema, values);
+
+        await using var conn = await _db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        var currentJson = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+            "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = schema.SettingsKey }, tx, cancellationToken: ct));
+        var current = Parse(currentJson);
+        var merged = new Dictionary<string, string?>();
+        var changed = new List<string>();
+        foreach (var f in schema.Fields)
+        {
+            var hasNew = TryGet(values, f.Name, out var nv);
+            string? stored = current.GetValueOrDefault(f.Name);
+            if (hasNew)
+            {
+                if (f.Secret)
+                {
+                    if (!string.IsNullOrEmpty(nv) && nv != ProviderSchemas.Mask) { stored = EncPrefix + _protector.Protect(nv); changed.Add(f.Name); }
+                }
+                else if (nv != stored) { stored = string.IsNullOrWhiteSpace(nv) ? null : nv.Trim(); changed.Add(f.Name); }
+            }
+            merged[f.Name] = stored;
+        }
+        var json = JsonSerializer.Serialize(merged);
+        await conn.ExecuteAsync(new CommandDefinition(@"
+MERGE core.Settings AS t USING (SELECT @k AS [Key]) AS s ON t.[Key] = s.[Key]
+WHEN MATCHED THEN UPDATE SET ValueJson=@json, IsSecret=1, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
+WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 1, @uid);",
+            new { k = schema.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, null, new { key = schema.SettingsKey, changedFields = changed }, ct);
+        await tx.CommitAsync(ct);
+    }
+
+    private static bool TryGet(IReadOnlyDictionary<string, string?> d, string key, out string? v)
+    {
+        foreach (var kv in d)
+            if (string.Equals(kv.Key, key, StringComparison.OrdinalIgnoreCase)) { v = kv.Value; return true; }
+        v = null; return false;
+    }
+
+    private static void Validate(ProviderSchema schema, IReadOnlyDictionary<string, string?> values)
+    {
+        var errors = new Dictionary<string, string[]>();
+        void Check(string field, Func<string, bool> ok, string msg)
+        {
+            if (TryGet(values, field, out var v) && !string.IsNullOrWhiteSpace(v) && !ok(v!)) errors[field] = new[] { msg };
+        }
+        Check("port", v => int.TryParse(v, out var p) && p is > 0 and < 65536, "Port must be 1..65535");
+        Check("security", v => v is "AUTO" or "NONE" or "SSL" or "STARTTLS", "security must be AUTO, NONE, SSL or STARTTLS");
+        Check("fromEmail", v => Core.Messaging.RecipientNormalizer.NormalizeEmail(v) is not null, "Invalid sender email");
+        Check("dailyLimit", v => int.TryParse(v, out var l) && l >= 0, "dailyLimit must be a non-negative integer");
+        Check("smsType", v => int.TryParse(v, out _), "smsType must be a number");
+        Check("maxTokens", v => int.TryParse(v, out var t) && t is >= 16 and <= 64000, "maxTokens must be 16..64000");
+        Check("timeoutSeconds", v => int.TryParse(v, out var t) && t is >= 5 and <= 600, "timeoutSeconds must be 5..600");
+        Check("fallbacks", v => v is "default" or "none", "fallbacks must be default or none");
+        foreach (var urlField in new[] { "apiUrl", "baseUrl" })
+            Check(urlField, v => Uri.TryCreate(v, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps, "Must be an absolute https URL");
+        Check("publicBaseUrl", v => Uri.TryCreate(v, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp), "Must be an absolute http(s) URL");
+        Check("secret", v => v == ProviderSchemas.Mask || v.Length >= 16, "Webhook secret must be at least 16 characters");
+        if (errors.Count > 0) throw new ValidationException("Invalid provider settings", errors);
+    }
+}

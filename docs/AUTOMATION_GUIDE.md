@@ -1,0 +1,97 @@
+# Hướng dẫn Automation (xFlow AI CRM)
+
+Tài liệu dành cho người thiết kế quy trình tự động (Marketing/Sales Manager, Admin) và lập trình viên các module khác.
+
+## 1. Nguyên tắc
+- Mọi email, Zalo, SMS, nhắc việc, công việc tự động **đều đi qua Automation Engine**. Module nghiệp vụ chỉ ghi sự kiện (`IEventPublisher`) trong cùng transaction; worker xử lý sau (tối đa vài giây).
+- Một sự kiện được xử lý **đúng một lần** cho mỗi workflow (kể cả khi bị gửi lại). Tin nhắn và công việc có khóa chống trùng.
+- Workflow chỉ chạy khi ở trạng thái **ACTIVE**. Kích hoạt cần quyền `automation.approve`. Sửa một workflow đang ACTIVE bởi người không có quyền duyệt sẽ đưa nó về **DRAFT** (cần duyệt lại). Mỗi lần lưu tạo một phiên bản mới; các lượt chạy đang chờ vẫn dùng phiên bản cũ của chúng.
+
+## 2. Cấu trúc workflow
+```json
+{
+  "start": "c1",
+  "nodes": [
+    {"id":"c1","type":"condition","config":{"field":"lead.grade","op":"in","value":["HOT","WARM"]},"next":"a1","else":"end"},
+    {"id":"a1","type":"assign_owner","config":{"role":"SALES_STAFF","skill":"HRONLINE"},"next":"e1"},
+    {"id":"e1","type":"send_email","config":{"to":"lead.email","template":"LEAD_RECEIVED","purpose":"TRANSACTIONAL"},"next":"d1"},
+    {"id":"d1","type":"delay","config":{"days":2},"next":"t1"},
+    {"id":"t1","type":"create_task","config":{"title":"Gọi lại {{lead.code}} - {{lead.fullName}}","taskType":"CALL","assignee":"lead.ownerUserId","dueInHours":4,"priorityFrom":"lead.priority"},"next":"end"},
+    {"id":"end","type":"end"}
+  ]
+}
+```
+Mỗi node (trừ `end`) phải có `next`; `condition` có thể có `else` (không có `else` và điều kiện sai → kết thúc). Vòng lặp chỉ được phép nếu đi qua một node `delay`. Tối đa 100 node, 200 bước mỗi lượt chạy. `x`/`y` lưu vị trí trên trình thiết kế. `GET /api/v1/automation/meta` trả danh sách sự kiện và schema cấu hình từng node cho giao diện kéo-thả.
+
+## 3. Dữ liệu dùng trong điều kiện và mẫu `{{...}}`
+| Gốc | Có khi | Ví dụ |
+|---|---|---|
+| `lead` | sự kiện lead.* | `lead.code`, `lead.email`, `lead.phone`, `lead.grade`, `lead.score`, `lead.priority`, `lead.productLine`, `lead.sourceChannel`, `lead.ownerUserId`, `lead.marketingConsent` |
+| `customer` | lead đã gắn KH, opportunity, quotation, contract, payment | `customer.name`, `customer.email`, `customer.primaryEmail`, `customer.primaryPhone`, `customer.ownerUserId` |
+| `contact` | liên hệ chính / liên hệ của chứng từ | `contact.fullName`, `contact.email`, `contact.marketingConsent` |
+| `opportunity`, `quotation`, `contract`, `payment`, `receivable` (đợt thanh toán), `task` | theo sự kiện | `contract.code`, `contract.maintenanceEndDate`, `payment.code`, `receivable.installmentName`, `receivable.remainingAmount` |
+| `owner` | người phụ trách thực thể | `owner.fullName`, `owner.email` |
+| `event` | luôn có | `event.type`, `event.payload.daysRemaining` |
+| `vars` | kết quả node trước | `vars.summary` (ai_generate), `vars.e1_status` |
+| Bí danh phẳng cho mẫu tin | | `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
+
+Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` (số/ngày), `contains` (chuỗi/mảng), `exists`, `not_exists`. So sánh chuỗi không phân biệt hoa thường.
+
+## 4. Các loại node
+| Node | Cấu hình | Ghi chú |
+|---|---|---|
+| `condition` | field, op, value | rẽ nhánh next/else |
+| `delay` | minutes / hours / days (≤ 365 ngày) | lượt chạy chuyển WAITING, worker tiếp tục khi đến hạn |
+| `send_email` / `send_sms` / `send_zalo` | to (đường dẫn hoặc địa chỉ cố định), template, purpose (TRANSACTIONAL/MARKETING), language, stopOnFailure | Tin bị chặn/lỗi được ghi log, luồng tiếp tục trừ khi `stopOnFailure=true`. Zalo chỉ TRANSACTIONAL. |
+| `create_task` | title, description, taskType, assignee (đường dẫn) hoặc assigneeUserId, dueInHours, priority hoặc priorityFrom | không tạo trùng |
+| `assign_owner` | role và/hoặc skill (+minLevel), target (lead/opportunity), onlyIfUnassigned (mặc định true) | chia đều xoay vòng; phát sự kiện `lead.assigned` |
+| `notify` | user (đường dẫn) / userId / role, title, body, link | thông báo trong hệ thống |
+| `update_field` | field, value | chỉ cho phép: `lead.status` (NEW, CONTACTED, NURTURING, QUALIFIED, UNQUALIFIED), `lead.priority`, `customer.status`. Không sửa giai đoạn cơ hội, số tiền, hợp đồng. |
+| `webhook` | url (https), method (POST/PUT), timeoutSeconds, maxAttempts | ký HMAC; lỗi 5xx/408/429/timeout thử lại sau 2, 4, 8… phút |
+| `ai_generate` | prompt, system, outputKey, maxTokens | kết quả ở `vars.<outputKey>`; cần cấu hình AI |
+| `end` | | kết thúc |
+
+## 5. Chạy thử (test-run)
+`POST /api/v1/workflows/{id}/test-run {"entityType":"LEAD","entityId":123}` chạy định nghĩa hiện tại trên dữ liệu thật **không gây tác động**:
+- Tin nhắn được dựng nội dung và ghi log `BLOCKED` lý do `TEST_RUN` (kèm ghi chú nếu thực tế sẽ bị chặn, ví dụ thiếu đồng ý nhận tin).
+- Không tạo công việc, không gửi thông báo, không đổi chủ sở hữu/trường dữ liệu, không gọi webhook/AI (log `SKIPPED`, nêu điều sẽ xảy ra).
+- Node `delay` được bỏ qua để thấy toàn bộ đường đi. Kết quả trả về ngay: log từng node và tin nhắn.
+
+## 6. Chống vòng lặp và giới hạn
+- Sự kiện do automation sinh ra có độ sâu +1; từ độ sâu 5 workflow không chạy nữa (ghi CANCELLED).
+- `maxRunsPerEntityPerDay` (mặc định 5) giới hạn số lần một workflow chạy cho cùng một đối tượng trong 24 giờ.
+- Hủy lượt chạy: `POST /api/v1/workflow-executions/{id}/cancel`.
+
+## 7. Tin nhắn, đồng ý nhận tin và hủy đăng ký
+- **TRANSACTIONAL** (xác nhận đăng ký, thanh toán, thông báo bảo trì…): gửi không cần đồng ý tiếp thị; chỉ bị chặn khi người nhận hủy đăng ký **tất cả** kênh (`ALL`).
+- **MARKETING**: cần `marketingConsent` (của lead hoặc liên hệ), chưa hủy đăng ký kênh đó, tối đa 3 tin/tuần/người nhận. Email tiếp thị luôn có link hủy đăng ký có chữ ký và header `List-Unsubscribe`.
+- Mẫu Zalo: phần Body là JSON tham số ZNS, ví dụ `{"customer_name":"{{customerName}}","contract_code":"{{contractCode}}"}`; `providerTemplateId` là mã mẫu ZNS đã được Zalo duyệt.
+- Xem trước mẫu: `POST /api/v1/message-templates/{id}/preview` với `context` tự nhập hoặc `entityType`/`entityId` thật; kết quả liệt kê placeholder còn thiếu.
+
+## 8. Cấu hình kênh gửi
+Màn hình Automation > Kênh gửi (`/api/v1/messaging/providers`). Mật khẩu/khóa được mã hóa, chỉ hiển thị `********`; để trống hoặc giữ `********` khi lưu thì giữ giá trị cũ. Nút "Gửi thử" (`POST .../{channel}/test`) gửi một tin thật và ghi log.
+- Email: SMTP (host, port, bảo mật, tài khoản, người gửi, `publicBaseUrl` để tạo link hủy đăng ký).
+- Zalo OA: access token ZNS.
+- SMS: eSMS.vn (ApiKey, SecretKey, Brandname, SmsType, hạn mức/ngày).
+- AI: khóa Anthropic API, model mặc định `claude-sonnet-5-5`.
+- Webhook: khóa ký HMAC.
+Kênh chưa cấu hình → tin ghi `BLOCKED NO_PROVIDER`, không lỗi luồng.
+
+## 9. Webhook đi
+Header: `X-XFlow-Timestamp`, `X-XFlow-Signature` = hex(HMAC-SHA256(secret, "{timestamp}\n{METHOD}\n{path}\n{hex(sha256(body))}")) (cùng chuẩn `RequestSigning`), `X-XFlow-Event`, `Idempotency-Key`. Body: `executionId, workflowId, nodeId, eventType, eventId, entityType, entityId, data (thực thể), vars`. Chỉ cho phép https và địa chỉ IP công cộng (chặn SSRF), không theo redirect.
+
+## 10. Workflow hệ thống có sẵn
+| Mã | Sự kiện | Hành động |
+|---|---|---|
+| WEBSITE_LEAD_INTAKE | lead.created | lead từ website → email xác nhận; tạo việc gọi tư vấn (4h); thông báo người phụ trách |
+| PAYMENT_CONFIRMED_FLOW | payment.confirmed | email xác nhận thanh toán; thông báo người phụ trách HĐ |
+| OPPORTUNITY_STALE_REMINDER | opportunity.stale | việc chăm sóc lại cơ hội |
+| CONTRACT_MAINTENANCE_RENEWAL | contract.maintenance_expiring (90/60/30/7/0 ngày trước, 7 ngày sau) | việc gia hạn cho người phụ trách HĐ + email thông báo dịch vụ cho khách |
+| PAYMENT_OVERDUE_REMINDER | payment.overdue (1/7/15/30/60/90 ngày) | việc thu hồi công nợ + thông báo người phụ trách |
+Workflow hệ thống không xóa được, chỉ tạm dừng hoặc chỉnh sửa (có phiên bản).
+
+## 11. Dành cho lập trình viên module khác
+- Phát sự kiện: `await _events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.X, "LEAD", id, payload), ct)` trong cùng transaction với thay đổi dữ liệu. EntityType dùng `EntityTypes` (`LEAD`, `CUSTOMER`, `OPPORTUNITY`, `QUOTATION`, `CONTRACT`, `PAYMENT`, `PAYMENT_SCHEDULE`, `TASK`).
+- Tự tiêu thụ sự kiện: đăng ký `services.AddScoped<IDomainEventHandler, MyHandler>()`; handler phải idempotent, chạy với actor `AUTOMATION`.
+- Gửi tin trực tiếp từ worker của bạn: `IMessageService.SendAsync(new OutboundMessage(...DedupeKey: "..."))` — không gọi provider trực tiếp.
+- Test: dùng `Workers:Enabled=false` và gọi `IEventDispatcher.DispatchPendingAsync()`, `IWorkflowEngine.ResumeDueAsync(now)`, `IScheduledScanner.RunAsync(now)` trong scope `ActorScope.Create(sp, ActorScope.Automation)`.
