@@ -14,6 +14,7 @@ import { Field, Input } from '@/components/ui/form';
 import { Badge, BoolBadge } from '@/components/ui/Badge';
 import { LanguageSwitch } from '@/components/layout/LanguageSwitch';
 import { MySessionsCard } from '@/components/workspace/SessionsPanel';
+import { PortalPhoneCard } from '@/pages/portal/PortalPhoneCard';
 
 /** Role name: from GET roles when the user may read it (users.view), else the translated seeded role, else the code. */
 function useRoleNames() {
@@ -94,6 +95,7 @@ export default function ProfilePage() {
             </div>
           )}
         </Card>
+        {user.userType === 'CUSTOMER' && <PortalPhoneCard />}
       </div>
       <MySessionsCard />
     </div>

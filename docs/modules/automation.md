@@ -61,14 +61,16 @@ The shared automation engine of xFlow AI CRM. **Every reminder, customer message
 6. ZALO only for TRANSACTIONAL templates with `ProviderTemplateId`; SMS daily budget `messaging.sms.dailyLimit`, counted per Vietnamese calendar day (from 00:00 ICT).
 7. Marketing emails get a signed unsubscribe link (`{{unsubscribeUrl}}`, appended automatically if the template does not include it) and `List-Unsubscribe` + `List-Unsubscribe-Post` headers. Requires `Messaging:PublicBaseUrl` or `messaging.email.publicBaseUrl`.
 8. Provider not configured → `BLOCKED NO_PROVIDER`; provider rejection/transport error → `FAILED`.
-Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DAILY_LIMIT`, `ZALO_TEMPLATE_REQUIRED`, `TEST_RUN`.
+Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DAILY_LIMIT`, `SMS_BUDGET` (monthly SMS budget/limit exceeded, MARKETING only), `ZALO_TEMPLATE_REQUIRED`, `TEST_RUN`.
 
 ## Settings (`core.Settings`)
 | Key | Fields (secret*) |
 |---|---|
 | `messaging.email` | host, port, security (AUTO/NONE/SSL/STARTTLS), username, password*, fromEmail, fromName, replyTo, publicBaseUrl |
-| `messaging.zalo` | accessToken*, apiUrl (default `https://business.openapi.zalo.me/message/template`), oaName |
-| `messaging.sms` | apiKey*, secretKey*, brandname, smsType (2), dailyLimit (500), apiUrl (eSMS SendMultipleMessage_V4_post_json) |
+| `messaging.zalo` | appId, appSecret*, oaSecretKey* (webhook signature), accessToken* (manual fallback; OAuth tokens live encrypted in `mkt.ZaloOaConnections`), apiUrl (default `https://business.openapi.zalo.me/message/template`), templateApiUrl, oauthUrl, oaName |
+| `messaging.sms` | apiKey*, secretKey*, brandname, smsType (2), marketingBrandname, marketingSmsType (1), dailyLimit (500), apiUrl (eSMS SendMultipleMessage_V4_post_json) |
+| `messaging.smsBudget` | monthlyBudget, monthlyMessageLimit, costPerSegment, alertPercent (80) |
+| `messaging.customerReminders` | enabled, appointmentHoursBefore ([24]), paymentDueDays ([3,0]), language |
 | `ai` | apiKey*, model (`claude-sonnet-5-5`), baseUrl, maxTokens, fallbacks (`default`/`none`), timeoutSeconds |
 | `automation.webhook` | secret* (HMAC-SHA256 signing key, ≥16 chars) |
 
@@ -152,3 +154,16 @@ schedule and inactive-customer scans) and `AutomationExtensionsUnitTests` (sched
 ## Tests (`tests/XFlow.Crm.Tests/Automation`)
 Unit: condition evaluator, message policy/frequency cap, phone/email normalisation, unsubscribe token, HTML/Zalo rendering, reminder buckets, config validator.
 Integration (`AutomationApiFactory` with stub providers, test task/notification writers, stub webhook handler): seeded lead intake exactly once, depth guard, delay + resume, cancel, round-robin assignment, ai_generate vars, test-run, webhook HMAC + retry, dispatcher retry/backoff/FAILED, marketing consent/cap, unsubscribe link, dedupe, templates CRUD/preview, Zalo/SMS, provider settings masking, NO_PROVIDER, MailKit against an in-process SMTP server, scheduler buckets (maintenance, overdue payment, quotation expiry, task overdue, stale opportunity), workflow validation 400 / versioning / approval / meta.
+
+## Zalo OA & SMS extras (`Infrastructure/Messaging/ZaloSms`, migration `1050_Zalo_Sms_Extras.sql`)
+- `ZaloOaService`: OAuth v4 + PKCE connect (`mkt.ZaloOauthStates`, single-use, 15 min, same user), encrypted access/refresh tokens in `mkt.ZaloOaConnections`,
+  `ZaloOaTokenWorker` refreshes before expiry (applock `zalo-oa-token`), failures → status `REFRESH_FAILED`/`EXPIRED` + one `MESSAGING_ALERT` notification to `messaging.manage` users.
+  `ZaloZnsProvider` takes its token from `IZaloAccessTokenSource` (falls back to the manual `accessToken`).
+- `ZnsTemplateService` / `ZnsTemplateValidator`: template sync (`mkt.ZnsTemplates`), parameter → CRM variable mapping (creates the ZALO MessageTemplate), validation of every send.
+- `MessagingCallbackService`: Zalo webhook (signature `mac=sha256(appId+body+timestamp+oaSecretKey)`, dedupe in `mkt.ProviderCallbacks`), `user_received_message` → DELIVERED,
+  `user_send_*` → `mkt.InboundMessages` + ZALO activity + event `message.replied` (LEAD, or CUSTOMER with `contactId`); eSMS status callback (per-message HMAC token) → DELIVERED/FAILED + actual cost.
+- `SmsBudgetService` (`ISmsBudgetGuard`, called by `MessageService` after the daily limit): monthly budget/limit, MARKETING blocked with `SMS_BUDGET`, TRANSACTIONAL sent and audited, dashboard.
+- `OtpService`: HMAC-hashed 6-digit codes (`mkt.OtpChallenges`), expiry, attempts, resend/phone/user rate limits; portal phone verification (`mkt.PhoneVerifications`).
+- `CustomerReminderService`: per-contact opt-in (`mkt.ContactReminderPreferences`), appointment + payment-due reminders by ZNS/SMS, run from `WorkspaceReminderWorker`.
+- Config: `ZaloSms:RefreshBeforeMinutes|TokenWorkerIntervalMinutes|OtpLengthMinutes|OtpMaxAttempts|OtpResendSeconds|OtpMaxPerPhonePerHour|OtpMaxPerUserPerDay`.
+- Tests: `tests/XFlow.Crm.Tests/Automation/ZaloSmsTests.cs` (stub `HttpMessageHandler` for the Zalo OAuth/template/ZNS and eSMS clients).

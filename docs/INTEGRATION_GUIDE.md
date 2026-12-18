@@ -396,3 +396,78 @@ await crm.SendEventAsync(Guid.NewGuid().ToString(), "trial.activated", new { ext
 - [ ] Checkbox đồng ý marketing mặc định không tích, gửi kèm `consentText`.
 - [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
 - [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.
+
+---
+
+# Phụ lục A. Zalo Official Account (ZNS, webhook, tin khách trả lời)
+
+Màn hình: **Tự động hóa → Zalo OA** (`/messaging/zalo`, quyền `messaging.manage`).
+
+## A.1 Cấu hình ứng dụng Zalo
+
+1. Tạo ứng dụng trên Zalo for Developers, liên kết với Official Account, bật quyền gửi ZNS / quản lý tin nhắn.
+2. Trong **Cấu hình kênh gửi tin → Zalo** nhập: `appId`, `appSecret`*, `oaSecretKey`* (khóa bí mật OA dùng xác thực webhook), `oaName`.
+   `apiUrl`, `templateApiUrl` (mặc định `https://business.openapi.zalo.me/template`) và `oauthUrl` (mặc định `https://oauth.zaloapp.com/v4/oa`)
+   là trường endpoint: chỉ người có `settings.manage` được đổi, đổi thì các secret đã lưu bị xóa. (* = lưu mã hóa, API chỉ trả bản che.)
+3. Khai báo **Callback URL** của ứng dụng: `https://<crm>/messaging/zalo/callback` (đúng origin của giao diện CRM).
+4. Khai báo **Webhook URL**: `https://<crm>/api/public/messaging/zalo/webhook` (giá trị hiển thị sẵn trên màn hình; cần `Messaging:PublicBaseUrl`).
+   Bật các sự kiện: `user_received_message`, `user_send_*`, `follow`, `unfollow`, `user_submit_info`.
+
+## A.2 Kết nối OA (OAuth v4 + PKCE) và vòng đời token
+
+- **Kết nối OA** → `POST /api/v1/messaging/zalo/connect {redirectUri}` tạo `code_verifier` (lưu mã hóa) + `state` dùng một lần, hiệu lực 15 phút,
+  rồi chuyển người dùng tới `oauth.zaloapp.com/v4/oa/permission?app_id&redirect_uri&code_challenge&state`.
+- Zalo chuyển về `/messaging/zalo/callback?code&state&oa_id`; trang gọi `POST /api/v1/messaging/zalo/oauth-callback`. State chỉ dùng được một lần,
+  phải cùng người dùng đã bấm kết nối; sai/hết hạn → 422 `zalo_oauth_state_invalid`.
+- Access token (≈25 giờ) và refresh token (3 tháng, dùng một lần) được **mã hóa** trong `mkt.ZaloOaConnections`.
+- Worker `ZaloOaTokenWorker` (mỗi `ZaloSms:TokenWorkerIntervalMinutes` = 10 phút) làm mới token khi còn dưới `ZaloSms:RefreshBeforeMinutes` (120) phút;
+  việc làm mới được khóa bằng applock nên không bao giờ dùng một refresh token hai lần. Khi gửi ZNS mà token đã hết hạn, hệ thống làm mới ngay trong request.
+- Làm mới lỗi → trạng thái `REFRESH_FAILED` (hoặc `EXPIRED` khi access token đã hết hạn), lưu lỗi, **gửi thông báo `MESSAGING_ALERT` một lần**
+  cho người có `messaging.manage`. Quản trị viên bấm *Làm mới token* hoặc *Kết nối lại*. Có thể dùng access token nhập tay (`accessToken`) nếu chưa kết nối OAuth.
+
+## A.3 Mẫu ZNS
+
+- *Đồng bộ từ Zalo* (`POST messaging/zalo/templates/sync`) gọi `GET {templateApiUrl}/all` và `/info/v2?template_id=` cho từng mẫu; lưu trạng thái
+  (ENABLE/PENDING_REVIEW/REJECT/DISABLE), chất lượng (HIGH/MEDIUM/LOW), đơn giá, danh sách tham số (kiểu, bắt buộc, độ dài). Mẫu không còn trên Zalo được đánh dấu không dùng được.
+- *Ánh xạ biến*: mỗi tham số ZNS gán một biến CRM (`{{contactName}}`, `{{contractCode}}`, `{{amount}}`, `{{dueDate}}`, `{{startAt}}`…) hoặc giá trị cố định.
+  Lưu ánh xạ tạo/cập nhật mẫu tin kênh ZALO (`MessageTemplates`, mã do bạn đặt, `ProviderTemplateId` = id ZNS) để quy trình tự động và nhắc lịch dùng.
+- Khi gửi, dữ liệu được kiểm tra với mẫu đã duyệt: thiếu tham số bắt buộc, tham số lạ, vượt độ dài, mẫu không ở trạng thái ENABLE → tin `FAILED` với lỗi rõ ràng, không gọi Zalo.
+
+## A.4 Webhook Zalo (`POST /api/public/messaging/zalo/webhook`, không cần đăng nhập)
+
+- Chữ ký: header `X-ZEvent-Signature: mac=<sha256 hex>` với `sha256(appId + rawBody + timestamp + oaSecretKey)` (`timestamp` lấy trong body).
+  Sai chữ ký → 401; chưa cấu hình `appId`/`oaSecretKey` → 503; body > 256 KB → 413.
+- Chống trùng: mỗi payload (SHA-256) chỉ xử lý một lần (`mkt.ProviderCallbacks`); gửi lại trả 200 `{"outcome":"DUPLICATE"}`.
+- `user_received_message` → nhật ký tin (`mkt.MessageDeliveryLogs`, theo `msg_id`) chuyển `DELIVERED`, ghi nhận Zalo user id ↔ số điện thoại.
+- `user_send_*` → lưu `mkt.InboundMessages`, tìm người gửi (tin Zalo gần nhất gửi tới user/số đó, kể cả người nhận chiến dịch; sau đó liên hệ, rồi lead theo SĐT),
+  ghi **hoạt động ZALO** trên lead/khách hàng và phát sự kiện **`message.replied`** (dùng làm trigger trong quy trình tự động). Không xác định được người gửi thì vẫn lưu, hiển thị ở tab *Tin khách trả lời*.
+
+# Phụ lục B. SMS (eSMS.vn): brandname, callback trạng thái, ngân sách, OTP
+
+## B.1 Cấu hình
+`messaging.sms`: `apiKey`*, `secretKey`*, `brandname` (CSKH), `smsType` (2 = CSKH), `marketingBrandname` + `marketingSmsType` (mặc định 1 = quảng cáo),
+`dailyLimit`, `apiUrl`. Tin MARKETING dùng brandname/loại tin quảng cáo nếu có, còn lại dùng brandname CSKH.
+
+## B.2 Callback trạng thái eSMS
+Mỗi tin gửi kèm `CallbackUrl = {PublicBaseUrl}/api/public/messaging/esms/callback?t=<HMAC theo id tin>`. eSMS gọi lại (GET hoặc POST) với
+`SMSID`, `SendStatus` (5 = đã nhận → `DELIVERED`; 4/6 = lỗi → `FAILED`), `TotalPrice` (cập nhật chi phí thực). Token sai → 401. Chống trùng như webhook Zalo.
+
+## B.3 Ngân sách SMS tháng
+Màn hình **SMS & chi phí** (`/messaging/sms`): ngân sách tháng (VND), số tin tối đa/tháng, đơn giá ước tính mỗi phần tin (GSM 160/153 ký tự,
+Unicode 70/67), ngưỡng cảnh báo %. Chi phí ước tính được ghi khi gửi, thay bằng `TotalPrice` khi eSMS báo về. Khi vượt ngân sách hoặc số tin:
+tin **MARKETING bị chặn** (`BLOCKED SMS_BUDGET`); tin **TRANSACTIONAL vẫn gửi** và được ghi audit `sms.over_budget_transactional`.
+Thông báo `MESSAGING_ALERT` khi đạt ngưỡng cảnh báo và khi đạt 100% (mỗi mốc một lần mỗi tháng). Tháng tính theo giờ Việt Nam.
+
+## B.4 OTP xác minh số điện thoại (cổng khách hàng)
+Hồ sơ cổng khách hàng có thẻ *Số điện thoại & nhắc lịch*: `POST /api/v1/portal/phone/otp {phone}` gửi mã 6 số (mẫu SMS `OTP_VERIFY`),
+`POST /api/v1/portal/phone/verify {code}` xác minh. Mã chỉ lưu dạng HMAC, hết hạn sau `ZaloSms:OtpLengthMinutes` (5) phút, tối đa
+`OtpMaxAttempts` (5) lần nhập; gửi lại sau `OtpResendSeconds` (60s); tối đa `OtpMaxPerPhonePerHour` (5) mã/số/giờ và `OtpMaxPerUserPerDay` (10) mã/người/ngày
+(→ 422 `otp_rate_limited`). Nội dung mã không được ghi vào nhật ký tin.
+
+## B.5 Nhắc lịch hẹn & hạn thanh toán cho khách hàng
+- Đồng ý nhận tin theo từng liên hệ: nhân viên (nút chuông trong danh sách liên hệ, `PUT /api/v1/contacts/{id}/reminder-preferences`, quyền `customers.update`)
+  hoặc khách tự bật trên cổng sau khi xác minh số (`PUT /api/v1/portal/phone/reminders`). Kênh: `ZALO_THEN_SMS` (mặc định), `ZALO`, `SMS`.
+- Cấu hình chung (`messaging.customerReminders`): bật/tắt, nhắc lịch hẹn trước N giờ (mặc định 24), nhắc hạn thanh toán trước N ngày (mặc định 3, 0), ngôn ngữ.
+- Bộ quét nhắc lịch của workspace chạy kèm: lịch hẹn loại APPOINTMENT/MEETING/DEMO/CONSULT có liên hệ đã đồng ý; đợt thanh toán còn nợ của hợp đồng
+  gửi cho mọi liên hệ của khách hàng đã bật nhắc hạn thanh toán. Mẫu: `CUSTOMER_APPOINTMENT_REMINDER`, `CUSTOMER_PAYMENT_REMINDER` (SMS có sẵn; Zalo cần ánh xạ mẫu ZNS cùng mã).
+  Mỗi mốc chỉ gửi một lần (khóa chống trùng); Zalo lỗi/chưa cấu hình thì gửi SMS khi kênh là `ZALO_THEN_SMS`.

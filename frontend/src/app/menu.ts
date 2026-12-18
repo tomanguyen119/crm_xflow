@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, MessageCircle, Smartphone,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { P } from '@/lib/permissions';
@@ -101,6 +101,8 @@ export const menu: MenuGroup[] = [
       { key: 'workflows', label: 'workflows', to: '/automation/workflows', icon: Workflow, perm: P.AutomationView },
       { key: 'executions', label: 'executions', to: '/automation/executions', icon: History, perm: P.AutomationView },
       { key: 'providers', label: 'providers', to: '/messaging/providers', icon: Bell, perm: P.MessagingManage },
+      { key: 'zaloOa', label: 'zaloOa', to: '/messaging/zalo', icon: MessageCircle, perm: P.MessagingManage },
+      { key: 'smsSpend', label: 'smsSpend', to: '/messaging/sms', icon: Smartphone, perm: P.MessagingManage },
     ],
   },
   {

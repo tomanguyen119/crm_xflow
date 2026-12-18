@@ -84,6 +84,13 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
   — PUT: changing an endpoint field (Zalo/SMS `apiUrl`, SMTP `host`/`port`, AI `baseUrl`) needs settings.manage (403 `endpoint_change_forbidden`) and clears the provider's stored secrets unless new ones are sent in the same request (the response then shows `configured:false`); re-sending the current value is not a change
   — test: `error` is a generic message with the HTTP status / provider error code; remote response bodies are never returned (details are in the server log)
 - `GET /api/public/unsubscribe?token=` (signed, no auth)
+- Zalo OA (`messaging.manage`): `GET messaging/zalo/status` · `POST messaging/zalo/connect {redirectUri}` → `{url,state,expiresAt}` · `POST messaging/zalo/oauth-callback {code,state,oaId}` · `POST messaging/zalo/refresh` · `POST messaging/zalo/disconnect`
+  · `GET messaging/zalo/templates` (paged, status) · `POST messaging/zalo/templates/sync` → `{total,created,updated,unavailable}` · `GET messaging/zalo/templates/{id}` · `GET|POST messaging/zalo/templates/{id}/mappings {code,name,language,params}` · `GET messaging/zalo/inbound` (paged, matched)
+- SMS (`messaging.manage`): `GET|PUT messaging/sms/budget` · `GET messaging/sms/dashboard?month=yyyy-MM` · `GET|PUT messaging/customer-reminders` · `POST messaging/customer-reminders/run`
+- `GET contacts/{id}/reminder-preferences` (customers.view) · `PUT` (customers.update) `{appointmentReminders,paymentReminders,channel}`; 422 `reminder_phone_missing`
+- Portal (`portal.access`, own account only): `GET portal/phone` · `POST portal/phone/otp {phone}` → `{challengeId,maskedPhone,expiresAt,resendAfterSeconds}` · `POST portal/phone/verify {code}` · `PUT portal/phone/reminders`; 422 `otp_*`, `phone_not_verified`, `portal_contact_not_linked`
+- Public, no auth: `POST /api/public/messaging/zalo/webhook` (X-ZEvent-Signature) · `GET|POST /api/public/messaging/esms/callback?t=`
+- Event `message.replied` (entity LEAD or CUSTOMER) — trigger for workflows
 
 ## Reporting & lead discovery (agent 7)
 - `dashboard/executive` (adds `delivery { projectsInProgress, lateProjects, openTickets }`, null without projects.view/tickets.view) · `dashboard/sales?from&to&ownerUserId` · `dashboard/marketing?from&to` (all from real data); collected revenue is net of confirmed refunds (payments CONFIRMED or REFUNDED, amount − refundedAmount)

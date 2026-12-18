@@ -19,6 +19,7 @@ const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 /** One component for both chat routes, so the turn being streamed survives the switch from /ai to /ai/c/:id after the conversation is created. */
 const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
+const zaloSms = () => import('@/pages/messaging/ZaloSmsPages') as unknown as Promise<Mod>;
 const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -35,6 +36,9 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/messaging/logs', perm: P.MessagingManage, element: named(messaging, 'MessageLogsPage') },
   { path: '/messaging/providers', perm: P.MessagingManage, element: named(messaging, 'ProvidersPage') },
   { path: '/messaging/unsubscribes', perm: P.MessagingManage, element: named(messaging, 'UnsubscribesPage') },
+  { path: '/messaging/zalo', perm: P.MessagingManage, element: named(zaloSms, 'ZaloOaPage') },
+  { path: '/messaging/zalo/callback', perm: P.MessagingManage, element: named(zaloSms, 'ZaloCallbackPage') },
+  { path: '/messaging/sms', perm: P.MessagingManage, element: named(zaloSms, 'SmsPage') },
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
   { path: '/discovery/campaigns/:id', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignDetailPage') },
   { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
