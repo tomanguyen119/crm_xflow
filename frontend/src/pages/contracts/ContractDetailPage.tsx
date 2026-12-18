@@ -29,6 +29,7 @@ import { ContractESignPanel } from '@/components/salesDocs/ContractESignPanel';
 import { PaymentProofsPanel } from '@/components/salesDocs/PaymentProofsPanel';
 import { InstallmentEditor, installmentsValid, type Installment } from './InstallmentEditor';
 import { ContractSupportPackageCard } from '@/pages/support/sla/SupportSlaComponents';
+import { PackageLineTag } from '@/components/products/PackageLine';
 
 function SignDialog({ open, onClose, id }: { open: boolean; onClose: () => void; id: number }) {
   const { t } = useTranslation();
@@ -220,7 +221,7 @@ export default function ContractDetailPage() {
               <Card bodyClassName="p-0">
                 <DataTable<QuotationItem> rows={c.items} rowKey={(r, i) => r.id ?? i} columns={[
                   { key: 'lineNumber', header: '#' },
-                  { key: 'description', header: t('quotations.description'), render: (r) => <div><div>{r.description}</div><div className="text-xs text-slate-500">{label('itemType', r.itemType)}{r.phase ? ` · ${r.phase}` : ''}</div></div> },
+                  { key: 'description', header: t('quotations.description'), render: (r) => <div className={r.parentItemId ? 'pl-4' : undefined}><div>{r.description}</div><div className="text-xs text-slate-500">{label('itemType', r.itemType)}{r.phase ? ` · ${r.phase}` : ''}</div><PackageLineTag item={r} /></div> },
                   { key: 'quantity', header: t('quotations.quantity'), align: 'right', render: (r) => `${r.quantity} ${r.unit}` },
                   { key: 'unitPrice', header: t('quotations.unitPrice'), align: 'right', render: (r) => formatMoney(r.unitPrice, c.currency) },
                   { key: 'discountPercent', header: t('quotations.discount'), align: 'right' },

@@ -149,6 +149,12 @@ Tests: `AutomationExtensionsTests` (save validation, quotation draft as approver
 contract from ACCEPTED quotation + causation depth, ticket/project task/reminder dispatch, AI agent + PROPOSED action, versions/rollback/immutability,
 schedule and inactive-customer scans) and `AutomationExtensionsUnitTests` (schedule maths in VN time, trigger matching, installments).
 
+## Campaign builder nodes (migration `1030_Campaign_Nodes_Packages.sql`)
+`wait_for_reply` and `branch_field` (both with an `else` output), `update_opportunity` and `convert_lead` — dispatched by `WorkflowEngine` to
+`CampaignNodeRunner`, validated by `CampaignNodeCatalog.Validate`. A waiting `wait_for_reply` keeps the execution `WAITING` on the node
+(`ResumeAt` = deadline) and is woken early by an inbound or manual reply; `CancelAsync` cancels open `wf.ReplyWaits`. Per-node statistics:
+`GET workflows/{id}/node-stats`. Details, permissions and APIs: `docs/modules/marketing.md` → "Campaign builder nodes and replies".
+
 ## Tests (`tests/XFlow.Crm.Tests/Automation`)
 Unit: condition evaluator, message policy/frequency cap, phone/email normalisation, unsubscribe token, HTML/Zalo rendering, reminder buckets, config validator.
 Integration (`AutomationApiFactory` with stub providers, test task/notification writers, stub webhook handler): seeded lead intake exactly once, depth guard, delay + resume, cancel, round-robin assignment, ai_generate vars, test-run, webhook HMAC + retry, dispatcher retry/backoff/FAILED, marketing consent/cap, unsubscribe link, dedupe, templates CRUD/preview, Zalo/SMS, provider settings masking, NO_PROVIDER, MailKit against an in-process SMTP server, scheduler buckets (maintenance, overdue payment, quotation expiry, task overdue, stale opportunity), workflow validation 400 / versioning / approval / meta.

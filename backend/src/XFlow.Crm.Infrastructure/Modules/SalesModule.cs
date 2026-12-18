@@ -31,6 +31,7 @@ public static class SalesModule
         services.AddScoped<IProductCatalogService, ProductCatalogService>();
         services.AddScoped<IQuotationService, QuotationService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<ProductPackageService>();
         services.AddScoped<IPaymentService, PaymentService>();
         services.AddScoped<IPaymentRefundService, PaymentRefundService>();
         services.AddScoped<QuotationExpiryJob>();

@@ -76,6 +76,13 @@ public sealed class SalesItemDto
     public decimal LineDiscount { get; set; }
     public decimal LineVat { get; set; }
     public decimal LineTotal { get; set; }
+    /// <summary>Product package (edition) version the line was priced with; contract module lines expanded from it carry ParentItemId.</summary>
+    public long? PackageVersionId { get; set; }
+    public long? PackageId { get; set; }
+    public string? PackageCode { get; set; }
+    public string? PackageName { get; set; }
+    public int? PackageVersionNo { get; set; }
+    public long? ParentItemId { get; set; }
 }
 
 public sealed class QuotationVersionDto
@@ -89,7 +96,7 @@ public sealed class QuotationVersionDto
 }
 
 public sealed record QuotationItemRequest(long? ProductId, long? ModuleId, string? ItemType, string? Description, string? Phase,
-    decimal Quantity, string? Unit, decimal? UnitPrice, decimal? DiscountPercent, decimal? VatPercent);
+    decimal Quantity, string? Unit, decimal? UnitPrice, decimal? DiscountPercent, decimal? VatPercent, long? PackageId = null);
 
 public sealed record QuotationRequest(long CustomerId, long? ContactId, long? OpportunityId, string? QuotationType, string? Title, string? Currency,
     DateTime? IssueDate, DateTime? ValidUntil, decimal? HeaderDiscountPercent, string? PaymentTerms, string? Notes, long? OwnerUserId,
@@ -210,15 +217,17 @@ WHERE IsDeleted = 0 AND QuotationGroupId = @g ORDER BY VersionNo", new { g = q.Q
             ?? throw new NotFoundException("Quotation", id);
         q.Items = (await conn.QueryAsync<SalesItemDto>(new CommandDefinition(@"
 SELECT i.Id, i.LineNumber, i.ProductId, p.Code AS ProductCode, p.Name AS ProductName, i.ModuleId, m.Name AS ModuleName, i.ItemType, i.Description,
-       i.Phase, i.Quantity, i.Unit, i.UnitPrice, i.DiscountPercent, i.VatPercent, i.LineSubTotal, i.LineDiscount, i.LineVat, i.LineTotal
+       i.Phase, i.Quantity, i.Unit, i.UnitPrice, i.DiscountPercent, i.VatPercent, i.LineSubTotal, i.LineDiscount, i.LineVat, i.LineTotal,
+       i.PackageVersionId, pv.PackageId, pk.Code AS PackageCode, pk.Name AS PackageName, pv.VersionNo AS PackageVersionNo
 FROM sales.QuotationItems i LEFT JOIN crm.Products p ON p.Id = i.ProductId LEFT JOIN crm.ProductModules m ON m.Id = i.ModuleId
+LEFT JOIN crm.ProductPackageVersions pv ON pv.Id = i.PackageVersionId LEFT JOIN crm.ProductPackages pk ON pk.Id = pv.PackageId
 WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationToken: ct))).ToList();
         return q;
     }
 
     // ------------------------------ create / update ------------------------------
     private sealed record ResolvedLine(long? ProductId, long? ModuleId, string ItemType, string Description, string? Phase, decimal Quantity,
-        string Unit, decimal UnitPrice, decimal DiscountPercent, decimal VatPercent);
+        string Unit, decimal UnitPrice, decimal DiscountPercent, decimal VatPercent, long? PackageVersionId = null);
 
     private void ValidateHeader(QuotationRequest r, bool isCreate)
     {
@@ -244,8 +253,8 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
              .When(it.VatPercent is null, $"items[{i}].vatPercent", "vatPercent is required (use 0 for VAT-exempt software licences).")
              .Percent($"items[{i}].vatPercent", it.VatPercent)
              .Max($"items[{i}].description", it.Description, 1000).Max($"items[{i}].phase", it.Phase, 100).Max($"items[{i}].unit", it.Unit, 50)
-             .When(it.ProductId is null && string.IsNullOrWhiteSpace(it.Description), $"items[{i}].description", "description is required for lines without a product.")
-             .When(it.ProductId is null && it.UnitPrice is null, $"items[{i}].unitPrice", "unitPrice is required for lines without a product.")
+             .When(it.ProductId is null && it.PackageId is null && string.IsNullOrWhiteSpace(it.Description), $"items[{i}].description", "description is required for lines without a product.")
+             .When(it.ProductId is null && it.PackageId is null && it.UnitPrice is null, $"items[{i}].unitPrice", "unitPrice is required for lines without a product.")
              .When(it.ProductId is null && it.ModuleId is not null, $"items[{i}].productId", "productId is required when moduleId is set.");
         }
         v.ThrowIfInvalid();
@@ -305,10 +314,19 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
             "SELECT Id, ProductId, Name FROM crm.ProductModules WHERE Id IN @moduleIds AND IsDeleted=0", new { moduleIds }, tx, cancellationToken: ct)))
             .ToDictionary(x => x.Id);
 
+        var packages = await ProductPackageService.LoadForLinesAsync(conn, tx, items.Where(i => i.PackageId is not null).Select(i => i.PackageId!.Value), ct);
+
         var result = new List<ResolvedLine>();
         for (var i = 0; i < items.Count; i++)
         {
             var it = items[i];
+            if (it.PackageId is { } packageId)
+            {
+                if (ProductPackageLines.Resolve(it, i, packages.GetValueOrDefault(packageId), currency, v) is { } pl)
+                    result.Add(new ResolvedLine(pl.ProductId, null, pl.ItemType, pl.Description, string.IsNullOrWhiteSpace(it.Phase) ? null : it.Phase.Trim(), it.Quantity,
+                        pl.Unit, pl.UnitPrice, it.DiscountPercent ?? 0, it.VatPercent ?? 0, pl.PackageVersionId));
+                continue;
+            }
             string? defaultDescription = null;
             if (it.ProductId is { } pid)
             {
@@ -356,11 +374,11 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
             var l = lines[i]; var p = priced.Lines[i];
             await conn.ExecuteAsync(new CommandDefinition(@"
 INSERT INTO sales.QuotationItems (QuotationId, LineNumber, ProductId, ModuleId, ItemType, Description, Phase, Quantity, Unit, UnitPrice,
-  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal)
+  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal, PackageVersionId)
 VALUES (@quotationId, @line, @ProductId, @ModuleId, @ItemType, @Description, @Phase, @Quantity, @Unit, @UnitPrice,
-  @DiscountPercent, @VatPercent, @sub, @disc, @vat, @total)",
+  @DiscountPercent, @VatPercent, @sub, @disc, @vat, @total, @PackageVersionId)",
                 new { quotationId, line = i + 1, l.ProductId, l.ModuleId, l.ItemType, l.Description, l.Phase, l.Quantity, l.Unit, l.UnitPrice,
-                    l.DiscountPercent, l.VatPercent, sub = p.SubTotal, disc = p.Discount, vat = p.Vat, total = p.Total }, tx, cancellationToken: ct));
+                    l.DiscountPercent, l.VatPercent, sub = p.SubTotal, disc = p.Discount, vat = p.Vat, total = p.Total, l.PackageVersionId }, tx, cancellationToken: ct));
         }
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.Quotations SET SubTotal=@SubTotal, DiscountAmount=@DiscountAmount, VatAmount=@VatAmount, TotalAmount=@TotalAmount WHERE Id=@quotationId",
@@ -601,9 +619,9 @@ FROM sales.Quotations WHERE Id=@id",
             new { id, groupId, version = maxVersion + 1, today, userId = _user.UserId }, tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(@"
 INSERT INTO sales.QuotationItems (QuotationId, LineNumber, ProductId, ModuleId, ItemType, Description, Phase, Quantity, Unit, UnitPrice,
-  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal)
+  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal, PackageVersionId)
 SELECT @newId, LineNumber, ProductId, ModuleId, ItemType, Description, Phase, Quantity, Unit, UnitPrice,
-  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal
+  DiscountPercent, VatPercent, LineSubTotal, LineDiscount, LineVat, LineTotal, PackageVersionId
 FROM sales.QuotationItems WHERE QuotationId=@id", new { id, newId }, tx, cancellationToken: ct));
         await SetStatusAsync(conn, tx, id, QuotationStatuses.Superseded, "", null, ct);
         await _audit.WriteAsync(conn, tx, "QUOTATION_SUPERSEDED", SalesEntityTypes.Quotation, id, new { q.Status }, new { Status = QuotationStatuses.Superseded, newVersionId = newId }, ct);

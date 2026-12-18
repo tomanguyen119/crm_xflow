@@ -51,6 +51,8 @@ public static class AutomationModule
         services.AddScoped<IScheduledScanner, ScheduledScanner>();
         services.AddScoped<WorkflowAdminService>();
         services.AddScoped<WorkflowActionRunner>();
+        services.AddScoped<CampaignNodeRunner>();
+        services.AddScoped<CampaignNodeAdminService>();
         services.AddScoped<WorkflowReminderDispatcher>();
         services.TryAddScoped<IAiTextGenerator, AnthropicTextGenerator>();
         services.AddHttpClient(AnthropicTextGenerator.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))

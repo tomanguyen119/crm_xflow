@@ -19,11 +19,14 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { EnumSelect, Field, Input, Textarea } from '@/components/ui/form';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 import { ContactSelect, CustomerSelect, ModuleSelect, OpportunitySelect, ProductSelect } from '@/components/shared/pickers';
+import { PackageSelect, useActivePackages } from '@/components/products/PackageLine';
+import { packageLinePrice, type ProductPackage } from '@/lib/productPackages';
 
 const pct = z.number().min(0).max(100);
 const itemSchema = z.object({
   productId: z.number().nullable(),
   moduleId: z.number().nullable(),
+  packageId: z.number().nullable().optional(),
   itemType: z.string().min(1),
   description: z.string().trim().min(1).max(1000),
   phase: z.string().max(100).optional().nullable(),
@@ -50,7 +53,7 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 type ItemValues = FormValues['items'][number];
 
-const emptyItem = (): ItemValues => ({ productId: null, moduleId: null, itemType: 'LICENSE', description: '', phase: '', quantity: 1, unit: '', unitPrice: 0, discountPercent: 0, vatPercent: 10 });
+const emptyItem = (): ItemValues => ({ productId: null, moduleId: null, packageId: null, itemType: 'LICENSE', description: '', phase: '', quantity: 1, unit: '', unitPrice: 0, discountPercent: 0, vatPercent: 10 });
 
 interface LookupResult { unitPrice?: number; unit?: string; price?: number }
 
@@ -77,7 +80,7 @@ export default function QuotationEditorPage() {
       title: q.title, customerId: q.customerId, contactId: q.contactId ?? null, opportunityId: q.opportunityId ?? null, quotationType: q.quotationType,
       issueDate: toDateInput(q.issueDate), validUntil: toDateInput(q.validUntil), currency: q.currency, headerDiscountPercent: q.headerDiscountPercent ?? 0,
       paymentTerms: q.paymentTerms ?? '', notes: q.notes ?? '',
-      items: (q.items ?? []).map((i) => ({ productId: i.productId ?? null, moduleId: i.moduleId ?? null, itemType: i.itemType, description: i.description, phase: i.phase ?? '', quantity: i.quantity, unit: i.unit, unitPrice: i.unitPrice, discountPercent: i.discountPercent, vatPercent: i.vatPercent })),
+      items: (q.items ?? []).map((i) => ({ productId: i.productId ?? null, moduleId: i.moduleId ?? null, packageId: i.packageId ?? null, itemType: i.itemType, description: i.description, phase: i.phase ?? '', quantity: i.quantity, unit: i.unit, unitPrice: i.unitPrice, discountPercent: i.discountPercent, vatPercent: i.vatPercent })),
     });
   }, [existing.data, form]);
 
@@ -90,8 +93,25 @@ export default function QuotationEditorPage() {
     [items, headerDiscount, currency],
   );
 
+  const { packages } = useActivePackages();
+  /** Fills a package line (product, price of the licence / maintenance, unit, description); the server prices it the same way. */
+  const applyPackage = (index: number, pkg: ProductPackage | null) => {
+    form.setValue(`items.${index}.packageId`, pkg?.id ?? null, { shouldDirty: true });
+    if (!pkg) return;
+    const it = form.getValues(`items.${index}`);
+    const itemType = it.itemType === 'MAINTENANCE' ? 'MAINTENANCE' : 'LICENSE';
+    form.setValue(`items.${index}.productId`, pkg.productId, { shouldDirty: true });
+    form.setValue(`items.${index}.moduleId`, null);
+    form.setValue(`items.${index}.itemType`, itemType);
+    const price = packageLinePrice(itemType, pkg);
+    if (price !== null) form.setValue(`items.${index}.unitPrice`, price, { shouldDirty: true });
+    if (!it.unit) form.setValue(`items.${index}.unit`, t('campaignX.packages.unit'));
+    if (!it.description) form.setValue(`items.${index}.description`, `${pkg.productName ?? ''} ${pkg.edition} – ${pkg.name}`.trim(), { shouldDirty: true });
+  };
+
   const lookup = async (index: number, silent = false) => {
     const it = form.getValues(`items.${index}`);
+    if (it.packageId) { applyPackage(index, packages.find((p) => p.id === it.packageId) ?? null); return; }
     if (!it.productId) return;
     try {
       const r = await api.get<LookupResult | number | null>('price-lists/lookup', { productId: it.productId, moduleId: it.moduleId ?? undefined, itemType: it.itemType });
@@ -174,8 +194,9 @@ export default function QuotationEditorPage() {
                   <tr key={f.id}>
                     <td className="px-2 py-2 text-slate-500">{i + 1}</td>
                     <td className="space-y-1 px-2 py-1.5">
-                      <Controller control={form.control} name={`items.${i}.productId`} render={({ field }) => <ProductSelect value={field.value} onChange={(v) => { field.onChange(v); form.setValue(`items.${i}.moduleId`, null); if (v) void lookup(i, true); }} />} />
-                      <Controller control={form.control} name={`items.${i}.moduleId`} render={({ field }) => <ModuleSelect productId={items?.[i]?.productId} value={field.value} onChange={(v) => { field.onChange(v); void lookup(i, true); }} />} />
+                      <Controller control={form.control} name={`items.${i}.productId`} render={({ field }) => <ProductSelect value={field.value} onChange={(v) => { field.onChange(v); form.setValue(`items.${i}.moduleId`, null); form.setValue(`items.${i}.packageId`, null); if (v) void lookup(i, true); }} />} />
+                      <Controller control={form.control} name={`items.${i}.moduleId`} render={({ field }) => <ModuleSelect productId={items?.[i]?.productId} value={field.value} disabled={!!items?.[i]?.packageId} onChange={(v) => { field.onChange(v); void lookup(i, true); }} />} />
+                      <Controller control={form.control} name={`items.${i}.packageId`} render={({ field }) => <PackageSelect value={field.value} packages={packages} onChange={(pkg) => applyPackage(i, pkg)} />} />
                     </td>
                     <td className="px-2 py-1.5"><EnumSelect group="itemType" codes={ItemTypes} placeholder={false} {...form.register(`items.${i}.itemType`, { onChange: () => void lookup(i, true) })} /></td>
                     <td className="space-y-1 px-2 py-1.5">

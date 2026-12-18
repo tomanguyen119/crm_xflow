@@ -23,6 +23,29 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 - `GET price-lists/lookup?productId=&moduleId=&itemType=&currency=VND&date=` → active price: list `IsActive`, `EffectiveFrom ≤ date ≤ EffectiveTo`,
   same currency, exact module match (no fallback from module to product), latest `EffectiveFrom` wins. 404 when none. No prices are seeded.
 
+## Product packages / editions (migration `1030_Campaign_Nodes_Packages.sql`, `Infrastructure/Sales/ProductPackageService.cs`)
+A package (e.g. HrOnline Basic / Standard / Enterprise) is a set of modules of one product + a user tier (`minUsers`..`maxUsers`, either open)
++ a list price + an optional maintenance % (else the product's `defaultMaintenanceRatePercent`).
+- Versioned: `crm.ProductPackages` holds code / name / edition / active flag and `CurrentVersionNo`; the content lives in immutable
+  `crm.ProductPackageVersions` + `crm.ProductPackageVersionModules` (update/delete blocked by triggers, THROW 51080/51081). Changing modules,
+  tier, price, currency or maintenance % creates version N+1 (audit `PRODUCT_PACKAGE_VERSION_CREATED`); renaming keeps the version.
+- API (`/api/v1/product-packages`): `GET` (productId, isActive, search) · `GET {id}` (with versions) · `GET {id}/versions/{no}` — `products.view`;
+  `POST` · `PUT {id}` (rowVersion) · `POST {id}/active {isActive, rowVersion}` · `DELETE {id}` — `products.manage`.
+  Validation: code `[A-Za-z0-9][A-Za-z0-9_.-]*` unique, name, edition, users 1..1 000 000 with max ≥ min, price ≥ 0 (2 decimals), ISO currency,
+  maintenance 0..100, 1..200 active modules of the same product. `422 package_product_inactive` (activate a package of an inactive product),
+  `422 package_in_use` (delete a package used by a quotation or contract — deactivate it instead). Audit `PRODUCT_PACKAGE_*` on `PRODUCT_PACKAGE`.
+- Quotation line: `items[].packageId` with `itemType` LICENSE (unit price = list price) or MAINTENANCE (list price × maintenance %); the product
+  is the package's product, no module, same currency as the quotation; `unitPrice` / `unit` / `description` default from the package. The line
+  stores `PackageVersionId`, so later versions do not change it (`SalesItemDto.packageId/packageCode/packageName/packageVersionNo`).
+- Contract: `from-quotation` copies `PackageVersionId` and expands every package LICENSE line into one zero-priced line per module of that version
+  (`ParentItemId` = the package line, same quantity / unit / VAT). The package line keeps the price, contract totals are unchanged, and the
+  installed base (`cs.CustomerProducts`) gets the product row plus one row per module. Product revenue reports ignore the child lines.
+- UI: Products → product detail → "Gói sản phẩm / phiên bản" (`components/products/ProductPackagesCard.tsx`: list, create / edit with module
+  checklist and new-version hint, version history, activate / stop selling, delete); package picker on quotation lines; package tag on quotation and
+  contract lines (module lines shown as "thuộc gói …").
+- Tests: `Automation/CampaignNodeUnitTests.cs` (`ProductPackageRulesTests`), `Sales/ProductPackageTests.cs` (CRUD, versioning, immutability,
+  403 for SALES_STAFF, validation, inactive product, in-use delete, quotation pricing, contract expansion + installed base).
+
 ## Quotations
 - Lines: `itemType` ∈ LICENSE, IMPLEMENTATION, CUSTOMIZATION, INTEGRATION, TRAINING, MAINTENANCE, UPGRADE, HOSTING, OTHER; optional `phase`, `productId`,
   `moduleId`. `vatPercent` is **required** per line (0 for VAT-exempt licences). When `unitPrice`/`unit` are omitted they come from the active price

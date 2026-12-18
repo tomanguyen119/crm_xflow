@@ -184,7 +184,7 @@ FROM sales.ContractItems ci
 JOIN sales.Contracts c ON c.Id = ci.ContractId
 LEFT JOIN crm.Products pr ON pr.Id = ci.ProductId
 WHERE {q.Contracts(productLine: false)} AND c.Status IN {SignedStatuses} AND c.SignedAt >= @from AND c.SignedAt < @to
-  AND (@pl IS NULL OR pr.ProductLine = @pl)
+  AND ci.ParentItemId IS NULL AND (@pl IS NULL OR pr.ProductLine = @pl)
 GROUP BY pr.Id, pr.Code, pr.Name, pr.ProductLine
 ORDER BY SUM(ci.LineTotal) DESC;";
 

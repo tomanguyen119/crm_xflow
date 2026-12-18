@@ -189,7 +189,7 @@ public static class AutomationCatalog
             F("maxTokens", "number", false, "Số token tối đa", null, null, 1024),
         }),
         new NodeTypeMeta(Automation.NodeTypes.End, "Kết thúc", "logic", false, Array.Empty<ConfigField>()),
-    }.Concat(ExtNodeCatalog.NodeTypes).ToList();
+    }.Concat(ExtNodeCatalog.NodeTypes).Concat(CampaignNodeCatalog.NodeTypes).ToList();
 }
 
 /// <summary>Structural validation (<see cref="WorkflowValidator"/>) plus semantic checks of node configuration.</summary>
@@ -203,6 +203,7 @@ public static class WorkflowConfigValidator
         foreach (var n in def.Nodes)
         {
             errors.AddRange(ExtNodeCatalog.Validate(n, triggerEvent));
+            errors.AddRange(CampaignNodeCatalog.Validate(n, triggerEvent));
             switch (n.Type)
             {
                 case NodeTypes.Condition when n.Str("op") is { } op && !ConditionEvaluator.Ops.Contains(op):

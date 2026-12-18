@@ -185,6 +185,50 @@ Errors: `400` validation (per-field `errors`), `403`, `404`, `409` rowVersion / 
 Audit actions: `segment.created|updated|deleted`, `tags.added|removed`, `campaign.created|updated|deleted|cost_updated|audience_built|approved|
 scheduled|unscheduled|paused|resumed|cancelled|sending_started|completed`.
 
+## Campaign builder nodes and replies (migration `1030_Campaign_Nodes_Packages.sql`)
+The campaign builder is the automation workflow builder (`/automation/workflows/{id}`); four nodes are added for campaign flows
+(`Core/Automation/CampaignNodes.cs`, runner `Infrastructure/Automation/CampaignNodeRunner.cs`). They are validated when a workflow is saved
+(`CampaignNodeCatalog.Validate`, mirrored client-side in `frontend/src/lib/campaignNodes.ts`), appear in the palette with a config form
+(`automation/meta` → `nodeTypes`) and log one row per visit and recipient in `wf.CampaignNodeOutcomes` (inside the step transaction).
+The recipient is the lead of the context, else the contact, else the customer (campaign events load the payload `leadId` / `contactId` / `customerId`).
+
+| Node | Config | Behaviour | Outcomes |
+|---|---|---|---|
+| `wait_for_reply` (else = no reply) | `days` 0..90, `hours` 0..23 (at least one > 0), `channel` ANY/EMAIL/ZALO/SMS | Registers a `wf.ReplyWaits` row (deadline = now + span; replies count from the last message the execution sent, else the campaign event time) and parks the execution (`WAITING`). A matching reply (lead / contact id, normalised e-mail or phone, or the customer) continues on `next`; at the deadline it continues on `else`. Cancelling the execution cancels the wait. Test runs skip to `else`. | WAITING, REPLIED, TIMED_OUT, NO_RECIPIENT, TEST_RUN |
+| `branch_field` (else = false) | `field` lead.score / lead.grade / lead.status / lead.priority / tag; `op` (score: gte gt lte lt eq neq; codes: eq neq in; tag: has not_has); `value` | Compares the lead field, or the tags (`mkt.EntityTags`) of the lead / contact / customer. | TRUE, FALSE |
+| `update_opportunity` | `stage` (open stage), `createIfMissing` (true), `onlyForward` (true), `name` (placeholders), `estimatedValue` | Moves the recipient's open opportunity (the one linked to the lead first, else the customer's latest) with `OpportunityService.ChangeStageAsync` (never backwards when `onlyForward`), or creates one with `OpportunityService.CreateAsync` (owner = lead owner, else customer owner; `LeadId` kept). A lead without customer is skipped. | CREATED, MOVED, UNCHANGED, NO_CUSTOMER, NO_OPPORTUNITY |
+| `convert_lead` | `createOpportunity`, `opportunityName` | `LeadService.ConvertAsync` (the existing conversion: customer match/creation, contact, optional opportunity). Converted / duplicate / unqualified leads are skipped. Later nodes see the converted lead. | CONVERTED, ALREADY_CONVERTED, NOT_CONVERTIBLE, NO_LEAD |
+
+**Permissions of the record-changing nodes.** They act as the campaign owner when the execution comes from a `campaign.*` event of a campaign with
+an owner, otherwise as the user who activated the workflow (`wf.Workflows.ApprovedBy`). That user needs `opportunities.update` (move),
+`opportunities.create` (create) or `leads.convert` and the record must be in the user's data scope; otherwise the step fails with the reason.
+**Idempotency:** results are recorded in `wf.WorkflowActionResults` (a re-executed node is skipped), an open opportunity is moved instead of
+creating a second one, a converted lead is never converted twice.
+
+### Replies
+Replies were not captured before; they are now stored in `mkt.MessageReplies` (channel, normalised sender, lead / contact / customer, answered
+delivery log and campaign, subject, first 1000 characters, source INTEGRATION / MANUAL) together with a `crm.Activities` row on the lead / customer.
+- `POST /api/integration/v1/message-replies` — inbound integration (mail gateway, Zalo OA relay, SMS MO forwarder), signed like every
+  integration call (`X-Api-Key` + HMAC, see `docs/INTEGRATION_GUIDE.md` §8b). Body `{channel, from, messageId?, inReplyTo?, receivedAt?, subject?, text?}`.
+  `201` new reply / `200` duplicate `messageId` (idempotent per application); response `{replyId, duplicate, channel, sender, leadId, contactId,
+  customerId, campaignId, wokenExecutions}`. Waiting executions that match are resumed at once. Audit `REPLY_RECEIVED`.
+- `POST /api/v1/reply-waits/{id}/mark-replied {note?}` (`automation.manage`) — manual "replied" (phone call, meeting): records a MANUAL reply and
+  resumes the execution on the replied branch. `422 reply_wait_not_waiting` when the wait or the execution is no longer waiting. Audit `REPLY_MARKED`.
+- `GET /api/v1/message-replies?leadId&contactId&customerId&campaignId&channel` (`campaigns.view`).
+
+### Per-node statistics
+- `GET /api/v1/workflows/{id}/node-stats?from&to&includeTestRuns` (`automation.view`; from/to = Vietnamese days): every node of the current
+  definition with executions, visits, step-log statuses `[{code,count}]`, recipient outcomes `[{code,count}]` and recipients waiting now.
+- `GET /api/v1/workflows/{id}/node-stats/{nodeId}/recipients?outcome&includeTestRuns&page&pageSize` — recipients with outcome, detail, execution
+  and, for waits, `waitId`, `waitStatus`, `waitDeadlineAt`.
+- UI: "Thống kê theo bước" panel under the builder (`components/automation/NodeStatsPanel.tsx`); click an outcome to list its recipients and
+  mark a waiting recipient as replied.
+
+Tables (1030): `mkt.MessageReplies` (unique `(SourceApplicationId, ExternalMessageId)`), `wf.ReplyWaits`, `wf.CampaignNodeOutcomes`.
+Tests: `Automation/CampaignNodeUnitTests.cs` (validation, branch evaluation), `Automation/CampaignNodeTests.cs` (save validation, signed reply wakes
+the flow + idempotency + 401/400, manual mark-replied 403/404/400/422, timeout branch and cancel, opportunity create / move / no-backward /
+missing permission, tag branch + conversion once, test runs and stats).
+
 ## Configuration
 `Marketing:ApprovalThreshold` (500), `Marketing:MaxAudience` (100000), `Marketing:WorkerIntervalSeconds` (15), `Marketing:MaxBatchPerTick` (500),
 `Marketing:LeaseMinutes` (5), `Marketing:TrackingSecret` (optional), `Workers:Enabled`. Uses `Messaging:PublicBaseUrl` /

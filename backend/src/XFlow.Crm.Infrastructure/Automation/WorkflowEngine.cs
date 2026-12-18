@@ -202,7 +202,8 @@ WHERE Id=@executionId AND Status='WAITING' AND ResumeAt <= @now", new { executio
             throw new BusinessRuleException("execution_not_active", $"Execution is {current.Status} and cannot be cancelled.");
         await conn.ExecuteAsync(new CommandDefinition(@"UPDATE wf.WorkflowExecutions SET Status='CANCELLED', FinishedAt=@now, LockedUntil=NULL, ResumeAt=NULL,
     Error=N'Cancelled by user' WHERE Id=@executionId;
-UPDATE wf.WorkflowReminders SET Status='CANCELLED' WHERE ExecutionId=@executionId AND Status='PENDING';", new { executionId, now = _clock.UtcNow }, tx, cancellationToken: ct));
+UPDATE wf.WorkflowReminders SET Status='CANCELLED' WHERE ExecutionId=@executionId AND Status='PENDING';
+UPDATE wf.ReplyWaits SET Status='CANCELLED', ResolvedAt=@now WHERE ExecutionId=@executionId AND Status='WAITING';", new { executionId, now = _clock.UtcNow }, tx, cancellationToken: ct));
         await InsertLogAsync(conn, tx, executionId, current.CurrentNodeId ?? "-", "cancel", "CANCELLED", "Cancelled by user", ct);
         await _audit.WriteAsync(conn, tx, "CANCEL", "WORKFLOW_EXECUTION", executionId, new { current.Status }, new { Status = "CANCELLED" }, ct);
         await tx.CommitAsync(ct);
@@ -436,6 +437,8 @@ JOIN sec.Roles r ON r.Id=ur.RoleId WHERE r.Code=@role AND u.IsActive=1 AND u.IsD
             }
             case var t when ExtNodeTypes.All.Contains(t):
                 return await _sp.GetRequiredService<WorkflowActionRunner>().ExecuteAsync(n, exec, state, ctx, ct);
+            case var t when CampaignNodeTypes.All.Contains(t):
+                return await _sp.GetRequiredService<CampaignNodeRunner>().ExecuteAsync(n, exec, state, ctx, ct);
             default:
                 return new NodeOutcome("FAILED", $"Unsupported node type '{n.Type}'", null, Fail: true);
         }

@@ -16,6 +16,7 @@ import { Checkbox, Field, Input, Textarea } from '@/components/ui/form';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { QueryView } from '@/components/ui/states';
 import { ProductFormDialog } from './ProductFormDialog';
+import { ProductPackagesCard } from '@/components/products/ProductPackagesCard';
 
 function ModuleDialog({ open, onClose, productId, module }: { open: boolean; onClose: () => void; productId: number; module: ProductModule | null }) {
   const { t } = useTranslation();
@@ -101,6 +102,7 @@ export default function ProductDetailPage() {
                 ) },
               ]} />
             </Card>
+            <ProductPackagesCard productId={p.id} modules={p.modules ?? []} />
             <ProductFormDialog open={editing} onClose={() => setEditing(false)} product={p} />
             <ModuleDialog open={mod !== null} onClose={() => setMod(null)} productId={p.id} module={mod === 'new' ? null : mod} />
             <ConfirmDialog open={!!toDelete} onClose={() => setToDelete(null)} danger loading={remove.isPending} onConfirm={() => toDelete && remove.mutate(toDelete.id)} />

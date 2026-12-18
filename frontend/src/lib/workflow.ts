@@ -1,5 +1,6 @@
 import { tx } from './i18n-helpers';
 import { EXT_FALLBACK_SCHEMAS, EXT_NODE_TYPES, validateExtNode } from './automationX';
+import { CAMPAIGN_FALLBACK_SCHEMAS, CAMPAIGN_NODE_TYPES, validateCampaignNode } from './campaignNodes';
 
 /**
  * Workflow definition helpers mirroring backend XFlow.Crm.Core.Automation.WorkflowDefinition / WorkflowValidator.
@@ -24,7 +25,7 @@ export interface ConfigField {
   label?: string;
 }
 
-export const KNOWN_NODE_TYPES = ['condition', 'delay', 'send_email', 'send_zalo', 'send_sms', 'create_task', 'assign_owner', 'notify', 'update_field', 'webhook', 'ai_generate', ...EXT_NODE_TYPES, 'end'];
+export const KNOWN_NODE_TYPES = ['condition', 'delay', 'send_email', 'send_zalo', 'send_sms', 'create_task', 'assign_owner', 'notify', 'update_field', 'webhook', 'ai_generate', ...EXT_NODE_TYPES, ...CAMPAIGN_NODE_TYPES, 'end'];
 
 /** Used when automation/meta does not describe a node type: the fields the backend validator/engine reads. */
 export const FALLBACK_SCHEMAS: Record<string, ConfigField[]> = {
@@ -40,6 +41,7 @@ export const FALLBACK_SCHEMAS: Record<string, ConfigField[]> = {
   webhook: [{ key: 'url', type: 'string', required: true }],
   ai_generate: [{ key: 'prompt', type: 'text', required: true }, { key: 'outputKey', type: 'string', required: true }],
   ...EXT_FALLBACK_SCHEMAS,
+  ...CAMPAIGN_FALLBACK_SCHEMAS,
   end: [],
 };
 
@@ -113,7 +115,7 @@ export function validateWorkflow(def: WfDefinition, triggerEvent?: string | null
       case 'update_field': need('field'); break;
       case 'webhook': if (!/^https:\/\/\S+$/i.test(str(n, 'url') ?? '')) errors.push({ key: 'automation.webhookHttps', params: { id: n.id } }); break;
       case 'ai_generate': need('prompt'); need('outputKey'); break;
-      default: errors.push(...validateExtNode(n, triggerEvent)); break;
+      default: errors.push(...validateExtNode(n, triggerEvent), ...validateCampaignNode(n, triggerEvent)); break;
     }
   }
   if (errors.length === 0 && hasCycleWithoutDelay(def)) errors.push({ key: 'automation.cycle' });

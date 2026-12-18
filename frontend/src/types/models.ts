@@ -78,6 +78,8 @@ export interface QuotationItem {
   id?: number; lineNumber?: number; productId?: number | null; moduleId?: number | null; itemType: string; description: string; phase?: string | null;
   quantity: number; unit: string; unitPrice: number; discountPercent: number; vatPercent: number;
   lineSubTotal?: number; lineDiscount?: number; lineVat?: number; lineTotal?: number;
+  /** Product package line (priced from package version packageVersionNo); contract module lines expanded from it carry parentItemId. */
+  packageId?: number | null; packageVersionId?: number | null; packageCode?: string | null; packageName?: string | null; packageVersionNo?: number | null; parentItemId?: number | null;
 }
 
 export interface QuotationVersion { id: number; code?: string; versionNo: number; status: string; totalAmount?: number; createdAt?: string }
