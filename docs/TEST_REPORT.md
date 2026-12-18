@@ -6,7 +6,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **459 / 459 pass**, 0 skip, ~35 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **554 / 554 pass**, 0 skip, ~41 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
 | Frontend unit | Vitest | **86 / 86 pass** (13 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
@@ -38,6 +38,7 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | Delivery (dự án, cổng KH, hỗ trợ) | 8 (+4 CPM trong Core) | Tạo dự án từ hợp đồng idempotent; Gantt/đường găng; chặn vòng phụ thuộc; cô lập dữ liệu giữa khách hàng; bình luận nội bộ ẩn; cổng nghiệm thu + quyền `portal.approve`; upload/duyệt dữ liệu; vòng đời ticket; SLA breach phát một lần; CR miễn phí cần IN_SCOPE; KB; dashboard giao hàng |
 | AI Agent Center | 38 | Vòng lặp tool với client giả lập; agent không đọc được dữ liệu ngoài phạm vi người dùng; quyền theo từng agent; hành động đề xuất chỉ chạy sau xác nhận có quyền; từ chối; vượt ngân sách token; giới hạn số vòng; xử lý `refusal`/`max_tokens`; ngân sách token tổ chức; cổng kiểm chứng (sửa một lần rồi giữ lại câu trả lời không có nguồn); SSE tiến trình, huỷ khi client ngắt |
 | Hạ tầng | 4 | Fixture, problem+json, OpenAPI sinh được cho mọi controller |
+| Rà soát bảo mật (`Security/`) | 90 | Chiếm tài khoản qua `users.manage`; lộ secret nhà cung cấp/SSRF (đổi endpoint, guard IP công khai, SMTP, không trả body); cổng khách hàng gửi tệp nội bộ; phạm vi dữ liệu báo giá, tệp liên hệ/dự án/ticket; chính sách địa chỉ IP (IPv4/IPv6 đặc biệt) |
 
 ## 3. Lỗi phát hiện và đã sửa trong quá trình kiểm thử
 
@@ -53,6 +54,15 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | ADMIN thiếu quyền `portal.*` mới → test quản trị người dùng 403 | Chạy toàn bộ test sau khi gộp | Bổ sung ánh xạ quyền trong migration |
 | E2E điều hướng trước khi đăng nhập xong | E2E trên hệ thống thật | Helper chờ phiên đăng nhập |
 | Tool `stale opportunities` của AI agent sai điều kiện | Test smoke từng tool trên dữ liệu thật | Sửa truy vấn (agent 9) |
+| **[Bảo mật – CAO]** Người có `users.manage` (không phải ADMIN) đặt lại mật khẩu/2FA, đổi email, khoá, xoá hoặc gỡ vai trò của tài khoản có nhiều quyền hơn (ví dụ ADMIN) → chiếm tài khoản quản trị | Rà soát bảo mật đối kháng (test chứng minh) | Mọi thao tác quản trị lên người dùng khác yêu cầu quyền của người bị tác động là tập con quyền của người thao tác, ngược lại 403 `target_has_more_permissions`; test `Users_manage_cannot_*` |
+| **[Bảo mật – CAO]** `messaging.manage` đổi `apiUrl` Zalo/SMS (hoặc host SMTP) trong khi secret đã lưu vẫn giữ, rồi bấm "gửi thử" → CRM gửi access token tới máy chủ của kẻ tấn công; đồng thời là SSRF có đọc lại body phản hồi | Rà soát bảo mật đối kháng (test chứng minh) | Đổi endpoint cần `settings.manage` (403 `endpoint_change_forbidden`) và xoá secret nếu không nhập lại; audit `provider.endpoint_changed`; client Zalo/SMS/AI/callback đồng bộ dùng guard IP công khai lúc kết nối; SMTP chỉ tới IP công khai trừ khi bật `Messaging:AllowPrivateSmtpHosts`; kết quả gửi thử không trả body; test `ProviderSettingsSecurityTests`, `ProviderSecretExfiltrationTests` |
+| **[Bảo mật – CAO]** Khách hàng "gửi dữ liệu" bằng `fileId` của tệp nội bộ do nhân viên upload → hệ thống bật `IsCustomerVisible` và khách tải được tài liệu nội bộ (giá vốn, biên lợi nhuận) | Rà soát bảo mật đối kháng (test chứng minh) | Chỉ chấp nhận tệp do người dùng cùng công ty upload vào đúng dự án qua cổng, còn lại 404; không bao giờ đổi cờ hiển thị; phê duyệt chỉ tham chiếu tệp của dự án đã chia sẻ; test `Portal_data_submission_*`, `DeliveryTests` |
+| **[Bảo mật – TRUNG BÌNH]** Tạo báo giá không kiểm tra phạm vi dữ liệu khách hàng → nhân viên OWN đọc được thông tin khách của người khác qua báo giá/PDF | Rà soát bảo mật đối kháng (test chứng minh) | Kiểm tra khách hàng (404) và cơ hội (400) theo phạm vi người dùng khi tạo/sửa báo giá; test `Quotation_create_must_respect_customer_data_scope`, `Quotation_relations_must_be_in_the_callers_data_scope` |
+| **[Bảo mật – TRUNG BÌNH]** Tệp đính kèm liên hệ (CONTACT) không áp phạm vi dữ liệu → nhân viên khác tải được CMND/số tài khoản của liên hệ không thuộc mình | Rà soát bảo mật đối kháng (test chứng minh) | Phạm vi theo người phụ trách khách hàng của liên hệ (như ContactService); rà soát toàn bộ `FileEntityDefinition`; test `Contact_files_*` |
+| **[Bảo mật – TRUNG BÌNH]** Tệp dự án chỉ lọc theo `ProjectManagerId` + phạm vi phòng ban → PM cùng phòng không phải thành viên vẫn tải được tệp dự án | Rà soát bảo mật đối kháng (test chứng minh) | Tệp dự án theo đúng quy tắc truy cập dự án (ALL/PM/thành viên) qua `FileEntityDefinition.StaffAccess`; tệp ticket theo quyền xem ticket; test `Project_files_*`, `FileAccessTests` |
+| **[Bảo mật – THẤP]** Nhập sai mã TOTP/mật khẩu ở `2fa/disable`, `2fa/enable`, `change-password` không bị tính vào khoá tài khoản → phiên bị đánh cắp có thể dò mã 2FA không giới hạn | Rà soát bảo mật | Tính vào cùng bộ đếm khoá với đăng nhập, khoá thì thu hồi mọi phiên, 422 `account_locked`, áp giới hạn tần suất theo IP; test `SessionVerificationLockoutTests` |
+| **[Bảo mật – THẤP]** Bộ lọc SSRF coi địa chỉ IPv6 nhúng IPv4 nội bộ (NAT64 `64:ff9b::7f00:1`, 6to4 `2002:7f00:1::`, IPv4-compatible `::127.0.0.1`, Teredo) và một số dải đặc biệt là công khai; hai bản cài đặt trùng lặp | Rà soát bảo mật | Một chính sách dùng chung `Core.Security.NetworkAddressPolicy` + guard lúc kết nối `PublicNetworkGuard`; test `NetworkAddressPolicyTests` |
+| **[Bảo mật – THẤP]** `GET /payments/bank-transactions` trả mọi giao dịch ngân hàng (kể cả chưa khớp) cho mọi người có `payments.view`, kể cả nhân viên phạm vi OWN | Rà soát bảo mật | Người có phạm vi ALL thấy tất cả; người khác chỉ thấy giao dịch gắn hợp đồng trong phạm vi; áp dụng cho cả match/ignore (404); test `BankWebhookTests` |
 
 ## 4. Kiểm tra trên hệ thống chạy thật (API + SQL Server + giao diện)
 

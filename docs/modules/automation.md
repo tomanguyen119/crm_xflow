@@ -70,7 +70,17 @@ Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DA
 | `ai` | apiKey*, model (`claude-sonnet-5-5`), baseUrl, maxTokens, fallbacks (`default`/`none`), timeoutSeconds |
 | `automation.webhook` | secret* (HMAC-SHA256 signing key, ≥16 chars) |
 
-Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchIntervalSeconds|ScanIntervalMinutes|TaskOverdueLookbackDays`, `Messaging:MarketingCapPerWeek|PublicBaseUrl|UnsubscribeSecret` (defaults to a key derived from `Security:DataEncryptionKey`).
+Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchIntervalSeconds|ScanIntervalMinutes|TaskOverdueLookbackDays`, `Messaging:MarketingCapPerWeek|PublicBaseUrl|UnsubscribeSecret` (defaults to a key derived from `Security:DataEncryptionKey`), `Messaging:AllowPrivateSmtpHosts` (default false).
+
+Provider security:
+- Endpoint fields (`ProviderField.Endpoint`): SMTP `host`/`port`, Zalo and SMS `apiUrl`, AI `baseUrl`. Changing one (compared by effective value, so
+  re-sending the default is not a change) requires settings.manage and clears every stored secret of that provider unless new values are sent in
+  the same request – a stored secret is never sent to a destination it was not entered for. Audit `provider.endpoint_changed` (old/new endpoint,
+  cleared secrets) next to `SETTINGS_UPDATED`.
+- Outbound HTTP clients of the webhook node, Zalo, SMS and AI use `PublicNetworkGuard` (connect-time DNS check against `Core.Security.NetworkAddressPolicy`,
+  no proxy, no redirects). SMTP resolves and checks the host the same way before MailKit connects, unless `Messaging:AllowPrivateSmtpHosts=true`.
+- Provider errors never contain the remote response body or server text (it is logged server-side); the provider test returns the HTTP status or
+  provider error code with a generic message.
 
 ## API (`/api/v1`)
 | Endpoint | Permission |
@@ -84,7 +94,7 @@ Configuration: `Workers:Enabled`, `Automation:StaleOpportunityDays|DispatchInter
 | `GET message-templates` (channel, purpose) · `GET message-templates/{id}` | automation.view |
 | `POST/PUT/DELETE message-templates` · `POST message-templates/{id}/preview {context?, entityType?, entityId?}` → subject, body, missing placeholders | messaging.manage |
 | `GET message-logs` (channel, status, recipient, entityType, entityId, workflowExecutionId, from, to) · `GET/POST/DELETE unsubscribes` | messaging.manage |
-| `GET messaging/providers` (masked) · `PUT messaging/providers/{email|zalo|sms|ai|webhook}` (ai/webhook also need settings.manage; secret `********`/empty keeps stored value) · `POST messaging/providers/{channel}/test {recipient, templateId?, templateData?, message?}` | messaging.manage |
+| `GET messaging/providers` (masked) · `PUT messaging/providers/{email|zalo|sms|ai|webhook}` (ai/webhook and any endpoint change also need settings.manage → 403 `endpoint_change_forbidden`; secret `********`/empty keeps stored value, except that an endpoint change clears secrets not re-entered in the same request) · `POST messaging/providers/{channel}/test {recipient, templateId?, templateData?, message?}` | messaging.manage |
 | `GET|POST /api/public/unsubscribe?token=` (no auth, HMAC token, RFC 8058 one-click) | public |
 
 ## Database (migration `0500_Automation_Engine.sql`)

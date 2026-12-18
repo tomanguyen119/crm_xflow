@@ -63,6 +63,10 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 - `POST payments/{id}/reject {reason}` → REJECTED + `payment.rejected`.
 - `GET receivables?customerId=&contractId=&overdueOnly=` → rows of `sales.vReceivables` + `totals{receivable, paid, remaining, overdue, overdueCount}`.
 - Data scope: lists/gets filter by the document `OwnerUserId` (`DataScopeFilter`); payments/receivables use the contract owner. ACCOUNTANT/managers have ALL.
+- Create/update of a quotation also checks the referenced records against the caller's scope, as the CRM screens do: the customer by its
+  owner (outside the scope or unknown → 404 `not_found`, like `GET customers/{id}`), the opportunity by its owner and customer (400
+  `errors.opportunityId`), the contact must belong to the customer. A renewal quotation is authorised through its contract (which is scoped);
+  contracts are created from a scoped quotation and payments are recorded on a scoped contract.
 
 ## Bank webhook
 `POST /api/integration/v1/payments/bank-webhook` (no JWT). Headers `X-Timestamp` (unix seconds, ±300 s) and
@@ -74,6 +78,9 @@ Body `{transactionId, amount, currency?, transactionAt, description?, accountNum
   `payment.confirmed`, deployment check. Otherwise the transfer is stored as UNMATCHED with a reason and `payment.bank_unmatched` is published.
 - Review: `GET payments/bank-transactions?status=`, `POST payments/bank-transactions/{id}/match {contractId, paymentScheduleId?}` (creates a
   PENDING_CONFIRMATION payment that a second person confirms), `POST payments/bank-transactions/{id}/ignore {reason}`.
+- Visibility of bank transactions (finance data, one rule for list, match and ignore): users with the ALL data scope (accountants, sales
+  managers) see every transaction; other users only transactions linked to a contract in their scope. Unmatched/ignored transfers have no
+  contract, so only ALL-scope users see and resolve them (others get 404).
 - Response `{status: MATCHED|UNMATCHED, bankTransactionId, paymentId, paymentCode, contractId, reason, duplicate}`; 401 invalid signature; 503 not configured.
 
 ## Additional events (`Core/Sales/SalesEvents.cs`)

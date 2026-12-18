@@ -7,13 +7,17 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `POST auth/login {email,password,totpCode?}` → `{accessToken,expiresAt,refreshToken,user}` or `{requiresTwoFactor:true}`; user = `{id,email,fullName,userType,customerId,roles[],permissions[],dataScope,preferredLanguage}`
 - `POST auth/refresh {refreshToken}` · `POST auth/logout {refreshToken}` · `GET auth/me` · `POST auth/change-password {currentPassword,newPassword}` · `PUT auth/me/language {language}`
 - `POST auth/2fa/setup` → `{secret,otpauthUri}` · `POST auth/2fa/enable {code}` · `POST auth/2fa/disable {code}`
-- `users` GET list(search, roleCode, departmentId, isActive) / GET {id} / POST / PUT {id} / `PUT users/{id}/roles {roleCodes}` / `PUT users/{id}/active {isActive}` / `POST users/{id}/reset-password {newPassword}`
+  — change-password, 2fa/enable and 2fa/disable count a wrong password/code toward the account lockout (same counter as login, 5 attempts → 15 min);
+  the attempt that triggers the lockout also revokes every session of the account; while locked they return 422 `account_locked`; they share the per-IP login rate limit (429)
+- `users` GET list(search, roleCode, departmentId, isActive) / GET {id} / POST / PUT {id} / `PUT users/{id}/roles {roleCodes}` / `PUT users/{id}/active {isActive}` / `POST users/{id}/reset-password {newPassword}` / `POST users/{id}/reset-2fa` / DELETE {id}
+  — every action on another user (PUT, roles, active, reset-password, reset-2fa, skills, DELETE) requires the target's permissions to be a subset of the caller's, else 403 `target_has_more_permissions`
 - `roles` GET / GET {id} (with permissionCodes) / POST / PUT {id} / `PUT roles/{id}/permissions {permissionCodes}` · `permissions` GET
 - `departments` GET / POST / PUT {id} / DELETE {id}
 - `users/{id}/skills` GET / PUT `[{skillCode,level,yearsOfExperience,note}]` · `skills/search?skillCode=&minLevel=` → users with skill + open task count
 - `notifications` GET(unreadOnly) · `notifications/unread-count` · `POST notifications/{id}/read` · `POST notifications/read-all`
 - `audit-logs` GET(entityType, entityId, userId, action, from, to)
 - `files` POST multipart(entityType, entityId, category, file, previousFileId?) · GET(entityType, entityId) · `GET files/{id}/download` · DELETE {id}
+  — access follows the record: CONTACT by the customer owner's data scope, PROJECT by project access (ALL scope, PM or member), TICKET by tickets.view
 
 ## CRM (agent 2)
 - `leads` GET(status, grade, ownerUserId, sourceWebsite, productLine, requestType, from, to, search) / GET {id} (incl. scoreReasons[]) / POST / PUT {id} / DELETE {id}
@@ -31,11 +35,13 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `products` GET(productLine, isActive) / GET {id} (incl. modules) / POST / PUT {id} / DELETE {id} · `products/{id}/modules` POST · `product-modules/{id}` PUT / DELETE
 - `price-lists` GET / GET {id} (items) / POST / PUT {id} · `PUT price-lists/{id}/items [..]` · `GET price-lists/lookup?productId=&moduleId=&itemType=` → active unit price
 - `quotations` GET(status, customerId, opportunityId) / GET {id} (items, versions) / POST / PUT {id} (DRAFT/REJECTED only)
+  — the customer must be in the caller's data scope (404 `not_found`, also for unknown ids); the opportunity must be in scope and of that customer (400 `errors.opportunityId`)
 - `POST quotations/{id}/submit|approve {note}|reject {note}|send|accept|decline|new-version` · `GET quotations/{id}/pdf`
 - `contracts` GET(status, customerId) / GET {id} (items, paymentSchedules, payments) / `POST contracts/from-quotation {quotationId,title?,contractNumber?,startDate,endDate?,warrantyMonths?,maintenanceMonths?,installments:[{name,percent,dueDate?,condition?,isDeploymentTrigger}]}` / PUT {id}
 - `POST contracts/{id}/submit|approve|sign {signedAt,signedByCustomer,signedByCompany}|status {status,reason?}` · `PUT contracts/{id}/payment-schedule [..]` · `POST contracts/{id}/renewal-quotation {months}`
 - `payments` GET(contractId, status, customerId) / POST {contractId,paymentScheduleId?,amount,paidAt,method,referenceNo?,note?} / `POST payments/{id}/confirm` / `POST payments/{id}/reject {reason}`
 - `receivables` GET(customerId, overdueOnly) → rows of sales.vReceivables + totals
+- `payments/bank-transactions` GET(status, search) · `POST …/{id}/match {contractId, paymentScheduleId?, note?}` · `POST …/{id}/ignore {reason}` — ALL-scope users see every transaction; other users only those linked to a contract in their scope (unmatched transfers are hidden; match/ignore → 404)
 - `POST /api/integration/v1/payments/bank-webhook` (HMAC signed by bank connector; creates CONFIRMED payment only when signature valid)
 
 ## Integration hub (agent 4)
@@ -50,6 +56,8 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `message-templates` GET(channel) / GET {id} / POST / PUT {id} / DELETE {id} / `POST message-templates/{id}/preview {context}`
 - `message-logs` GET(channel, status, recipient, entityType, entityId) · `unsubscribes` GET / POST / DELETE {id}
 - `messaging/providers` GET (masked) · `PUT messaging/providers/{channel}` · `POST messaging/providers/{channel}/test {recipient}`
+  — PUT: changing an endpoint field (Zalo/SMS `apiUrl`, SMTP `host`/`port`, AI `baseUrl`) needs settings.manage (403 `endpoint_change_forbidden`) and clears the provider's stored secrets unless new ones are sent in the same request (the response then shows `configured:false`); re-sending the current value is not a change
+  — test: `error` is a generic message with the HTTP status / provider error code; remote response bodies are never returned (details are in the server log)
 - `GET /api/public/unsubscribe?token=` (signed, no auth)
 
 ## Reporting & lead discovery (agent 7)
@@ -80,7 +88,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | DELETE | /api/v1/projects/{id}/dependencies/{pred}/{succ} | |
 | GET | /api/v1/projects/{id}/gantt | `{ bars[{id,parentId,phaseCode,title,start,end,baselineStart,baselineEnd,progress,status,isMilestone,isCritical,totalFloatDays,isDelayed,assigneeName}], links, projectStart, projectEnd, baselineEnd, criticalTaskCount, delayedTaskCount }` |
 | GET/POST | /api/v1/projects/{id}/comments[?taskId] | `{ body, taskId?, parentId?, isInternal, mentionUserIds? }` |
-| POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` |
+| POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` — fileId must be a file of this project (400) shared with the customer (422 `file_not_customer_visible`) |
 | POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
 | GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
 | POST | /api/v1/projects/{id}/data-submissions/{sid}/review | `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote }` |
@@ -93,7 +101,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/portal/dashboard | portal.access — `{ customerName, projects, pendingApprovals, openTickets, ticketsWaitingForYou, contracts, openReceivables }` |
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
 | GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
-| GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first |
+| GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404 |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
 | POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |

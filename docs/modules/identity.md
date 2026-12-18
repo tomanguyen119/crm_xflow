@@ -13,10 +13,10 @@ Owner files: `Infrastructure/Modules/IdentityModule.cs`, `Infrastructure/Identit
 | `GET auth/me` | signed in | `user` object (same as login) |
 | `POST auth/change-password {currentPassword,newPassword}` | signed in | revokes all sessions, returns a fresh login response |
 | `PUT auth/me/language {language}` | signed in | `vi` / `en`, 204 |
-| `POST auth/2fa/setup` → `{secret,otpauthUri}` · `POST auth/2fa/enable {code}` · `POST auth/2fa/disable {code}` | signed in | |
+| `POST auth/2fa/setup` → `{secret,otpauthUri}` · `POST auth/2fa/enable {code}` · `POST auth/2fa/disable {code}` | signed in | enable/disable (and change-password) count wrong codes/passwords toward the lockout; 422 `account_locked` while locked; rate limited (`login`) |
 | `GET users` (`search, roleCode, departmentId, isActive, userType, page, pageSize, sortBy, sortDesc`) · `GET users/{id}` | `users.view` | paged `{items,total,page,pageSize}`; user has `rowVersion` |
 | `POST users` · `PUT users/{id}` (rowVersion) · `DELETE users/{id}` (soft) | `users.manage` | |
-| `PUT users/{id}/roles {roleCodes}` · `PUT users/{id}/active {isActive}` · `POST users/{id}/reset-password {newPassword}` · `POST users/{id}/reset-2fa` | `users.manage` | |
+| `PUT users/{id}/roles {roleCodes}` · `PUT users/{id}/active {isActive}` · `POST users/{id}/reset-password {newPassword}` · `POST users/{id}/reset-2fa` | `users.manage` | on another user only if the target's permissions ⊆ the caller's, else 403 `target_has_more_permissions` (also PUT/DELETE users/{id}, PUT skills) |
 | `GET users/{id}/skills` / `PUT users/{id}/skills [{skillCode,level,yearsOfExperience,note}]` | `users.view` / `users.manage` | PUT replaces the full set |
 | `GET skills/search?skillCode=&minLevel=` | `users.view` | active staff, ordered by level desc then open task count asc |
 | `GET roles` · `GET roles/{id}` (with `permissionCodes`) · `GET permissions` | `users.view` | |
@@ -51,6 +51,8 @@ Notification and file endpoints use `[Authorize]` plus checks in the service, be
 - **Login**: e-mail matching ignores case (`NormalizedEmail`). An unknown e-mail still runs a password check against a dummy hash, so response time does not show whether an account exists. Wrong password, unknown user, locked account, inactive account and wrong TOTP code all return the same 401 message. After 5 failures the account is locked for 15 minutes and the counter resets. A successful login resets the counter and sets `LastLoginAt`. The audit log records `auth.login_success`, `auth.login_failed` (with the reason), `auth.locked_out` and `auth.logout`.
 - **Refresh tokens**: 64 random bytes in base64url. Only the SHA-256 hex hash is stored. Each login starts a new *family*. A refresh revokes the old token (`ROTATED`, `ReplacedByHash`) and issues a new one in the same family. If a token that was already revoked is presented again (reuse), or two requests rotate the same token at once, every token in that family is revoked and `auth.refresh_reuse_detected` is audited.
 - **Access token revocation**: `IdentityModule` uses `PostConfigure<JwtBearerOptions>` to chain `JwtSecurityStampValidator` onto `OnTokenValidated`. It compares the token's `stamp` claim with `sec.Users.SecurityStamp` and also rejects inactive or deleted users. Results are cached in `IMemoryCache` for 60 s and cleared on the same node when the stamp changes. The stamp is rotated on password change or reset, role change, role-permission or role data-scope change (for every user holding that role), activation or deactivation, delete, 2FA reset, and changes to e-mail, department or customer.
+- **Account takeover**: every administrative action on another account (profile/e-mail change, roles incl. removal, activation, deletion, password and 2FA reset, skills) requires the target's effective permissions (union of its roles) to be a subset of the actor's – the same rule as granting. Otherwise 403 `target_has_more_permissions`, logged as a warning. Actions on one's own account and actors with the system `*` permission are not affected.
+- **Re-verification inside a session**: a wrong current password (`change-password`) or TOTP code (`2fa/enable`, `2fa/disable`) increments the same `FailedLoginCount` as a failed login (audit `auth.verification_failed`). Reaching `MaxFailedAccessAttempts` locks the account (`auth.locked_out`), rotates the security stamp and revokes all refresh tokens, so a stolen session cannot brute-force the second factor. While locked these endpoints return 422 `account_locked`; a success resets the counter. They also use the per-IP `login` rate-limit policy.
 - **Privilege escalation**: a user who assigns roles or role permissions may only grant permissions they hold themselves. The ADMIN role always keeps `users.view`, `users.manage` and `roles.manage`. The last active ADMIN cannot be deactivated, deleted or have the ADMIN role removed. A user cannot deactivate or delete their own account.
 - **Customer users**: `UserType=CUSTOMER` requires an existing `CustomerId` and can only hold `CUSTOMER_*` roles. Staff users cannot hold `CUSTOMER_*` roles. A role has scope `CUSTOMER` exactly when its code is `CUSTOMER_*`.
 - **2FA**: TOTP is implemented in `Core/Identity/Totp.cs` (RFC 6238, HMAC-SHA1, 30 s step, 6 digits, ±1 step) and tested against the RFC test vectors. The secret is encrypted with `ISecretProtector` (AES-GCM) in `TwoFactorSecretEnc`. Setup stores the secret while 2FA is still off; enable needs a valid code. A code from a step that was already used is rejected. An admin can clear 2FA with `users/{id}/reset-2fa`.
@@ -70,6 +72,8 @@ Notification and file endpoints use `[Authorize]` plus checks in the service, be
   |---|---|---|
   | LEAD | leads.view | leads.update |
   | CUSTOMER, CONTACT | customers.view | customers.update |
+  | PROJECT (Delivery) | projects.view | projects.manage |
+  | TICKET (Delivery) | tickets.view | tickets.manage |
   | OPPORTUNITY | opportunities.view | opportunities.update |
   | QUOTATION | quotations.view | quotations.update |
   | CONTRACT | contracts.view | contracts.update |
@@ -78,7 +82,7 @@ Notification and file endpoints use `[Authorize]` plus checks in the service, be
   | ACTIVITY | activities.manage | activities.manage |
   | PRODUCT | products.view | products.manage |
 
-  Staff are also limited by data scope on the record's owner (OWN or DEPARTMENT). Customer users can only read files that have `IsCustomerVisible=1` and belong to records of their own customer (CUSTOMER, CONTACT, OPPORTUNITY, QUOTATION, CONTRACT, PAYMENT). They cannot upload or delete.
+  Staff are also limited by data scope on the record's owner (OWN or DEPARTMENT): CONTACT by the owner of its customer (as `ContactService`), PAYMENT by the contract owner. A definition can instead give a `StaffAccess` predicate when visibility is not a plain owner column: PROJECT uses project access (ALL scope, PM or member – `ProjectService.StaffAccessFilter`). TICKET has no data scope because tickets are visible to all support staff by design. Files are never more visible than their record. Customer users can only read files that have `IsCustomerVisible=1` and belong to records of their own customer (CUSTOMER, CONTACT, OPPORTUNITY, QUOTATION, CONTRACT, PAYMENT). They cannot upload or delete.
 
 ## Contracts implemented
 - `INotificationWriter` → `NotificationWriter` (inserts into `core.Notifications`, joins the caller's transaction).
@@ -89,4 +93,4 @@ Notification and file endpoints use `[Authorize]` plus checks in the service, be
 - The login rate-limit partition uses `Connection.RemoteIpAddress`. Behind a reverse proxy, configure forwarded headers in `Program.cs`, otherwise all clients share one partition.
 - Deleted files are soft-deleted; their content stays in storage for audit. There is no purge job yet.
 - ClamAV scans run inline during upload. With no clamd configured, files are `SKIPPED`. If clamd is unreachable, files are `ERROR` and can still be downloaded.
-- Customer-portal users cannot upload files yet.
+- Customer-portal users can upload only to PROJECT and TICKET records of their own customer (`CustomerCanUpload`); their uploads are always customer-visible.

@@ -58,7 +58,8 @@ contains the domain event id so redelivery of the same event is a no-op). **Loop
 Status values are read from the event payload (`newStatus`/`status`/`toStatus`, `newStage`/`stage`/`toStage`) with the current DB value as fallback.
 
 `SyncDeliveryService.DeliverDueAsync()` claims due rows (`READPAST` + `LockedUntil`), POSTs via the named HttpClient `integration-sync`
-(timeout `Integration:CallbackTimeoutSeconds`, no redirects) with `X-XFlow-Event`, `X-XFlow-Delivery`, `X-XFlow-Origin: crm`,
+(timeout `Integration:CallbackTimeoutSeconds`, no redirects, no proxy; the callback host must resolve to a public IP address – checked at
+connect time by `PublicNetworkGuard`, so a callback URL pointing to an internal address fails and is retried/dead-lettered) with `X-XFlow-Event`, `X-XFlow-Delivery`, `X-XFlow-Origin: crm`,
 `X-Timestamp`, `X-Signature` (callback secret). Failures back off 1m, 5m, 15m, 1h, 6h…; `DEAD` after 8 attempts. `SyncDeliveryWorker`
 runs it every `Integration:DeliveryIntervalSeconds` (15) when `Workers:Enabled` (default true).
 

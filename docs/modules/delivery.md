@@ -29,6 +29,8 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 | Phê duyệt đã phản hồi không thể phản hồi lại | 422 |
 | Phê duyệt lưu người duyệt, thời điểm, IP, SHA-256 nội dung tại thời điểm yêu cầu | bằng chứng audit |
 | PM phạm vi DEPARTMENT/OWN chỉ thấy dự án mình quản lý hoặc là thành viên | 403 |
+| Tệp đính kèm dự án (`/api/v1/files`, entityType `PROJECT`) theo cùng quy tắc: phạm vi ALL, PM hoặc thành viên dự án (`ProjectService.StaffAccessFilter`) | 403 |
+| Phê duyệt có `fileId`: tệp phải thuộc chính dự án và đã chia sẻ với khách (`isCustomerVisible`) | 400 / 422 `file_not_customer_visible` |
 
 ## 4. Cổng khách hàng (`/api/v1/portal/*`)
 - Chỉ tài khoản khách hàng (`sec.Users.CustomerId` có giá trị, quyền `portal.access`); nhân viên bị từ chối.
@@ -36,6 +38,7 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Không bao giờ trả: bình luận nội bộ, ghi chú nội bộ của task, task không hiển thị cho khách, thành viên OBSERVER, lịch sử ticket chi tiết.
 - Dashboard: dự án, phê duyệt đang chờ, ticket đang mở / đang chờ khách, hợp đồng (hạn bảo hành/bảo trì), công nợ còn lại.
 - Gửi dữ liệu: upload `POST /api/v1/files` (entityType `PROJECT`, quét virus bởi FileService; tệp INFECTED bị từ chối) → `POST /portal/projects/{id}/data-submissions`. Khách không xoá được tệp.
+- Khách chỉ được đăng ký làm "dữ liệu gửi" những tệp do người dùng của chính công ty mình upload vào dự án đó qua cổng; mọi `fileId` khác (tệp nội bộ của nhân viên, kể cả tệp đã chia sẻ) trả 404 để không lộ sự tồn tại, và cờ `IsCustomerVisible` của tệp không bao giờ bị thay đổi.
 - `CUSTOMER_ADMIN` có `portal.approve` (nghiệm thu); `CUSTOMER_USER` chỉ xem/bình luận/gửi dữ liệu/ticket.
 
 ## 5. Hỗ trợ khách hàng
@@ -43,6 +46,7 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Khách khai báo mức ảnh hưởng; nhân viên đặt độ ưu tiên.
 - SLA: chọn chính sách cụ thể nhất (hợp đồng > dòng sản phẩm > loại ticket > độ ưu tiên). Thời hạn phản hồi/xử lý tính theo **giờ làm việc** T2–T6 08:00–17:30 giờ Việt Nam (`SlaCalculator`).
 - SLA tạm dừng khi WAITING_CUSTOMER và tiếp tục khi khách trả lời.
+- Ticket hiển thị cho toàn bộ nhân viên có quyền hỗ trợ (`tickets.view`, không áp phạm vi dữ liệu) — đây là thiết kế có chủ đích để đội hỗ trợ trực thay nhau; tệp đính kèm ticket theo đúng quy tắc này.
 - Phân công tự động: nhân viên SUPPORT ít việc nhất, ưu tiên kỹ năng `SUPPORT_{dòng sản phẩm}`.
 - Luồng trạng thái được kiểm soát (`TicketStatuses.CanTransition`). Khách xác nhận đã xử lý → CLOSED; chưa xử lý → mở lại (IN_PROGRESS, tăng `ReopenCount`). Khách đánh giá CSAT 1–5 sau khi đóng.
 - **Không tự cam kết làm miễn phí**:
@@ -70,6 +74,7 @@ Chỉ số không có dữ liệu trả `null`, không trả 0 giả.
 - tạo dự án idempotent; hợp đồng chưa ký không tạo dự án;
 - Gantt và đường găng; chặn vòng phụ thuộc;
 - cô lập dữ liệu giữa các khách hàng; bình luận nội bộ bị ẩn với khách;
-- cổng nghiệm thu và quyền `portal.approve`; upload và review dữ liệu;
+- cổng nghiệm thu và quyền `portal.approve`; upload và review dữ liệu; khách không thể "gửi" tệp nội bộ của nhân viên (404) (`Security/SecurityReviewTests`, `DeliveryTests`);
+- quyền tệp đính kèm dự án/ticket/liên hệ (`Security/FileAccessTests`);
 - vòng đời ticket; SLA breach phát đúng một lần; quy tắc CR miễn phí/tính phí;
 - hiển thị knowledge base; dashboard theo phạm vi dữ liệu.

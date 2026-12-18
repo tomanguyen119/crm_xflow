@@ -34,8 +34,18 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | behind a proxy | `true` so the API sees the client IP / scheme from `X-Forwarded-*` (audit log, rate limiting) |
 
+| `Messaging__AllowPrivateSmtpHosts` | on-premise relay | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting). Set `true` only when the mail relay is inside your network (e.g. `10.x`, `192.168.x`, `localhost`); without it sending fails with "SMTP host does not resolve to a public address" |
+
 Provider credentials (SMTP, Zalo, SMS, e-sign, Google Places ...) are **not** environment variables: administrators enter
 them in the application (stored encrypted in `core.Settings` / `discovery.Sources`).
+
+**Outbound connections (SSRF protection).** Workflow webhooks, Zalo ZNS, SMS, the AI provider (`baseUrl`) and website sync callbacks
+only connect to public IP addresses: the host is resolved when connecting and loopback, private, link-local (cloud metadata
+`169.254.169.254`), CGNAT, documentation/benchmark ranges and IPv6 forms that hide such an address (IPv4-mapped, NAT64, 6to4,
+Teredo) are refused; redirects are not followed and no HTTP proxy is used for these clients. Provider endpoints and callback URLs
+therefore have to be reachable on a public address; only SMTP has the `Messaging__AllowPrivateSmtpHosts` exception above.
+Changing a provider endpoint (Zalo/SMS `apiUrl`, SMTP host/port, AI `baseUrl`) requires the `settings.manage` permission and
+clears the stored secrets of that provider, which must be re-entered.
 
 ## 2. Docker deployment (single host)
 
