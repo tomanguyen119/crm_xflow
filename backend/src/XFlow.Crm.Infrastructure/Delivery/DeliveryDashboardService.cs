@@ -41,11 +41,11 @@ public sealed class DeliveryDashboardService
 SELECT p.Status AS [Key], COUNT(*) AS [Count] FROM prj.Projects p WHERE p.IsDeleted=0 AND {projectScope} GROUP BY p.Status;
 SELECT p.HealthStatus AS [Key], COUNT(*) AS [Count] FROM prj.Projects p WHERE p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED') AND {projectScope} GROUP BY p.HealthStatus;
 SELECT TOP 20 p.Id, p.Code, p.Name, cu.Name AS CustomerName, p.Status, p.ProgressPercent, p.HealthStatus, CAST(p.PlannedEndDate AS DATETIME2) AS PlannedEndDate,
-  (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < CAST(SYSUTCDATETIME() AS DATE)) AS OverdueTasks
+  (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday}) AS OverdueTasks
 FROM prj.Projects p JOIN crm.Customers cu ON cu.Id=p.CustomerId
 WHERE p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED','WARRANTY') AND {projectScope}
-  AND (p.HealthStatus='RED' OR p.PlannedEndDate < CAST(SYSUTCDATETIME() AS DATE)
-       OR EXISTS (SELECT 1 FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < CAST(SYSUTCDATETIME() AS DATE)))
+  AND (p.HealthStatus='RED' OR p.PlannedEndDate < {VietnamTime.SqlToday}
+       OR EXISTS (SELECT 1 FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday}))
 ORDER BY CASE p.HealthStatus WHEN 'RED' THEN 0 WHEN 'AMBER' THEN 1 ELSE 2 END, p.PlannedEndDate;
 SELECT COUNT(*) FROM prj.ProjectApprovals a JOIN prj.Projects p ON p.Id=a.ProjectId WHERE a.Status='PENDING' AND p.IsDeleted=0 AND {projectScope};
 SELECT COUNT(*) FROM prj.DataSubmissions d JOIN prj.Projects p ON p.Id=d.ProjectId WHERE d.Status IN ('SUBMITTED','IN_REVIEW') AND p.IsDeleted=0 AND {projectScope};

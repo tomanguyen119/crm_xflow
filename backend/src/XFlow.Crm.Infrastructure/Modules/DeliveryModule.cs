@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using XFlow.Crm.Core.Contracts;
@@ -18,7 +19,7 @@ public static class DeliveryModule
     {
         var opt = configuration.GetSection("Delivery").Get<DeliveryOptions>() ?? new DeliveryOptions();
         services.AddSingleton(opt);
-        services.AddSingleton(new SlaCalculator());
+        services.AddSingleton(sp => new SlaCalculator(sp.GetRequiredService<IHolidayCalendar>()));
         services.AddScoped<ProjectService>();
         services.AddScoped<SupportService>();
         services.AddScoped<PortalService>();

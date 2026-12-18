@@ -68,7 +68,7 @@ public sealed class ReportingService : IReportingService
         if (_user.DataScope == DataScope.Customer) throw new ForbiddenException("Customer accounts cannot access internal reports.");
         var now = _clock.UtcNow;
         var (from, to) = f.Period(now);
-        return (new Sql(_user, f, from, to, now.Date), new PeriodDto(from, to));
+        return (new Sql(_user, f, from, to, VietnamTime.Today(now)), new PeriodDto(from, to));
     }
 
     private const string LeadConverted = "(l.ConvertedOpportunityId IS NOT NULL OR l.Status = 'CONVERTED')";

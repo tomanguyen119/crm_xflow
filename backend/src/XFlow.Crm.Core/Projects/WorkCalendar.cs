@@ -3,18 +3,22 @@ namespace XFlow.Crm.Core.Projects;
 /// <summary>Working-day calendar (Mon–Fri by default, optional holidays). Used for plan generation and the Gantt critical path.</summary>
 public sealed class WorkCalendar
 {
-    private readonly HashSet<DateOnly> _holidays;
+    private readonly Common.IHolidayCalendar _holidays;
     private readonly bool _saturdayWorking;
     public WorkCalendar(IEnumerable<DateOnly>? holidays = null, bool saturdayWorking = false)
+        : this(new Common.FixedHolidayCalendar(holidays), saturdayWorking) { }
+
+    /// <summary>Calendar backed by the administrator-maintained public holidays.</summary>
+    public WorkCalendar(Common.IHolidayCalendar holidays, bool saturdayWorking = false)
     {
-        _holidays = new HashSet<DateOnly>(holidays ?? Array.Empty<DateOnly>());
+        _holidays = holidays;
         _saturdayWorking = saturdayWorking;
     }
 
     public static readonly WorkCalendar Default = new();
 
     public bool IsWorkingDay(DateOnly d) =>
-        !_holidays.Contains(d) && d.DayOfWeek != DayOfWeek.Sunday && (_saturdayWorking || d.DayOfWeek != DayOfWeek.Saturday);
+        !_holidays.IsHoliday(d) && d.DayOfWeek != DayOfWeek.Sunday && (_saturdayWorking || d.DayOfWeek != DayOfWeek.Saturday);
 
     public DateOnly NextWorkingDay(DateOnly d) { while (!IsWorkingDay(d)) d = d.AddDays(1); return d; }
 

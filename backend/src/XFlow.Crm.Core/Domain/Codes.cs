@@ -74,7 +74,7 @@ public static class EventTypes
         "project.created", "project.status_changed", "project.approval_requested", "project.approval_responded", "project.accepted",
         "project.customer_commented", "project.data_submitted",
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
-        "ticket.customer_replied", "ticket.closed", "change_request.created",
+        "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
         CampaignSent, CampaignLinkClicked
     };
 }
@@ -85,7 +85,8 @@ public static class Permissions
     public const string LeadsView = "leads.view", LeadsCreate = "leads.create", LeadsUpdate = "leads.update", LeadsDelete = "leads.delete",
         LeadsAssign = "leads.assign", LeadsImport = "leads.import", LeadsConvert = "leads.convert";
     public const string CustomersView = "customers.view", CustomersCreate = "customers.create", CustomersUpdate = "customers.update", CustomersDelete = "customers.delete";
-    public const string OpportunitiesView = "opportunities.view", OpportunitiesCreate = "opportunities.create", OpportunitiesUpdate = "opportunities.update", OpportunitiesDelete = "opportunities.delete";
+    public const string OpportunitiesView = "opportunities.view", OpportunitiesCreate = "opportunities.create", OpportunitiesUpdate = "opportunities.update", OpportunitiesDelete = "opportunities.delete",
+        OpportunitiesReopen = "opportunities.reopen";
     public const string ActivitiesManage = "activities.manage", TasksView = "tasks.view", TasksManage = "tasks.manage";
     public const string ProductsView = "products.view", ProductsManage = "products.manage";
     public const string QuotationsView = "quotations.view", QuotationsCreate = "quotations.create", QuotationsUpdate = "quotations.update",

@@ -221,7 +221,7 @@ WHERE i.QuotationId = @id ORDER BY i.LineNumber", new { id }, tx, cancellationTo
             .When(r.Items is null || r.Items.Count == 0, "items", "At least one item is required.")
             .When(r.Items is { Count: > 200 }, "items", "A quotation can contain at most 200 items.")
             .When(!isCreate && string.IsNullOrWhiteSpace(r.RowVersion), "rowVersion", "rowVersion is required.");
-        var issue = r.IssueDate?.Date ?? SalesTime.Today(_clock);
+        var issue = r.IssueDate?.Date ?? VietnamTime.Today(_clock);
         v.When(r.ValidUntil is not null && r.ValidUntil.Value.Date < issue, "validUntil", "validUntil must be on or after the issue date.");
         for (var i = 0; i < (r.Items?.Count ?? 0); i++)
         {
@@ -375,7 +375,7 @@ UPDATE sales.Quotations SET SubTotal=@SubTotal, DiscountAmount=@DiscountAmount, 
         ValidateHeader(r, true);
         await ValidateRelationsAsync(conn, tx, r, ct, enforceScope);
         var currency = r.Currency ?? "VND";
-        var issue = r.IssueDate?.Date ?? SalesTime.Today(_clock);
+        var issue = r.IssueDate?.Date ?? VietnamTime.Today(_clock);
         var lines = await ResolveLinesAsync(conn, tx, r.Items!, currency, issue, ct);
         var owner = r.OwnerUserId ?? _user.UserId;
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
@@ -532,7 +532,7 @@ WHERE Id=@id AND RowVersion=@rv",
         TransitionAsync(id, "QUOTATION_SENT", async (conn, tx, q) =>
         {
             QuotationWorkflow.EnsureTransition(q.Status, QuotationStatuses.Sent);
-            if (q.ValidUntil is not null && q.ValidUntil.Value.Date < SalesTime.Today(_clock))
+            if (q.ValidUntil is not null && q.ValidUntil.Value.Date < VietnamTime.Today(_clock))
                 throw new BusinessRuleException("quotation_expired", "The quotation validity date has passed; create a new version.");
             await SetStatusAsync(conn, tx, id, QuotationStatuses.Sent, ", SentAt=SYSUTCDATETIME()", null, ct);
             if (q.OpportunityId is not null)
@@ -545,7 +545,7 @@ WHERE Id=@id AND RowVersion=@rv",
         TransitionAsync(id, "QUOTATION_ACCEPTED", async (conn, tx, q) =>
         {
             QuotationWorkflow.EnsureTransition(q.Status, QuotationStatuses.Accepted);
-            if (q.ValidUntil is not null && q.ValidUntil.Value.Date < SalesTime.Today(_clock))
+            if (q.ValidUntil is not null && q.ValidUntil.Value.Date < VietnamTime.Today(_clock))
                 throw new BusinessRuleException("quotation_expired", "The quotation validity date has passed; create a new version.");
             await SetStatusAsync(conn, tx, id, QuotationStatuses.Accepted, ", RespondedAt=SYSUTCDATETIME()", null, ct);
             return (SalesEvents.QuotationAccepted, null);
@@ -573,8 +573,12 @@ WHERE Id=@id AND RowVersion=@rv",
         var maxVersion = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
             "SELECT MAX(VersionNo) FROM sales.Quotations WITH (UPDLOCK) WHERE QuotationGroupId=@groupId AND IsDeleted=0", new { groupId }, tx, cancellationToken: ct));
         if (q.VersionNo != maxVersion) throw new BusinessRuleException("not_latest_version", "Only the latest version of a quotation can be revised.");
+        var contracted = await ActiveContractForGroupAsync(conn, tx, groupId, ct);
+        if (contracted is not null)
+            throw new BusinessRuleException("quotation_already_contracted",
+                $"Contract {contracted} already exists for this deal; change the signed scope with an addendum or upgrade quotation, or cancel the contract first.");
 
-        var today = SalesTime.Today(_clock);
+        var today = VietnamTime.Today(_clock);
         var newId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO sales.Quotations (QuotationGroupId, VersionNo, CustomerId, ContactId, OpportunityId, QuotationType, Title, Status, Currency, IssueDate,
   ValidUntil, SubTotal, DiscountAmount, VatAmount, TotalAmount, HeaderDiscountPercent, PaymentTerms, Notes, OwnerUserId, SourceContractId, CreatedBy)
@@ -601,6 +605,19 @@ FROM sales.QuotationItems WHERE QuotationId=@id", new { id, newId }, tx, cancell
         return after;
     }
 
+    /// <summary>
+    /// Code of the non-cancelled contract created from any version of the quotation group (one deal = one active contract), or null.
+    /// Takes update locks on the group's quotation rows so a concurrent revise / create-contract on the same deal waits.
+    /// </summary>
+    internal static async Task<string?> ActiveContractForGroupAsync(IDbConnection conn, IDbTransaction tx, long groupId, CancellationToken ct)
+    {
+        await conn.ExecuteAsync(new CommandDefinition(
+            "SELECT Id FROM sales.Quotations WITH (UPDLOCK, HOLDLOCK) WHERE Id=@groupId OR QuotationGroupId=@groupId", new { groupId }, tx, cancellationToken: ct));
+        return await conn.ExecuteScalarAsync<string?>(new CommandDefinition(@"
+SELECT TOP 1 c.Code FROM sales.Contracts c JOIN sales.Quotations q ON q.Id = c.QuotationId
+WHERE (q.Id=@groupId OR q.QuotationGroupId=@groupId) AND c.IsDeleted=0 AND c.Status<>'CANCELLED' ORDER BY c.Id", new { groupId }, tx, cancellationToken: ct));
+    }
+
     public async Task<(byte[] Content, string FileName)> RenderPdfAsync(long id, string language, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
@@ -625,7 +642,7 @@ public sealed class QuotationExpiryJob
     {
         var audit = new AuditWriter(_system);
         var events = new OutboxEventPublisher(_system);
-        var today = SalesTime.Today(_clock);
+        var today = VietnamTime.Today(_clock);
         await using var conn = await _db.OpenAsync(ct);
         var due = (await conn.QueryAsync<(long Id, string Code, string Status, long CustomerId, long? OwnerUserId, DateTime ValidUntil)>(new CommandDefinition(@"
 SELECT Id, Code, Status, CustomerId, OwnerUserId, ValidUntil FROM sales.Quotations

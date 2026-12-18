@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using XFlow.Crm.Core.Domain;
 
 namespace XFlow.Crm.Core.Leads;
@@ -69,7 +71,7 @@ public static class LeadScorer
         {
             var kws = IndustryKeywords[i.ProductLine];
             if (industry.Length == 0) { industryPts = 5; industryWhy = "Chưa có thông tin ngành nghề"; }
-            else if (kws.Any(k => industry.Contains(k))) { industryPts = 15; industryWhy = $"Ngành '{i.Industry}' phù hợp trực tiếp với {ProductLines.DisplayName(i.ProductLine)}"; }
+            else if (kws.Any(k => HasWord(industry, k))) { industryPts = 15; industryWhy = $"Ngành '{i.Industry}' phù hợp trực tiếp với {ProductLines.DisplayName(i.ProductLine)}"; }
             else { industryPts = 3; industryWhy = $"Ngành '{i.Industry}' không phải ngành mục tiêu của {ProductLines.DisplayName(i.ProductLine)}"; }
         }
         else if (i.ProductLine is not null)
@@ -93,7 +95,7 @@ public static class LeadScorer
         reasons.Add(new("company_size", sizePts, 15, sizeWhy));
 
         // 3. Software need (15)
-        var needHits = NeedKeywords.Count(k => text.Contains(k));
+        var needHits = NeedKeywords.Count(k => HasWord(text, k));
         var needPts = Math.Min(15, needHits * 4 + (text.Length > 30 ? 3 : 0));
         reasons.Add(new("software_need", needPts, 15, needHits > 0 ? $"Nội dung yêu cầu nêu {needHits} nhu cầu phần mềm cụ thể" : text.Length > 0 ? "Có nội dung yêu cầu nhưng chưa nêu rõ nhu cầu" : "Chưa có mô tả nhu cầu"));
 
@@ -115,7 +117,7 @@ public static class LeadScorer
         reasons.Add(new("request_intent", intentPts, 15, intentWhy));
 
         // 6. Budget (10)
-        var budgetMention = text.Contains("ngan sach") || text.Contains("budget") || text.Contains("chi phi");
+        var budgetMention = HasWord(text, "ngan sach") || HasWord(text, "budget") || HasWord(text, "chi phi");
         var (budgetPts, budgetWhy) = i.Budget switch
         {
             > 0 => (10, $"Đã có ngân sách dự kiến ({i.Budget:N0})"),
@@ -130,7 +132,7 @@ public static class LeadScorer
         {
             true => (10, "Đã xác định người ra quyết định"),
             false => (2, "Người liên hệ không phải người ra quyết định"),
-            _ when title.Length > 0 && DecisionTitles.Any(t => title.Contains(t)) => (8, $"Chức danh '{i.JobTitle}' có thẩm quyền quyết định"),
+            _ when title.Length > 0 && DecisionTitles.Any(t => HasWord(title, t)) => (8, $"Chức danh '{i.JobTitle}' có thẩm quyền quyết định"),
             _ => (3, "Chưa xác định người ra quyết định"),
         };
         reasons.Add(new("decision_maker", dmPts, 10, dmWhy));
@@ -160,6 +162,16 @@ public static class LeadScorer
         "1-10" => 5, "11-50" => 30, "51-200" => 120, "201-500" => 350, "501-1000" => 750, "1000+" or ">1000" => 1500,
         _ => null
     };
+
+    private static readonly ConcurrentDictionary<string, Regex> WordPatterns = new();
+
+    /// <summary>
+    /// Keyword match on whole words of the normalised (diacritic-free, lower-case) text: "ai" must not match inside
+    /// "lai"/"hai", "kho" not inside "khong", "head" not inside "headquarter". Multi-word keywords match as a phrase.
+    /// </summary>
+    internal static bool HasWord(string text, string keyword) =>
+        keyword.Length > 0 && text.Length > 0 && WordPatterns.GetOrAdd(keyword,
+            k => new Regex($@"(?<![\p{{L}}\p{{N}}]){Regex.Escape(k).Replace(@"\ ", @"\s+")}(?![\p{{L}}\p{{N}}])", RegexOptions.CultureInvariant)).IsMatch(text);
 
     private static string Norm(string? s) => string.IsNullOrWhiteSpace(s) ? "" : ContactNormalizer.RemoveDiacritics(s).ToLowerInvariant();
 }

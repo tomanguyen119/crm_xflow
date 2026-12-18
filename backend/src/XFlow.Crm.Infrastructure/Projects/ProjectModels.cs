@@ -1,3 +1,5 @@
+using XFlow.Crm.Core.Common;
+
 namespace XFlow.Crm.Infrastructure.Projects;
 
 public sealed record ProjectListQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Status = null, long? CustomerId = null,
@@ -21,7 +23,7 @@ public sealed record ProjectTaskDto(long Id, long ProjectId, long? PhaseId, stri
     DateTime? ActualStartDate, DateTime? ActualEndDate, string Priority, string Status, int ProgressPercent, bool IsMilestone,
     bool IsCustomerVisible, bool RequiresCustomerApproval, string? ApprovalType, string? ChecklistJson, string? InternalNote, string RowVersion)
 {
-    public bool IsOverdue => Status is not ("DONE" or "CANCELLED") && DueDate is not null && DueDate.Value.Date < DateTime.UtcNow.Date;
+    public bool IsOverdue => Status is not ("DONE" or "CANCELLED") && DueDate is not null && DueDate.Value.Date < VietnamTime.Today(DateTime.UtcNow);
 }
 
 public sealed record UpsertTaskRequest(string Title, string? Description, long? PhaseId, long? ParentTaskId, string? SkillCode, long? AssigneeUserId,

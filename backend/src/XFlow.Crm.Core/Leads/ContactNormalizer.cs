@@ -10,7 +10,7 @@ public static partial class ContactNormalizer
 {
     /// <summary>
     /// Normalises a Vietnamese phone number to the national 0xxxxxxxxx form.
-    /// Accepts +84 / 84 / 0084 prefixes, spaces, dots, dashes and parentheses. Returns null when invalid.
+    /// Accepts +84 / 84 / 0084 prefixes (with or without the trunk zero after them, e.g. "+84 (0) 912…"), spaces, dots, dashes and parentheses. Returns null when invalid.
     /// Non-VN international numbers (other country codes) are kept as +digits.
     /// </summary>
     public static string? NormalizePhone(string? phone)
@@ -21,9 +21,13 @@ public static partial class ContactNormalizer
         var digits = new string(trimmed.Where(char.IsDigit).ToArray());
         if (digits.Length == 0) return null;
 
-        if (digits.StartsWith("0084")) digits = "0" + digits[4..];
-        else if (digits.StartsWith("84") && (hasPlus || digits.Length == 11)) digits = "0" + digits[2..];
+        // Country code written as +84 / 0084 / 84. People often keep the domestic trunk zero after it
+        // ("+84 0912…", "+84 (0) 912…", "0084 0912…", "84 0912…"): that zero is not part of the number.
+        string? national = null;
+        if (digits.StartsWith("0084")) national = digits[4..];
+        else if (digits.StartsWith("84") && (hasPlus || digits.Length == 11 || (digits.Length == 12 && digits[2] == '0'))) national = digits[2..];
         else if (hasPlus) return digits.Length is >= 8 and <= 15 ? "+" + digits : null;
+        if (national is not null) digits = national.StartsWith('0') ? national : "0" + national;
 
         if (!digits.StartsWith('0')) digits = "0" + digits;
         // Vietnamese mobile & landline numbers are 10 digits (landline 11 with old area codes)

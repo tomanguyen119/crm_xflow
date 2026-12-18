@@ -63,6 +63,8 @@ public sealed class ReceivableRow
     public string Status { get; set; } = "";
     public bool IsOverdue { get; set; }
     public long? OwnerUserId { get; set; }
+    /// <summary>Status of the contract (SIGNED, IN_PROGRESS, COMPLETED or LIQUIDATED – unsigned contracts have no receivables).</summary>
+    public string ContractStatus { get; set; } = "";
 }
 
 public sealed class ReceivableTotals
@@ -397,79 +399,106 @@ FROM sales.vReceivables v WHERE {where}", p, cancellationToken: ct));
         var existing = await FindBankTransactionAsync(conn, null, externalId, ct);
         if (existing is not null) return existing;
 
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            await using var tx = await conn.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-            var again = await FindBankTransactionAsync(conn, tx, externalId, ct);
-            if (again is not null) { await tx.RollbackAsync(ct); return again; }
+            try
+            {
+                return await ProcessBankTransactionOnceAsync(conn, r, rawPayload, externalId, currency, ct);
+            }
+            catch (SqlException ex) when (ex.Number is 2601 or 2627 or 1205)
+            {
+                // 2601/2627: a concurrent delivery of the same transaction won the unique index.
+                // 1205: chosen as deadlock victim (the transaction was rolled back) - retry, unless the other request stored it.
+                var winner = await FindBankTransactionAsync(conn, null, externalId, ct);
+                if (winner is not null) return winner;
+                if (ex.Number != 1205 || attempt >= BankWebhookMaxAttempts) throw;
+                _log.LogWarning("Bank transaction {ExternalId} hit a deadlock (attempt {Attempt}), retrying", externalId, attempt);
+                await Task.Delay(Random.Shared.Next(20, 80) * attempt, ct);
+            }
+        }
+    }
 
-            var text = $"{r.Description} {r.ReferenceNo}";
-            var codes = BankReferenceMatcher.ExtractContractCodes(text);
-            var candidates = (await conn.QueryAsync<MatchCandidate>(new CommandDefinition(@"
+    private const int BankWebhookMaxAttempts = 3;
+
+    /// <summary>
+    /// One attempt at storing and matching a bank transaction. Lock order is the same as manual record / confirm:
+    /// contract (UPDLOCK) first, then its payment schedules. Duplicate deliveries are stopped by the unique index on
+    /// ExternalTransactionId, so the transaction runs at READ COMMITTED (no range locks that convert into deadlocks).
+    /// </summary>
+    private async Task<BankWebhookResult> ProcessBankTransactionOnceAsync(SqlConnection conn, BankWebhookRequest r, string rawPayload,
+        string externalId, string currency, CancellationToken ct)
+    {
+        await using var tx = await conn.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        var again = await FindBankTransactionAsync(conn, tx, externalId, ct);
+        if (again is not null) { await tx.RollbackAsync(ct); return again; }
+
+        var text = $"{r.Description} {r.ReferenceNo}";
+        var codes = BankReferenceMatcher.ExtractContractCodes(text);
+        var candidates = (await conn.QueryAsync<MatchCandidate>(new CommandDefinition(@"
 SELECT DISTINCT c.Id, c.Code, c.Status, c.Currency FROM sales.Contracts c
 WHERE c.IsDeleted=0 AND (c.Code IN @codes OR (c.ContractNumber IS NOT NULL AND LEN(c.ContractNumber) >= 4 AND CHARINDEX(UPPER(c.ContractNumber), UPPER(@text)) > 0))",
-                new { codes, text }, tx, cancellationToken: ct))).ToList();
+            new { codes, text }, tx, cancellationToken: ct))).ToList();
 
-            string? reason = null;
-            MatchCandidate? match = null;
-            if (candidates.Count == 0) reason = "No contract code or number found in the transfer description.";
-            else if (candidates.Count > 1) reason = $"Ambiguous: matches several contracts ({string.Join(", ", candidates.Select(c => c.Code))}).";
+        string? reason = null;
+        MatchCandidate? match = null;
+        ContractRow? locked = null;
+        if (candidates.Count == 0) reason = "No contract code or number found in the transfer description.";
+        else if (candidates.Count > 1) reason = $"Ambiguous: matches several contracts ({string.Join(", ", candidates.Select(c => c.Code))}).";
+        else
+        {
+            match = candidates[0];
+            locked = await LoadContractAsync(conn, tx, match.Id, false, ct); // contract first, then schedules
+            if (!ContractWorkflow.IsPayable(locked.Status)) reason = $"Contract {match.Code} is {locked.Status}.";
+            else if (locked.Currency != currency) reason = $"Currency {currency} differs from contract currency {locked.Currency}.";
             else
             {
-                match = candidates[0];
-                if (!ContractWorkflow.IsPayable(match.Status)) reason = $"Contract {match.Code} is {match.Status}.";
-                else if (match.Currency != currency) reason = $"Currency {currency} differs from contract currency {match.Currency}.";
-                else
-                {
-                    var schedules = await LockSchedulesAsync(conn, tx, match.Id, ct);
-                    var remaining = schedules.Sum(s => s.Remaining);
-                    if (r.Amount > remaining) reason = $"Amount exceeds the outstanding amount {remaining:0.##} of contract {match.Code}.";
-                }
+                var schedules = await LockSchedulesAsync(conn, tx, match.Id, ct);
+                var remaining = schedules.Sum(s => s.Remaining);
+                var pending = await conn.ExecuteScalarAsync<decimal>(new CommandDefinition(
+                    "SELECT COALESCE(SUM(Amount),0) FROM sales.Payments WHERE ContractId=@id AND IsDeleted=0 AND Status='PENDING_CONFIRMATION'",
+                    new { id = match.Id }, tx, cancellationToken: ct));
+                if (r.Amount > remaining) reason = $"Amount exceeds the outstanding amount {remaining:0.##} of contract {match.Code}.";
+                else if (r.Amount + pending > remaining)
+                    reason = $"Amount plus payments awaiting confirmation ({pending:0.##}) exceeds the outstanding amount {remaining:0.##} of contract {match.Code}; " +
+                             "check whether this transfer is one of the pending payments.";
             }
+        }
 
-            long? paymentId = null;
-            string? paymentCode = null;
-            if (reason is null && match is not null)
-            {
-                var contract = await LoadContractAsync(conn, tx, match.Id, false, ct);
-                paymentId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
+        long? paymentId = null;
+        string? paymentCode = null;
+        if (reason is null && locked is not null)
+        {
+            var contract = locked;
+            paymentId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO sales.Payments (ContractId, CustomerId, Amount, Currency, PaidAt, Method, ReferenceNo, Source, ExternalTransactionId, Status, Note)
 OUTPUT INSERTED.Id
 VALUES (@contractId, @customerId, @Amount, @currency, @paidAt, 'BANK_TRANSFER', @ReferenceNo, 'BANK_WEBHOOK', @externalId, 'PENDING_CONFIRMATION', @Description)",
-                    new { contractId = contract.Id, customerId = contract.CustomerId, r.Amount, currency, paidAt = r.TransactionAt!.Value.ToUniversalTime(),
-                        r.ReferenceNo, externalId, r.Description }, tx, cancellationToken: ct));
-                await _audit.WriteAsync(conn, tx, "PAYMENT_RECORDED", SalesEntityTypes.Payment, paymentId, null, new { source = PaymentSources.BankWebhook, externalId, r.Amount }, ct);
-                var recorded = await LoadAsync(conn, tx, paymentId.Value, ct, applyScope: false);
-                paymentCode = recorded.Code;
-                await _events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.PaymentRecorded, SalesEntityTypes.Payment, paymentId.Value,
-                    await PaymentPayloadAsync(conn, tx, recorded, contract, ct)), ct);
-                await ApplyConfirmedAsync(conn, tx, paymentId.Value, null, r.Amount, contract, ct);
-            }
+                new { contractId = contract.Id, customerId = contract.CustomerId, r.Amount, currency, paidAt = r.TransactionAt!.Value.ToUniversalTime(),
+                    r.ReferenceNo, externalId, r.Description }, tx, cancellationToken: ct));
+            await _audit.WriteAsync(conn, tx, "PAYMENT_RECORDED", SalesEntityTypes.Payment, paymentId, null, new { source = PaymentSources.BankWebhook, externalId, r.Amount }, ct);
+            var recorded = await LoadAsync(conn, tx, paymentId.Value, ct, applyScope: false);
+            paymentCode = recorded.Code;
+            await _events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.PaymentRecorded, SalesEntityTypes.Payment, paymentId.Value,
+                await PaymentPayloadAsync(conn, tx, recorded, contract, ct)), ct);
+            await ApplyConfirmedAsync(conn, tx, paymentId.Value, null, r.Amount, contract, ct);
+        }
 
-            var status = paymentId is null ? BankTransactionStatuses.Unmatched : BankTransactionStatuses.Matched;
-            var btId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
+        var status = paymentId is null ? BankTransactionStatuses.Unmatched : BankTransactionStatuses.Matched;
+        var btId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO sales.BankTransactions (ExternalTransactionId, Amount, Currency, TransactionAt, Description, AccountNumber, ReferenceNo, PayloadJson,
   Status, MatchNote, ContractId, PaymentId)
 OUTPUT INSERTED.Id
 VALUES (@externalId, @Amount, @currency, @at, @Description, @AccountNumber, @ReferenceNo, @rawPayload, @status, @reason, @contractId, @paymentId)",
-                new { externalId, r.Amount, currency, at = r.TransactionAt!.Value.ToUniversalTime(), r.Description, r.AccountNumber, r.ReferenceNo, rawPayload,
-                    status, reason, contractId = match?.Id, paymentId }, tx, cancellationToken: ct));
-            await _audit.WriteAsync(conn, tx, "BANK_TRANSACTION_RECEIVED", SalesEntityTypes.BankTransaction, btId, null,
-                new { externalId, r.Amount, status, reason, paymentId }, ct);
-            if (paymentId is null)
-                await _events.PublishAsync(conn, tx, new DomainEventMessage(SalesEvents.BankTransactionUnmatched, SalesEntityTypes.BankTransaction, btId,
-                    new { bankTransaction = new { id = btId, externalTransactionId = externalId, amount = r.Amount, currency, description = r.Description, reason } }), ct);
-            await tx.CommitAsync(ct);
-            _log.LogInformation("Bank transaction {ExternalId} stored as {Status} (payment {PaymentId}) {Reason}", externalId, status, paymentId, reason);
-            return new BankWebhookResult(status, btId, paymentId, paymentCode, match?.Id, reason, false);
-        }
-        catch (SqlException ex) when (ex.Number is 2601 or 2627 or 1205)
-        {
-            // concurrent delivery of the same transaction: the other request won
-            var winner = await FindBankTransactionAsync(conn, null, externalId, ct);
-            if (winner is not null) return winner;
-            throw;
-        }
+            new { externalId, r.Amount, currency, at = r.TransactionAt!.Value.ToUniversalTime(), r.Description, r.AccountNumber, r.ReferenceNo, rawPayload,
+                status, reason, contractId = match?.Id, paymentId }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "BANK_TRANSACTION_RECEIVED", SalesEntityTypes.BankTransaction, btId, null,
+            new { externalId, r.Amount, status, reason, paymentId }, ct);
+        if (paymentId is null)
+            await _events.PublishAsync(conn, tx, new DomainEventMessage(SalesEvents.BankTransactionUnmatched, SalesEntityTypes.BankTransaction, btId,
+                new { bankTransaction = new { id = btId, externalTransactionId = externalId, amount = r.Amount, currency, description = r.Description, reason } }), ct);
+        await tx.CommitAsync(ct);
+        _log.LogInformation("Bank transaction {ExternalId} stored as {Status} (payment {PaymentId}) {Reason}", externalId, status, paymentId, reason);
+        return new BankWebhookResult(status, btId, paymentId, paymentCode, match?.Id, reason, false);
     }
 
     private static async Task<BankWebhookResult?> FindBankTransactionAsync(IDbConnection conn, IDbTransaction? tx, string externalId, CancellationToken ct)

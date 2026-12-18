@@ -38,6 +38,11 @@ registered, no notification is written and everything else still works.
 `lead.created` payload: `id, code, fullName, email, phone, productLine, requestType, sourceChannel, sourceWebsite, ownerUserId,
 score, grade, priority, isDuplicate, duplicateOfLeadId, customerId, sourceApplicationId, marketingConsent`.
 
+## Phone normalisation (`ContactNormalizer.NormalizePhone`)
+Vietnamese numbers are stored as `0xxxxxxxxx` (landlines 11 digits). `+84`, `0084` and `84` prefixes are accepted with or without the domestic trunk zero after them: `+84 0912 345 678`, `+84 (0) 912 345 678`, `0084 0912345678`, `84 0912345678` → `0912345678`. Other country codes are kept as `+digits`. Migrations 0220 (crm.Customers/Contacts/Leads) and 0710 (discovery.Results) repaired values stored by the old rule (`00912345678`, or NULL).
+
+Lead scoring keywords (needs, industry, decision-maker titles, budget words) match whole words of the diacritic-free text (`LeadScorer.HasWord`): `ai` does not match `lai`/`hai`, `kho` does not match `khong`.
+
 ## Lead status rules (`LeadStatusRules`)
 | From | Allowed to |
 |---|---|
@@ -87,6 +92,10 @@ customer (first contact becomes primary; setting a new primary demotes the previ
 ### Opportunities
 `stage` changes only via `POST opportunities/{id}/stage`: probability is reset to the stage default (`OpportunityStages.Pipeline`),
 history row written, WON/LOST require `winLossReason` and set `ClosedAt` (re-opening clears them). WON activates a PROSPECT customer.
+- The opportunity row is update-locked before the stage is read, so concurrent identical requests close the deal once (the others get 422 `stage_unchanged`; one `opportunity.won`).
+- Reopening a closed deal (WON/LOST → any other stage, including WON ↔ LOST) is a manager decision: permission `opportunities.reopen` (migration 0210: ADMIN, EXECUTIVE, SALES_MANAGER) and a `note` (the reason, kept in the stage history). A WON deal with a non-cancelled contract cannot be reopened (422 `opportunity_has_contract`).
+- The probability of a WON/LOST deal is derived (100 / 0) and locked: `PUT` with another value → 422 `probability_locked`.
+- Contract signing refuses a LOST opportunity (422 `opportunity_lost`, Sales module).
 Events: `opportunity.created`, `opportunity.stage_changed`, `opportunity.won`, `opportunity.lost`.
 Pipeline returns the 12 stages in order `[{stage, probability, count, totalValue, weightedValue, items[]}]`.
 

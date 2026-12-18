@@ -128,6 +128,7 @@ exist, a public base URL (`Messaging:PublicBaseUrl` or `messaging.email.publicBa
 - `NO_PROVIDER` / `DAILY_LIMIT`: nothing left the system, so the recipient stays QUEUED (its next attempt uses `…:{n}` as dedupe key) and the
   campaign is PAUSED with the reason.
 - The person's current consent is re-read at send time (withdrawn consent → `SKIPPED NO_CONSENT`).
+- `MessageService` checks consent again for the address itself (a lead/contact with that email/phone and `MarketingConsent = 1`) and applies the weekly cap per person across channels (all emails/mobiles of the matching leads/contacts). Unsubscribe remains per address and channel.
 
 ### Tracking (public, no auth)
 - `GET /api/public/m/o/{token}` – 1×1 GIF, always 200; valid tokens record an OPEN event.

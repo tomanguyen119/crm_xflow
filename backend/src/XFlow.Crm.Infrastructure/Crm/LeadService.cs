@@ -145,7 +145,7 @@ LEFT JOIN crm.Leads d ON d.Id = l.DuplicateOfLeadId";
         }
         var order = CrmSql.OrderBy(page.SortBy, page.SortDesc, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["createdAt"] = "l.CreatedAt", ["score"] = "l.Score", ["fullName"] = "l.FullName", ["status"] = "l.Status", ["code"] = "l.Id",
+            ["createdAt"] = "l.CreatedAt", ["score"] = "l.Score", ["fullName"] = "l.FullName", ["status"] = "l.Status", ["code"] = "l.Code",
             ["lastActivityAt"] = "l.LastActivityAt", ["companyName"] = "l.CompanyName", ["registeredAt"] = "l.RegisteredAt",
             ["priority"] = "CASE l.Priority WHEN 'HIGH' THEN 3 WHEN 'MEDIUM' THEN 2 ELSE 1 END"
         }, "l.CreatedAt");

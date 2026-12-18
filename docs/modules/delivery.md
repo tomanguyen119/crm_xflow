@@ -11,11 +11,15 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
   - dòng sản phẩm lấy từ dòng LICENSE phần mềm của hợp đồng → chọn checklist `HRONLINE_STD` / `CONBASE_STD` / `LANDCORE_STD`;
   - kế hoạch sinh tự động: các giai đoạn chuẩn (Kickoff → Khảo sát → … → Go-live → Bảo hành), công việc nối FS theo **ngày làm việc** (T2–T6), mốc kickoff;
   - tự gán PM (`Delivery:AutoAssignProjectManager`, mặc định bật): người có vai trò PROJECT_MANAGER, ưu tiên kỹ năng đúng dòng sản phẩm (ví dụ `HRONLINE`), rồi ít dự án đang phụ trách nhất, rồi trình độ; ghi audit `AUTO_ASSIGN_PM` kèm lý do và gửi thông báo cho PM. Nếu chưa có PM nào thì để trống, trưởng bộ phận triển khai gán tay.
-- Tạo thủ công: `POST /api/v1/projects` (có thể chọn `templateCode`).
+- Tạo thủ công: `POST /api/v1/projects` (có thể chọn `templateCode`). Nếu gắn `contractId` thì hợp đồng phải **sẵn sàng triển khai** (SIGNED/IN_PROGRESS và mọi đợt điều kiện triển khai đã PAID), nếu không → 422 `deployment_not_ready`.
+- `POST /api/v1/projects/from-contract/{contractId}` (quyền `projects.manage`): 404 nếu không có hợp đồng, 422 `deployment_not_ready` nếu chưa sẵn sàng, trả 200 kèm dự án (dự án đã có thì trả lại dự án đó). Luồng sự kiện chỉ ghi log khi chưa sẵn sàng.
+- Hợp đồng chuyển SIGNED → IN_PROGRESS là thay đổi trạng thái thật: audit `CONTRACT_IN_PROGRESS` và sự kiện `contract.status_changed` (`fromStatus`, `toStatus`, `reason`).
 
 ## 2. WBS, Gantt, đường găng
 - Task có cha/con (WBS), giai đoạn, người thực hiện/review/duyệt, kỹ năng yêu cầu, checklist JSON, mốc, cờ hiển thị cho khách, cờ cần khách xác nhận.
 - Phụ thuộc FS/SS/FF/SF + lag; thêm phụ thuộc tạo vòng → 422.
+- Lịch làm việc: T2–T6 trừ **ngày nghỉ lễ** do quản trị viên khai báo (`/api/v1/settings/holidays`, quyền `settings.manage`); áp dụng cho ngày bắt đầu, sinh kế hoạch và đường găng.
+- Mốc (milestone) có thời lượng 0: việc sau mốc có thể bắt đầu ngay ngày của mốc; mốc cuối cùng quyết định ngày kết thúc dự án.
 - `GET /projects/{id}/gantt` tính CPM (forward/backward pass) → `isCritical`, `totalFloatDays`, so sánh baseline (`POST /baseline` chụp kế hoạch), `isDelayed`.
 - Tiến độ dự án = bình quân theo thời lượng; sức khoẻ GREEN/AMBER/RED tính từ trễ hạn.
 - Gợi ý nhân sự: điểm = trình độ kỹ năng 40% + kinh nghiệm 20% + số việc đang mở 30% (ít hơn tốt hơn) + số dự án đang tham gia 10%, kèm lý do.
@@ -45,7 +49,10 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Ticket: BUG, BUSINESS_ERROR, SUPPORT, HOWTO, CHANGE_REQUEST, FEATURE_REQUEST, INTEGRATION, UPGRADE, MAINTENANCE.
 - Khách khai báo mức ảnh hưởng; nhân viên đặt độ ưu tiên.
 - SLA: chọn chính sách cụ thể nhất (hợp đồng > dòng sản phẩm > loại ticket > độ ưu tiên). Thời hạn phản hồi/xử lý tính theo **giờ làm việc** T2–T6 08:00–17:30 giờ Việt Nam (`SlaCalculator`).
-- SLA tạm dừng khi WAITING_CUSTOMER và tiếp tục khi khách trả lời.
+- Giờ làm việc bỏ qua ngày nghỉ lễ do quản trị viên khai báo (`core.PublicHolidays`).
+- SLA tạm dừng khi WAITING_CUSTOMER và tiếp tục khi khách trả lời: hạn xử lý mới = thời điểm tiếp tục + đúng thời gian còn lại lúc tạm dừng, tính theo đồng hồ của chính chính sách (24/7 hoặc giờ làm việc).
+- Mở lại ticket đã RESOLVED: khoảng thời gian đã giải quyết không bị tính, hạn mới = lúc mở lại + thời gian còn lại lúc giải quyết.
+- Đổi độ ưu tiên: tính lại hạn và xoá cờ vi phạm nếu hạn mới chưa bị vượt; lần quét sau có thể đánh dấu vi phạm lại theo hạn mới.
 - Ticket hiển thị cho toàn bộ nhân viên có quyền hỗ trợ (`tickets.view`, không áp phạm vi dữ liệu) — đây là thiết kế có chủ đích để đội hỗ trợ trực thay nhau; tệp đính kèm ticket theo đúng quy tắc này.
 - Phân công tự động: nhân viên SUPPORT ít việc nhất, ưu tiên kỹ năng `SUPPORT_{dòng sản phẩm}`.
 - Luồng trạng thái được kiểm soát (`TicketStatuses.CanTransition`). Khách xác nhận đã xử lý → CLOSED; chưa xử lý → mở lại (IN_PROGRESS, tăng `ReopenCount`). Khách đánh giá CSAT 1–5 sau khi đóng.
@@ -53,6 +60,9 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
   - mặc định `ScopeDecision = UNDECIDED`;
   - chuyển thành yêu cầu thay đổi (CR) không tính phí chỉ khi đã xác định IN_SCOPE (bảo hành/bảo trì);
   - CR tính phí chỉ được IN_PROGRESS sau khi APPROVED.
+- Máy trạng thái CR: DRAFT → ESTIMATED/QUOTED/APPROVED/REJECTED/CANCELLED; ESTIMATED → DRAFT/QUOTED/APPROVED/REJECTED/CANCELLED; QUOTED → ESTIMATED/APPROVED/REJECTED/CANCELLED; APPROVED → IN_PROGRESS/CANCELLED; IN_PROGRESS → DONE/CANCELLED; REJECTED → DRAFT/CANCELLED; DONE, CANCELLED là trạng thái cuối (422 `change_request_closed`). Bước nhảy sai → 422 `invalid_status_transition`; REJECTED/CANCELLED bắt buộc `reason`.
+- Duyệt CR (→ APPROVED) cần quyền `change_requests.approve` (migration 0860: ADMIN, EXECUTIVE, SALES_MANAGER). CR tính phí chỉ APPROVED/IN_PROGRESS khi có báo giá APPROVED/SENT/ACCEPTED (422 `quotation_not_approved`); CR miễn phí cần ticket IN_SCOPE (422 `scope_not_confirmed`).
+- Đổi tính phí → miễn phí: chỉ khi DRAFT/ESTIMATED (422 `billing_locked`), cần quyền `change_requests.approve`, lý do và ticket IN_SCOPE. Sau APPROVED/IN_PROGRESS không đổi tính phí/báo giá (422 `change_request_committed`). Sự kiện `change_request.status_changed`, `change_request.billing_changed`; audit `STATUS`, `MADE_FREE`/`MADE_BILLABLE`.
 - `SlaScanWorker` (mỗi `Delivery:SlaScanIntervalMinutes`, mặc định 5 phút; tắt khi `Workers:Enabled=false`) phát `ticket.sla_warning` / `ticket.sla_breached` — mỗi loại tối đa một lần cho mỗi ticket.
 - Knowledge base: khách chỉ thấy bài `IsPublic=1` và `PUBLISHED`.
 

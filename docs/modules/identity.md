@@ -23,6 +23,8 @@ Owner files: `Infrastructure/Modules/IdentityModule.cs`, `Infrastructure/Identit
 | `POST roles` · `PUT roles/{id}` · `DELETE roles/{id}` · `PUT roles/{id}/permissions {permissionCodes}` | `roles.manage` | |
 | `GET departments` · `GET departments/{id}` | `users.view` | |
 | `POST/PUT/DELETE departments` | `users.manage` | PUT needs rowVersion |
+| `GET settings/holidays?year=` · `GET settings/holidays/{id}` | signed in | public holidays `{id,date,name,createdAt,updatedAt,rowVersion}` ordered by date |
+| `POST settings/holidays {date,name}` · `PUT settings/holidays/{id} {date,name,rowVersion}` · `DELETE settings/holidays/{id}` | `settings.manage` | one row per date (409 on duplicate); audited `holiday.created/updated/deleted`. `HolidayCalendar` (singleton, `IHolidayCalendar`) caches `core.PublicHolidays` (migration 0110), reloads after each change and every 5 minutes; used by the SLA business-hours clock and the project working-day calendar. No dates are seeded or hard-coded |
 | `GET notifications?unreadOnly=&page=&pageSize=` · `GET notifications/unread-count` → `{count}` · `POST notifications/{id}/read` · `POST notifications/read-all` → `{updated}` | signed in | the caller's own notifications only |
 | `GET audit-logs` (`entityType, entityId, userId, action, from, to, search, page, pageSize`) | `audit.view` | `action` ending with `.` is a prefix match (`auth.`) |
 | `POST files` multipart (`entityType, entityId, category?, file, previousFileId?, isCustomerVisible?`) · `GET files?entityType=&entityId=&includeAllVersions=` · `GET files/{id}` · `GET files/{id}/download` · `DELETE files/{id}` | entity-based (below) | |

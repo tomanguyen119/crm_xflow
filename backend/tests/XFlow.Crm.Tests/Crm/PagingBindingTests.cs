@@ -32,4 +32,21 @@ public class PagingBindingTests : IClassFixture<CrmFactory>
         tpl.GetProperty("page").GetInt32().Should().Be(2);
         tpl.GetProperty("pageSize").GetInt32().Should().Be(5);
     }
+
+    [Fact]
+    public async Task Leads_and_customers_sort_by_code_in_both_directions()
+    {
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var tag = Guid.NewGuid().ToString("N")[..8];
+        for (var i = 0; i < 3; i++)
+            await admin.PostJson("/api/v1/leads", new { fullName = $"Sort {tag} {i}", phone = "09" + Random.Shared.Next(10000000, 99999999), companyName = $"Sort Co {tag} {i}" }, 201);
+        foreach (var path in new[] { "/api/v1/leads", "/api/v1/customers" })
+            foreach (var desc in new[] { false, true })
+            {
+                var res = await admin.GetAsync($"{path}?sortBy=code&sortDesc={desc}&pageSize=50");
+                res.StatusCode.Should().Be(System.Net.HttpStatusCode.OK, $"{path} sortDesc={desc}: {await res.Content.ReadAsStringAsync()}");
+            }
+        var asc = (await admin.GetJson($"/api/v1/leads?sortBy=code&sortDesc=false&search={tag}")).GetProperty("items").EnumerateArray().Select(e => e.Str("code")).ToList();
+        asc.Should().HaveCount(3).And.BeInAscendingOrder(StringComparer.Ordinal);
+    }
 }

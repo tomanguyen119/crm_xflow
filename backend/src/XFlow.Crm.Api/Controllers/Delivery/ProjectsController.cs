@@ -27,12 +27,15 @@ public sealed class ProjectsController : ControllerBase
         return CreatedAtAction(nameof(Get), new { id }, await _svc.GetAsync(id, ct));
     }
 
-    /// <summary>Creates (or returns) the deployment project of a signed contract. Idempotent.</summary>
+    /// <summary>
+    /// Creates (or returns) the deployment project of a contract. Idempotent. Same readiness rule as contract.deployment_ready:
+    /// the contract is SIGNED/IN_PROGRESS and its deployment-trigger installment is paid, otherwise 422 deployment_not_ready.
+    /// </summary>
     [HttpPost("from-contract/{contractId:long}"), HasPermission(ProjectPermissions.Manage)]
     public async Task<IActionResult> FromContract(long contractId, CancellationToken ct)
     {
-        var id = await _svc.CreateFromContractAsync(contractId, ct);
-        return id is null ? NoContent() : Ok(await _svc.GetAsync(id.Value, ct));
+        var id = await _svc.CreateFromContractAsync(contractId, ct, throwWhenNotReady: true);
+        return Ok(await _svc.GetAsync(id!.Value, ct));
     }
 
     [HttpPut("{id:long}"), HasPermission(ProjectPermissions.Manage)]

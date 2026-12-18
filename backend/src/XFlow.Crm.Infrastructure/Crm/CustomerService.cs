@@ -119,7 +119,7 @@ FROM crm.Customers c LEFT JOIN sec.Users u ON u.Id = c.OwnerUserId";
             p.Add("likeNorm", CrmSql.LikePattern(ContactNormalizer.NormalizeCompanyName(page.Search) ?? page.Search));
         }
         var order = CrmSql.OrderBy(page.SortBy, page.SortDesc, new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        { ["name"] = "c.Name", ["createdAt"] = "c.CreatedAt", ["code"] = "c.Id", ["status"] = "c.Status", ["province"] = "c.Province" }, "c.CreatedAt");
+        { ["name"] = "c.Name", ["createdAt"] = "c.CreatedAt", ["code"] = "c.Code", ["status"] = "c.Status", ["province"] = "c.Province" }, "c.CreatedAt");
         var w = string.Join(" AND ", where);
         p.Add("offset", page.Offset); p.Add("size", page.SafePageSize);
         await using var conn = await _db.OpenAsync(ct);

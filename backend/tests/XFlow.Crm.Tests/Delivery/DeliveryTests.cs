@@ -25,12 +25,15 @@ public class DeliveryTests : IClassFixture<CrmApiFactory>
         return await c.ExecuteScalarAsync<long>("INSERT INTO crm.Customers (Name, NormalizedName) OUTPUT INSERTED.Id VALUES (@name, UPPER(@name))", new { name });
     }
 
-    /// <summary>A signed HrOnline contract (inserted directly: the sales flow itself is covered by the Sales tests).</summary>
+    /// <summary>
+    /// A signed HrOnline contract whose deployment conditions are met (DeploymentReadyAt set, as Sales does when the
+    /// deployment-trigger installment is confirmed). Inserted directly: the sales flow itself is covered by the Sales tests.
+    /// </summary>
     private async Task<long> SignedContractAsync(long customerId, long? ownerUserId = null)
     {
         await using var c = await _f.OpenAsync();
-        var cid = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, SignedAt, OwnerUserId, TotalAmount, StartDate)
-OUTPUT INSERTED.Id VALUES (@customerId, N'Triển khai HrOnline', 'SIGNED', SYSUTCDATETIME(), @ownerUserId, 100000000, CAST(SYSUTCDATETIME() AS DATE))", new { customerId, ownerUserId });
+        var cid = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, SignedAt, OwnerUserId, TotalAmount, StartDate, DeploymentReadyAt)
+OUTPUT INSERTED.Id VALUES (@customerId, N'Triển khai HrOnline', 'SIGNED', SYSUTCDATETIME(), @ownerUserId, 100000000, CAST(SYSUTCDATETIME() AS DATE), SYSUTCDATETIME())", new { customerId, ownerUserId });
         await c.ExecuteAsync(@"INSERT INTO sales.ContractItems (ContractId, LineNumber, ProductId, ItemType, Description, Quantity, Unit, UnitPrice, DiscountPercent, VatPercent,
   LineSubTotal, LineDiscount, LineVat, LineTotal)
 SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000, 0, 0, 100000000, 0, 0, 100000000 FROM crm.Products WHERE Code='HRONLINE'", new { cid });

@@ -13,6 +13,7 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
   — every action on another user (PUT, roles, active, reset-password, reset-2fa, skills, DELETE) requires the target's permissions to be a subset of the caller's, else 403 `target_has_more_permissions`
 - `roles` GET / GET {id} (with permissionCodes) / POST / PUT {id} / `PUT roles/{id}/permissions {permissionCodes}` · `permissions` GET
 - `departments` GET / POST / PUT {id} / DELETE {id}
+- `settings/holidays` GET(year?) / GET {id} — any signed-in user · POST `{date: "yyyy-MM-dd", name}` → 201 / PUT {id} `{date, name, rowVersion}` / DELETE {id} → 204 — `settings.manage`. Item `{id, date, name, createdAt, updatedAt, rowVersion}`. Duplicate date 409, missing/invalid date or name 400. Public holidays are skipped by the SLA business-hours clock and by the project working-day calendar (start dates, plan generation, Gantt critical path) from the next computation on; deadlines already stored are not recalculated. Nothing is seeded: enter each year's list (Tết and Giỗ Tổ move with the lunar calendar)
 - `users/{id}/skills` GET / PUT `[{skillCode,level,yearsOfExperience,note}]` · `skills/search?skillCode=&minLevel=` → users with skill + open task count
 - `notifications` GET(unreadOnly) · `notifications/unread-count` · `POST notifications/{id}/read` · `POST notifications/read-all`
 - `audit-logs` GET(entityType, entityId, userId, action, from, to)
@@ -27,7 +28,8 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `customers` GET(status, ownerUserId, industry, province, search) / GET {id} (360: contacts, opportunities, contracts, recent activities) / POST / PUT {id} / DELETE {id}
 - `contacts` GET(customerId, search) / POST / PUT {id} / DELETE {id}
 - `opportunities` GET(stage, ownerUserId, customerId, productId) / `GET opportunities/pipeline` → `[{stage,count,totalValue,weightedValue,items[]}]` / GET {id} (incl. stageHistory) / POST / PUT {id} / DELETE {id}
-- `POST opportunities/{id}/stage {stage,note?,winLossReason?}`
+  - PUT on a WON/LOST opportunity cannot change `probability` (fixed 100 / 0): 422 `probability_locked` (sending the current value is fine)
+- `POST opportunities/{id}/stage {stage,note?,winLossReason?}` — `winLossReason` required for WON/LOST (400); same stage 422 `stage_unchanged` (also what the losers of concurrent identical requests get: the deal closes once, one `opportunity.won`); probability is reset to the stage default. Reopening a closed deal (WON/LOST → any other stage, incl. WON↔LOST) needs permission `opportunities.reopen` (ADMIN, EXECUTIVE, SALES_MANAGER; else 403) and `note` as the reason (400); a WON deal with a non-cancelled contract cannot be reopened: 422 `opportunity_has_contract`
 - `activities` GET(entityType, entityId, customerId) / POST / DELETE {id}
 - `tasks` GET(assignee=me|{id}, status, entityType, entityId, overdue) / POST / PUT {id} / `POST tasks/{id}/complete` / `POST tasks/{id}/status {status}`
 
@@ -37,12 +39,16 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `quotations` GET(status, customerId, opportunityId) / GET {id} (items, versions) / POST / PUT {id} (DRAFT/REJECTED only)
   — the customer must be in the caller's data scope (404 `not_found`, also for unknown ids); the opportunity must be in scope and of that customer (400 `errors.opportunityId`)
 - `POST quotations/{id}/submit|approve {note}|reject {note}|send|accept|decline|new-version` · `GET quotations/{id}/pdf`
+  - `new-version`: 422 `quotation_already_contracted` when any version of the quotation already has a non-cancelled contract (one deal = one active contract; cancel the contract first or use an upgrade quotation)
 - `contracts` GET(status, customerId) / GET {id} (items, paymentSchedules, payments) / `POST contracts/from-quotation {quotationId,title?,contractNumber?,startDate,endDate?,warrantyMonths?,maintenanceMonths?,installments:[{name,percent,dueDate?,condition?,isDeploymentTrigger}]}` / PUT {id}
+  - 422 `quotation_already_contracted` when another version of the quotation already has a non-cancelled contract (409 `conflict` when this very quotation has one, unchanged)
+  - installments (here and in `PUT contracts/{id}/payment-schedule`): 422 `installment_amount_not_positive` when rounding the total by the percentages leaves an installment ≤ 0 (e.g. a tiny or zero total split in several installments)
 - `POST contracts/{id}/submit|approve|sign {signedAt,signedByCustomer,signedByCompany}|status {status,reason?}` · `PUT contracts/{id}/payment-schedule [..]` · `POST contracts/{id}/renewal-quotation {months}`
+  - `sign`: 422 `opportunity_lost` when the contract's opportunity is LOST (reopen the opportunity first)
 - `payments` GET(contractId, status, customerId) / POST {contractId,paymentScheduleId?,amount,paidAt,method,referenceNo?,note?} / `POST payments/{id}/confirm` / `POST payments/{id}/reject {reason}`
-- `receivables` GET(customerId, overdueOnly) → rows of sales.vReceivables + totals
+- `receivables` GET(customerId, overdueOnly) → rows of sales.vReceivables + totals. Only contracts SIGNED / IN_PROGRESS / COMPLETED / LIQUIDATED (drafts and cancelled contracts are not receivables); each row has `contractStatus`; `isOverdue` uses the Vietnamese calendar day and only payable contracts
 - `payments/bank-transactions` GET(status, search) · `POST …/{id}/match {contractId, paymentScheduleId?, note?}` · `POST …/{id}/ignore {reason}` — ALL-scope users see every transaction; other users only those linked to a contract in their scope (unmatched transfers are hidden; match/ignore → 404)
-- `POST /api/integration/v1/payments/bank-webhook` (HMAC signed by bank connector; creates CONFIRMED payment only when signature valid)
+- `POST /api/integration/v1/payments/bank-webhook` (HMAC signed by bank connector; creates CONFIRMED payment only when signature valid). A transfer that, together with payments still PENDING_CONFIRMATION on the contract, would exceed the outstanding balance is stored UNMATCHED with a `reason` ("…awaiting confirmation…") for manual matching instead of being auto-confirmed. Deadlocks are retried (3 attempts)
 
 ## Integration hub (agent 4)
 - Public (API key + HMAC): `POST /api/integration/v1/leads|demo-requests|contact-requests|pricing-requests|trial-requests|support-requests` · `POST /api/integration/v1/webhook/events` · `GET /api/integration/v1/ping`
@@ -55,6 +61,7 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `automation/meta` → `{triggerEvents[], nodeTypes[{type,configSchema}]}`
 - `message-templates` GET(channel) / GET {id} / POST / PUT {id} / DELETE {id} / `POST message-templates/{id}/preview {context}`
 - `message-logs` GET(channel, status, recipient, entityType, entityId) · `unsubscribes` GET / POST / DELETE {id}
+- Marketing send rules: consent = `marketingConsent` recorded on a lead or contact holding the recipient address (the `marketingConsent` value in a workflow/template context is no longer trusted); the weekly marketing cap counts messages to all of the person's addresses (emails and mobiles of the matching leads/contacts) across channels; unsubscribe stays per address and channel (or ALL). SMS daily quota counts the Vietnamese calendar day (00:00 ICT)
 - `messaging/providers` GET (masked) · `PUT messaging/providers/{channel}` · `POST messaging/providers/{channel}/test {recipient}`
   — PUT: changing an endpoint field (Zalo/SMS `apiUrl`, SMTP `host`/`port`, AI `baseUrl`) needs settings.manage (403 `endpoint_change_forbidden`) and clears the provider's stored secrets unless new ones are sent in the same request (the response then shows `configured:false`); re-sending the current value is not a change
   — test: `error` is a generic message with the HTTP status / provider error code; remote response bodies are never returned (details are in the server log)
@@ -75,8 +82,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 |---|---|---|
 | GET | /api/v1/projects?page&pageSize&search&status&customerId&projectManagerId&productLine&delayedOnly | paged `ProjectListItem` |
 | GET | /api/v1/projects/{id} | `{ project, phases, members, tasks, approvals }` |
-| POST | /api/v1/projects | `{ name, customerId, contractId?, productId?, productLine?, scope?, startDate?, projectManagerId?, budget?, templateCode? }` → 201 |
-| POST | /api/v1/projects/from-contract/{contractId} | idempotent; also runs automatically on `contract.deployment_ready` |
+| POST | /api/v1/projects | `{ name, customerId, contractId?, productId?, productLine?, scope?, startDate?, projectManagerId?, budget?, templateCode? }` → 201. With `contractId` the contract must be deployment-ready (SIGNED/IN_PROGRESS and every deployment-trigger installment paid): else 422 `deployment_not_ready`; the contract then moves SIGNED→IN_PROGRESS (`contract.status_changed` + audit). A start date on a weekend/public holiday moves to the next working day |
+| POST | /api/v1/projects/from-contract/{contractId} | `projects.manage`; idempotent (returns the existing project); 404 unknown contract; 422 `deployment_not_ready`; always 200 with the project. Also runs automatically on `contract.deployment_ready` |
 | PUT | /api/v1/projects/{id} | `{ name, scope, startDate, plannedEndDate, projectManagerId, budget, customerSummary, healthStatus, rowVersion }` |
 | POST | /api/v1/projects/{id}/status | `{ status, note }`; WARRANTY/COMPLETED need an APPROVED ACCEPTANCE approval (422 `acceptance_required`) |
 | POST | /api/v1/projects/{id}/baseline | snapshot planned dates |
@@ -86,7 +93,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/tasks/{taskId}/progress | `{ status?, progressPercent?, checklistJson? }`; DONE on a task requiring customer approval → 422 |
 | POST | /api/v1/projects/{id}/dependencies | `{ predecessorId, successorId, type: FS/SS/FF/SF, lagDays }`; cycles → 422 |
 | DELETE | /api/v1/projects/{id}/dependencies/{pred}/{succ} | |
-| GET | /api/v1/projects/{id}/gantt | `{ bars[{id,parentId,phaseCode,title,start,end,baselineStart,baselineEnd,progress,status,isMilestone,isCritical,totalFloatDays,isDelayed,assigneeName}], links, projectStart, projectEnd, baselineEnd, criticalTaskCount, delayedTaskCount }` |
+| GET | /api/v1/projects/{id}/gantt | critical path in working days of the holiday calendar; milestones have zero duration (successors may start the same day). `{ bars[{id,parentId,phaseCode,title,start,end,baselineStart,baselineEnd,progress,status,isMilestone,isCritical,totalFloatDays,isDelayed,assigneeName}], links, projectStart, projectEnd, baselineEnd, criticalTaskCount, delayedTaskCount }` |
 | GET/POST | /api/v1/projects/{id}/comments[?taskId] | `{ body, taskId?, parentId?, isInternal, mentionUserIds? }` |
 | POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` — fileId must be a file of this project (400) shared with the customer (422 `file_not_customer_visible`) |
 | POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
@@ -116,17 +123,17 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/tickets/{id} | `{ ticket, comments, history, changeRequests }` |
 | POST/PUT | /api/v1/tickets[/{id}] | tickets.manage |
 | POST | /api/v1/tickets/{id}/assign `{ assigneeUserId }` | tickets.assign |
-| POST | /api/v1/tickets/{id}/status `{ status, note }` | tickets.manage — NEW→ACKNOWLEDGED→ANALYZING→IN_PROGRESS→WAITING_TEST→RESOLVED→WAITING_CONFIRMATION→CLOSED (+WAITING_CUSTOMER pauses SLA); invalid jump 422 |
+| POST | /api/v1/tickets/{id}/status `{ status, note }` | tickets.manage — NEW→ACKNOWLEDGED→ANALYZING→IN_PROGRESS→WAITING_TEST→RESOLVED→WAITING_CONFIRMATION→CLOSED (+WAITING_CUSTOMER pauses SLA); invalid jump 422. Leaving WAITING_CUSTOMER and reopening a resolved ticket move `resolutionDueAt` by exactly the time that was left, in the policy's own clock (24/7 or business hours with holidays); a priority change recomputes the deadlines and clears a breach flag the new deadline no longer justifies |
 | POST | /api/v1/tickets/{id}/comments `{ body, isInternal }` | tickets.view |
 | POST | /api/v1/tickets/{id}/scope `{ scopeDecision: IN_SCOPE/BILLABLE/OUT_OF_SCOPE, scopeNote }` | tickets.manage |
 | POST | /api/v1/tickets/{id}/change-request `{ title?, estimatedEffortDays?, estimatedCost?, isBillable }` | change_requests.manage — free work requires IN_SCOPE |
 | POST | /api/v1/tickets/{id}/project-task `{ projectId, phaseId?, assigneeUserId?, dueDate? }` | tickets.manage |
-| GET/PUT | /api/v1/change-requests[?status&customerId], /{id} | billable CR cannot start before APPROVED |
+| GET/PUT | /api/v1/change-requests[?status&customerId], /{id} | PUT body gains `reason?`. Transitions: DRAFT→ESTIMATED/QUOTED/APPROVED/REJECTED/CANCELLED, ESTIMATED→DRAFT/QUOTED/APPROVED/REJECTED/CANCELLED, QUOTED→ESTIMATED/APPROVED/REJECTED/CANCELLED, APPROVED→IN_PROGRESS/CANCELLED, IN_PROGRESS→DONE/CANCELLED, REJECTED→DRAFT/CANCELLED; DONE/CANCELLED final. Errors: 422 `change_request_closed` (DONE/CANCELLED), 422 `invalid_status_transition`, 400 `reason` for REJECTED/CANCELLED, 422 `change_request_committed` (billing/quotation change once APPROVED/IN_PROGRESS), 422 `billing_locked` (billing change outside DRAFT/ESTIMATED), billable→free needs `change_requests.approve` (403) + `reason` (400) + ticket IN_SCOPE (422 `scope_not_confirmed`), →APPROVED needs `change_requests.approve` (403), billable →APPROVED/IN_PROGRESS needs a quotation APPROVED/SENT/ACCEPTED (422 `quotation_not_approved`), free → needs ticket IN_SCOPE (422 `scope_not_confirmed`). Events `change_request.status_changed`, `change_request.billing_changed` |
 | GET/POST/PUT | /api/v1/sla-policies[/{id}] | sla.manage — `{ name, contractId?, productLine?, ticketType?, priority, firstResponseMinutes, resolutionMinutes, businessHoursOnly, warningPercent, isActive }` |
 | POST | /api/v1/sla-policies/scan | sla.manage (also runs every 5 min in the background) |
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
-Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created (entity types PROJECT, TICKET, CHANGE_REQUEST).
+Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created, change_request.status_changed, change_request.billing_changed (entity types PROJECT, TICKET, CHANGE_REQUEST).
 
 ### Delivery dashboard
 `GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.

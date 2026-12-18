@@ -269,6 +269,10 @@ VALUES (@contractId, @no, @name, @Percent, @amount, @due, @Condition, @IsDeploym
         var existing = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT TOP 1 Code FROM sales.Contracts WHERE QuotationId=@QuotationId AND IsDeleted=0 AND Status<>'CANCELLED'", new { r.QuotationId }, tx, cancellationToken: ct));
         if (existing is not null) throw new ConflictException($"Contract {existing} already exists for this quotation.");
+        var groupContract = await QuotationService.ActiveContractForGroupAsync(conn, tx, q.QuotationGroupId ?? q.Id, ct);
+        if (groupContract is not null)
+            throw new BusinessRuleException("quotation_already_contracted",
+                $"Contract {groupContract} already exists for another version of this quotation; one deal has one active contract.");
 
         var isRenewal = q.QuotationType == QuotationTypes.Renewal && q.SourceContractId is not null;
         var contractType = isRenewal ? ContractTypes.Renewal : q.QuotationType == QuotationTypes.Upgrade ? ContractTypes.Upgrade : ContractTypes.New;
@@ -411,6 +415,15 @@ WHERE Id=@id AND RowVersion=@rv",
             .Required("signedByCustomer", r.SignedByCustomer, 200).Required("signedByCompany", r.SignedByCompany, 200).ThrowIfInvalid();
         return TransitionAsync(id, ContractStatuses.Signed, "CONTRACT_SIGNED", async (conn, tx, c) =>
         {
+            if (c.OpportunityId is not null)
+            {
+                // A deal marked LOST is not silently resurrected by signing: reopen it (manager decision) first.
+                var stage = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                    "SELECT Stage FROM crm.Opportunities WITH (UPDLOCK, ROWLOCK) WHERE Id=@oid AND IsDeleted=0", new { oid = c.OpportunityId }, tx, cancellationToken: ct));
+                if (stage == OpportunityStages.Lost)
+                    throw new BusinessRuleException("opportunity_lost",
+                        "The contract's opportunity is marked LOST; reopen the opportunity before signing the contract.");
+            }
             await SetStatusAsync(conn, tx, id, ContractStatuses.Signed, ", SignedAt=@signedAt, SignedByCustomer=@cust, SignedByCompany=@comp",
                 new { signedAt = r.SignedAt!.Value.ToUniversalTime(), cust = r.SignedByCustomer!.Trim(), comp = r.SignedByCompany!.Trim() }, ct);
             if (c.OpportunityId is not null)
@@ -526,6 +539,47 @@ WHERE ContractId=@id AND Status='PENDING_CONFIRMATION'", new { id, reason = "Há»
 /// <summary>Publishes contract.deployment_ready exactly once, and only when <see cref="DeploymentReadiness"/> holds.</summary>
 internal static class ContractDeployment
 {
+    /// <summary>
+    /// True when the contract may be deployed: SIGNED/IN_PROGRESS and either contract.deployment_ready was already raised
+    /// (DeploymentReadyAt) or every deployment-trigger installment is PAID. The same rule guards the event handler, the manual
+    /// "create from contract" endpoint and manual project creation linked to a contract.
+    /// </summary>
+    public static async Task<(bool Ready, string? Reason)> CheckReadinessAsync(IDbConnection conn, IDbTransaction tx, long contractId, CancellationToken ct)
+    {
+        var c = await conn.QuerySingleOrDefaultAsync<(string Code, string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(
+            "SELECT Code, Status, DeploymentReadyAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId AND IsDeleted=0",
+            new { contractId }, tx, cancellationToken: ct));
+        if (c.Code is null) return (false, $"Contract {contractId} was not found.");
+        if (c.Status is not (ContractStatuses.Signed or ContractStatuses.InProgress))
+            return (false, $"Contract {c.Code} is {c.Status}: deployment starts only after the contract is signed and the deployment installment is paid.");
+        if (c.DeploymentReadyAt is not null) return (true, null);
+        var schedules = await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct);
+        return DeploymentReadiness.IsReady(c.Status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))
+            ? (true, null)
+            : (false, $"Contract {c.Code}: the deployment-trigger installment has not been paid and confirmed yet.");
+    }
+
+    /// <summary>
+    /// SIGNED â†’ IN_PROGRESS when deployment starts (project created). Writes the audit row and publishes contract.status_changed
+    /// exactly like a manual status change. Returns false when the contract is not SIGNED (nothing to do).
+    /// </summary>
+    public static async Task<bool> MarkInProgressAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit,
+        long contractId, long? userId, string reason, CancellationToken ct)
+    {
+        var n = await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE sales.Contracts SET Status='IN_PROGRESS', UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@userId WHERE Id=@contractId AND Status='SIGNED' AND IsDeleted=0",
+            new { contractId, userId }, tx, cancellationToken: ct));
+        if (n != 1) return false;
+        var after = await conn.QuerySingleAsync<ContractDto>(new CommandDefinition(
+            $"SELECT {ContractService.HeaderColumns} FROM {ContractService.HeaderFrom} WHERE c.Id=@contractId", new { contractId }, tx, cancellationToken: ct));
+        await audit.WriteAsync(conn, tx, "CONTRACT_IN_PROGRESS", SalesEntityTypes.Contract, contractId,
+            new { Status = ContractStatuses.Signed }, new { after.Status, reason }, ct);
+        var payload = await ContractService.EventPayloadAsync(conn, tx, after, ct,
+            new { fromStatus = ContractStatuses.Signed, toStatus = ContractStatuses.InProgress, reason });
+        await events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.ContractStatusChanged, SalesEntityTypes.Contract, contractId, payload), ct);
+        return true;
+    }
+
     public static async Task<bool> TryPublishAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit, long contractId, CancellationToken ct)
     {
         var c = await conn.QuerySingleOrDefaultAsync<(string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(

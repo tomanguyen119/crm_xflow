@@ -148,6 +148,9 @@ SELECT * FROM (
                ?? throw new NotFoundException("Opportunity", id);
     }
 
+    private static Task LockAsync(IDbConnection conn, IDbTransaction tx, long id, CancellationToken ct) =>
+        conn.ExecuteAsync(new CommandDefinition("SELECT Id FROM crm.Opportunities WITH (UPDLOCK, ROWLOCK) WHERE Id=@id", new { id }, tx, cancellationToken: ct));
+
     public async Task<OpportunityDetailDto> GetAsync(long id, CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct);
@@ -221,6 +224,9 @@ VALUES (@Name, @CustomerId, @ContactId, @LeadId, @ProductId, @Stage, @EstimatedV
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var old = await GetScopedAsync(conn, tx, id, ct);
+        if (OpportunityStages.IsClosed(old.Stage) && input.Probability is not null && input.Probability != old.Probability)
+            throw new BusinessRuleException("probability_locked",
+                $"The probability of a {old.Stage} opportunity is fixed at {OpportunityStages.DefaultProbability(old.Stage)}%; reopen the deal to change it.");
         if (input.CustomerId != old.CustomerId) await _customers.GetScopedAsync(conn, tx, input.CustomerId, ct);
         await ValidateRefsAsync(conn, tx, input.CustomerId, input.ContactId, input.ProductId, ct);
         if (input.Stage is not null && CrmSql.Upper(input.Stage) != old.Stage)
@@ -254,8 +260,28 @@ WHERE Id=@id AND RowVersion=@rv AND IsDeleted=0",
 
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        // Serialise stage changes of one opportunity: concurrent "mark WON" requests queue here and the losers see the new stage
+        // (stage_unchanged) instead of closing the deal twice and publishing opportunity.won twice.
+        await LockAsync(conn, tx, id, ct);
         var old = await GetScopedAsync(conn, tx, id, ct);
         if (old.Stage == stage) throw new BusinessRuleException("stage_unchanged", $"The opportunity is already in stage {stage}.");
+        if (OpportunityStages.IsClosed(old.Stage))
+        {
+            // Reopening (WON/LOST -> open stage, or WON <-> LOST) rewrites the pipeline history: manager decision with a reason.
+            if (!_user.Has(Permissions.OpportunitiesReopen))
+                throw new ForbiddenException("Reopening a closed opportunity requires the opportunities.reopen permission.");
+            if (CrmSql.Trim(input.Note, 1000) is null)
+                throw ValidationException.For("note", "A reason (note) is required to reopen a closed opportunity.");
+            if (old.Stage == OpportunityStages.Won)
+            {
+                var contract = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                    "SELECT TOP 1 Code FROM sales.Contracts WHERE OpportunityId=@id AND IsDeleted=0 AND Status<>'CANCELLED' ORDER BY Id",
+                    new { id }, tx, cancellationToken: ct));
+                if (contract is not null)
+                    throw new BusinessRuleException("opportunity_has_contract",
+                        $"The opportunity is won with contract {contract}; cancel the contract before reopening the deal.");
+            }
+        }
         var now = _clock.UtcNow;
         var probability = OpportunityStages.DefaultProbability(stage);
         var closed = OpportunityStages.IsClosed(stage);

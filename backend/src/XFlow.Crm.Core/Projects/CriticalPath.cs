@@ -1,6 +1,7 @@
 namespace XFlow.Crm.Core.Projects;
 
-public sealed record ScheduleTask(long Id, DateOnly Start, DateOnly End);
+/// <summary>A scheduled bar. A milestone is an instant (zero duration) on its <see cref="Start"/> date.</summary>
+public sealed record ScheduleTask(long Id, DateOnly Start, DateOnly End, bool IsMilestone = false);
 public sealed record ScheduleLink(long PredecessorId, long SuccessorId, string Type = "FS", int LagDays = 0);
 public sealed record CriticalPathResult(IReadOnlySet<long> CriticalTaskIds, IReadOnlyDictionary<long, int> TotalFloatDays, DateOnly ProjectEnd);
 
@@ -8,7 +9,8 @@ public sealed record CriticalPathResult(IReadOnlySet<long> CriticalTaskIds, IRea
 /// Critical path (CPM) over the planned dates, measured in WORKING days of the given calendar (default Mon–Fri), so a
 /// Friday→Monday hand-over is not mistaken for 2 days of float. Durations are the working days of each bar; the forward pass
 /// respects FS/SS/FF/SF links with lag, the backward pass from the project end gives total float. Tasks with zero float
-/// are critical. Throws on dependency cycles.
+/// are critical. Milestones have zero duration: they take no working day, a successor can start on the milestone's day, and a
+/// milestone that ends the project makes its own date the project end. Throws on dependency cycles.
 /// </summary>
 public static class CriticalPath
 {
@@ -32,7 +34,7 @@ public static class CriticalPath
             if (cal.IsWorkingDay(d)) workDates.Add(d);
         }
         int Day(DateOnly d) => index[d.DayNumber - origin.DayNumber];
-        var dur = tasks.ToDictionary(t => t.Id, t => Math.Max(1, Day(t.End) + (cal.IsWorkingDay(t.End) ? 1 : 0) - Day(t.Start)));
+        var dur = tasks.ToDictionary(t => t.Id, t => t.IsMilestone ? 0 : Math.Max(1, Day(t.End) + (cal.IsWorkingDay(t.End) ? 1 : 0) - Day(t.Start)));
 
         // forward pass: ES/EF (EF exclusive)
         var es = new Dictionary<long, int>(); var ef = new Dictionary<long, int>();
@@ -76,9 +78,21 @@ public static class CriticalPath
         }
         var floats = order.ToDictionary(id => id, id => ls[id] - es[id]);
         var critical = floats.Where(kv => kv.Value <= 0).Select(kv => kv.Key).ToHashSet();
-        var endIndex = projectEnd - 1;
-        var endDate = endIndex >= 0 && endIndex < workDates.Count ? workDates[endIndex]
-            : cal.AddWorkingDays(workDates.Count > 0 ? workDates[^1] : origin, Math.Max(1, endIndex - workDates.Count + 2));
+        // date at a working-day index (indexes past the planned range continue on the calendar)
+        DateOnly DateAt(int i)
+        {
+            if (i < workDates.Count) return workDates[i];
+            var d = workDates.Count > 0 ? workDates[^1] : origin.AddDays(-1);
+            for (var k = workDates.Count; k <= i; k++) d = cal.NextWorkingDay(d.AddDays(1));
+            return d;
+        }
+        // project end = the latest finishing task: a regular task ends on its last working day (EF is exclusive); a milestone is
+        // an instant on its own date (or on the working day it was pushed to by its predecessors)
+        var endDate = order.Where(id => ef[id] == projectEnd)
+            .Select(id => byId[id].IsMilestone
+                ? (es[id] == Day(byId[id].Start) ? byId[id].Start : DateAt(es[id]))
+                : DateAt(ef[id] - 1))
+            .Max();
         return new CriticalPathResult(critical, floats, endDate);
     }
 

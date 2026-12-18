@@ -29,6 +29,8 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 - Edit (`PUT`) only in DRAFT/REJECTED with `rowVersion` (409 on mismatch); editing a REJECTED quotation returns it to DRAFT. Customer cannot change.
 - Separation of duties: approve/reject require `quotations.approve` **and** the approver must not be the creator or submitter (403 `forbidden`).
 - `new-version` copies header + items into a new DRAFT with `VersionNo+1`, same `QuotationGroupId`; only the latest version can be revised.
+  One deal = one active contract: when any version of the group already has a non-cancelled contract, `new-version` → 422 `quotation_already_contracted`
+  (cancel the contract, or sell additional scope with an UPGRADE quotation). `from-quotation` checks the whole group the same way, under update locks.
 - `send` publishes `quotation.sent` (payload: `quotation`, `customer`, `contact`, `recipientEmail`, `pdfUrl`) – the Automation module sends the email.
   If linked to an opportunity at an earlier stage, it moves to `QUOTE_SENT` (+ `crm.OpportunityStageHistory`, `opportunity.stage_changed`).
 - `GET quotations/{id}/pdf?lang=vi|en` → `application/pdf`, QuestPDF (Community licence) with embedded DejaVu Sans (full Vietnamese coverage,
@@ -37,13 +39,15 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 ## Contracts
 - `POST contracts/from-quotation` (APPROVED/ACCEPTED quotation only, one active contract per quotation): copies items/totals/customer/opportunity;
   `installments[{name,percent,dueDate?,condition?,isDeploymentTrigger}]` must sum to 100 and are split with `QuotationCalculator.SplitByPercent`
-  (last installment absorbs rounding). Warranty end = start + N months − 1 day; maintenance starts the day after warranty (or on start) for M months.
+  (last installment absorbs rounding; any installment ≤ 0 after rounding → 422 `installment_amount_not_positive`, so a deployment-trigger installment is
+  always a real amount). Warranty end = start + N months − 1 day; maintenance starts the day after warranty (or on start) for M months.
   RENEWAL quotations created from a contract produce `ContractType=RENEWAL` with `ParentContractId`.
 - Workflow: `DRAFT → submit → PENDING_APPROVAL → approve (contracts.approve, approver ≠ creator/submitter) → PENDING_SIGNATURE → sign → SIGNED`;
   `POST contracts/{id}/status` handles `DRAFT` (back from approval), `IN_PROGRESS`, `COMPLETED`, `LIQUIDATED` (reason), `CANCELLED` (reason; refused when
   confirmed money exists; cancels open installments and rejects pending payments).
 - `sign` (`contracts.sign`, body `{signedAt, signedByCustomer, signedByCompany}`): sets SignedAt, opportunity → WON (history + `opportunity.won`),
-  customer → ACTIVE. Approval moves the opportunity to AWAITING_SIGNATURE when earlier.
+  customer → ACTIVE. Approval moves the opportunity to AWAITING_SIGNATURE when earlier. Signing a contract whose opportunity is LOST → 422
+  `opportunity_lost` (reopen the opportunity first, `opportunities.reopen`).
 - Events: `contract.created`, `contract.status_changed` (every transition), `contract.signed`.
 - `PUT contracts/{id}` (DRAFT only, rowVersion) · `PUT contracts/{id}/payment-schedule` (until any non-rejected payment exists).
 - `POST contracts/{id}/renewal-quotation {months, validUntil?}` → DRAFT RENEWAL quotation, one MAINTENANCE line per licence line:
@@ -62,6 +66,8 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
   least one `isDeploymentTrigger` installment and all of them are PAID. Checked after confirmations, signing and status changes.
 - `POST payments/{id}/reject {reason}` → REJECTED + `payment.rejected`.
 - `GET receivables?customerId=&contractId=&overdueOnly=` → rows of `sales.vReceivables` + `totals{receivable, paid, remaining, overdue, overdueCount}`.
+  Since migration 0310 the view only contains contracts SIGNED / IN_PROGRESS / COMPLETED / LIQUIDATED (a draft or cancelled contract owes nothing), rows carry
+  `contractStatus`, and `isOverdue` compares with the Vietnamese calendar day and only for payable contracts. The `payment.overdue` scheduler uses the same rule.
 - Data scope: lists/gets filter by the document `OwnerUserId` (`DataScopeFilter`); payments/receivables use the contract owner. ACCOUNTANT/managers have ALL.
 - Create/update of a quotation also checks the referenced records against the caller's scope, as the CRM screens do: the customer by its
   owner (outside the scope or unknown → 404 `not_found`, like `GET customers/{id}`), the opportunity by its owner and customer (400
@@ -74,7 +80,7 @@ tests `tests/XFlow.Crm.Tests/Sales/**`.
 Body `{transactionId, amount, currency?, transactionAt, description?, accountNumber?, referenceNo?}`.
 - Idempotent on `transactionId` (`sales.BankTransactions` unique index): repeats return the first result with `duplicate:true`.
 - Matching: contract codes `HD000123` (also `HD 000123`, `HD-000123`) or an official `ContractNumber` (≥ 4 chars) found in description/reference.
-  Exactly one payable contract, same currency, amount ≤ outstanding ⇒ CONFIRMED payment (`Source=BANK_WEBHOOK`), `payment.recorded`,
+  Exactly one payable contract, same currency, amount ≤ outstanding and amount + payments still PENDING_CONFIRMATION ≤ outstanding ⇒ CONFIRMED payment (`Source=BANK_WEBHOOK`), `payment.recorded`,
   `payment.confirmed`, deployment check. Otherwise the transfer is stored as UNMATCHED with a reason and `payment.bank_unmatched` is published.
 - Review: `GET payments/bank-transactions?status=`, `POST payments/bank-transactions/{id}/match {contractId, paymentScheduleId?}` (creates a
   PENDING_CONFIRMATION payment that a second person confirms), `POST payments/bank-transactions/{id}/ignore {reason}`.
@@ -82,6 +88,9 @@ Body `{transactionId, amount, currency?, transactionAt, description?, accountNum
   managers) see every transaction; other users only transactions linked to a contract in their scope. Unmatched/ignored transfers have no
   contract, so only ALL-scope users see and resolve them (others get 404).
 - Response `{status: MATCHED|UNMATCHED, bankTransactionId, paymentId, paymentCode, contractId, reason, duplicate}`; 401 invalid signature; 503 not configured.
+- Concurrency: READ COMMITTED (duplicates stopped by the unique index), contract row locked before its schedules (same order as record/confirm/match),
+  up to 3 attempts when SQL Server picks the request as deadlock victim (1205).
+- Not handled automatically (out of scope): refunds / reversals of a confirmed payment — handle manually.
 
 ## Additional events (`Core/Sales/SalesEvents.cs`)
 `quotation.accepted`, `quotation.declined`, `quotation.version_created`, `payment.rejected`, `payment.bank_unmatched` (not yet in `EventTypes.Triggerable`).

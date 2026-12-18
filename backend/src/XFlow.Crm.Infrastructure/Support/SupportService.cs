@@ -28,7 +28,9 @@ public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEff
 public sealed record ConvertToProjectTaskRequest(long ProjectId, long? PhaseId, long? AssigneeUserId, DateTime? DueDate);
 public sealed record SlaPolicyRequest(string Name, long? ContractId, string? ProductLine, string? TicketType, string Priority,
     int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive);
-public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status, long? QuotationId);
+/// <summary>Full update of a change request. <paramref name="Reason"/> is mandatory for REJECTED/CANCELLED and for turning billable work into free work.</summary>
+public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status,
+    long? QuotationId, string? Reason = null);
 public sealed record KnowledgeArticleRequest(string Title, string Body, string? ProductLine, string? Tags, bool IsPublic, string Status);
 
 /// <summary>
@@ -61,12 +63,12 @@ public sealed class SupportService
 
     private sealed record TicketRow(long Id, string Code, long CustomerId, long? ContractId, string? ProductLine, string TicketType, string Priority, string Status,
         long? AssigneeUserId, long? RequesterUserId, long? SlaPolicyId, DateTime CreatedAt, DateTime? FirstRespondedAt, DateTime? SlaPausedAt, int SlaPausedMinutes,
-        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision);
+        DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision, DateTime? ResolvedAt);
 
     private async Task<TicketRow> LoadAsync(SqlConnection c, long id, IDbTransaction? tx = null, bool forUpdate = false)
     {
         var t = await c.QuerySingleOrDefaultAsync<TicketRow>($@"SELECT Id, Code, CustomerId, ContractId, ProductLine, TicketType, Priority, Status, AssigneeUserId, RequesterUserId,
-SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision
+SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision, ResolvedAt
 FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDeleted=0", new { id }, tx);
         if (t is null) throw new NotFoundException("Ticket", id);
         if (IsCustomer && t.CustomerId != _user.CustomerId) throw new NotFoundException("Ticket", id);
@@ -212,7 +214,7 @@ ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 8 ELSE 0 END + CASE WHEN Product
         if (contractId is null) return ("UNDECIDED", "Không tìm thấy hợp đồng hiệu lực.");
         var cover = await c.QuerySingleAsync<(DateTime? WarrantyEnd, DateTime? MaintenanceEnd)>(
             "SELECT CAST(WarrantyEndDate AS DATETIME2), CAST(MaintenanceEndDate AS DATETIME2) FROM sales.Contracts WHERE Id=@contractId", new { contractId }, tx);
-        var today = _clock.UtcNow.Date;
+        var today = VietnamTime.Today(_clock);
         if (type is "BUG" or "BUSINESS_ERROR" or "SUPPORT" or "HOWTO" or "MAINTENANCE")
         {
             if (cover.WarrantyEnd >= today) return ("IN_SCOPE", $"Trong thời hạn bảo hành (đến {cover.WarrantyEnd:dd/MM/yyyy}).");
@@ -256,6 +258,11 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
         await tx.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// Priority/type change: due dates are recomputed from the NEW policy (time already paused or spent resolved stays excluded via
+    /// SlaPausedMinutes). Breach flags are cleared when the new deadline has not been missed (the scanner flags it again — once per
+    /// deadline — if it is missed later); a ticket paused right now keeps its pause and is shifted when it resumes.
+    /// </summary>
     private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
     {
         var policy = await MatchPolicyAsync(c, tx, contractId, productLine, type, priority);
@@ -265,8 +272,10 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
             resp = _sla.AddMinutes(createdAt, policy.FirstResponseMinutes, policy.BusinessHoursOnly);
             resol = _sla.AddMinutes(createdAt, policy.ResolutionMinutes + pausedMinutes, policy.BusinessHoursOnly);
         }
-        await c.ExecuteAsync("UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol WHERE Id=@id",
-            new { id, pid = policy?.Id, resp, resol }, tx);
+        await c.ExecuteAsync(@"UPDATE sup.Tickets SET SlaPolicyId=@pid, FirstResponseDueAt=@resp, ResolutionDueAt=@resol,
+  ResponseBreached = CASE WHEN @resp IS NULL THEN 0 WHEN COALESCE(FirstRespondedAt, @now) > @resp THEN ResponseBreached ELSE 0 END,
+  ResolutionBreached = CASE WHEN @resol IS NULL THEN 0 WHEN COALESCE(ResolvedAt, @now) > @resol THEN ResolutionBreached ELSE 0 END
+WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, tx);
     }
 
     public async Task AssignAsync(long id, long assigneeUserId, CancellationToken ct = default)
@@ -301,28 +310,36 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
         if (t.Status == to) return;
         if (!TicketStatuses.CanTransition(t.Status, to)) throw new BusinessRuleException("invalid_transition", $"Cannot move a ticket from {t.Status} to {to}.");
         var now = _clock.UtcNow;
-        var pausedAdd = 0;
-        if (t.Status == TicketStatuses.WaitingCustomer && t.SlaPausedAt is not null)
-        {
-            var policyBh = t.SlaPolicyId is null || await c.ExecuteScalarAsync<bool>("SELECT BusinessHoursOnly FROM sup.SlaPolicies WHERE Id=@SlaPolicyId", new { t.SlaPolicyId }, tx);
-            pausedAdd = _sla.ElapsedMinutes(t.SlaPausedAt.Value, now, policyBh);
-        }
+        var policyBh = t.SlaPolicyId is null || await c.ExecuteScalarAsync<bool>("SELECT BusinessHoursOnly FROM sup.SlaPolicies WHERE Id=@SlaPolicyId", new { t.SlaPolicyId }, tx);
         var reopen = t.Status is TicketStatuses.Closed or TicketStatuses.Resolved or TicketStatuses.WaitingConfirmation && to == TicketStatuses.InProgress;
+        // The SLA clock stops while waiting for the customer and while the ticket is resolved. When it restarts, the deadline moves by
+        // the time that was LEFT when it stopped, counted in the policy's own time (business minutes for business-hours policies,
+        // wall-clock minutes for 24/7 policies) — never by the paused wall-clock duration.
+        DateTime? stoppedAt = t.Status == TicketStatuses.WaitingCustomer ? t.SlaPausedAt : reopen ? t.ResolvedAt : null;
+        var pausedAdd = 0;
+        var newDue = t.ResolutionDueAt;
+        if (stoppedAt is not null && stoppedAt < now)
+        {
+            pausedAdd = _sla.ElapsedMinutes(stoppedAt.Value, now, policyBh);
+            if (t.ResolutionDueAt is not null && t.ResolutionDueAt > stoppedAt)
+                newDue = _sla.AddMinutes(now, _sla.ElapsedMinutes(stoppedAt.Value, t.ResolutionDueAt.Value, policyBh), policyBh);
+        }
         await c.ExecuteAsync(@"UPDATE sup.Tickets SET Status=@to,
   FirstRespondedAt = CASE WHEN FirstRespondedAt IS NULL AND @to <> 'NEW' THEN @now ELSE FirstRespondedAt END,
   SlaPausedAt = CASE WHEN @to='WAITING_CUSTOMER' THEN @now ELSE NULL END,
   SlaPausedMinutes = SlaPausedMinutes + @pausedAdd,
-  ResolutionDueAt = CASE WHEN ResolutionDueAt IS NULL THEN NULL ELSE DATEADD(MINUTE, @pausedAddCal, ResolutionDueAt) END,
+  ResolutionDueAt = @newDue,
   ResolvedAt = CASE WHEN @to IN ('RESOLVED','WAITING_CONFIRMATION') AND ResolvedAt IS NULL THEN @now WHEN @reopen=1 THEN NULL ELSE ResolvedAt END,
   ClosedAt = CASE WHEN @to='CLOSED' THEN @now WHEN @reopen=1 THEN NULL ELSE ClosedAt END,
   ReopenCount = ReopenCount + @reopen,
   UpdatedAt=@now, UpdatedBy=@uid WHERE Id=@Id",
             new
             {
-                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId,
-                // shift the deadline by the paused wall-clock time so business-hour pauses translate correctly
-                pausedAddCal = t.Status == TicketStatuses.WaitingCustomer && t.SlaPausedAt is not null ? (int)(now - t.SlaPausedAt.Value).TotalMinutes : 0
+                to, now, pausedAdd, reopen = reopen ? 1 : 0, t.Id, uid = _user.UserId, newDue
             }, tx);
+        if (newDue != t.ResolutionDueAt)
+            await History(c, tx, t.Id, "ResolutionDueAt", t.ResolutionDueAt?.ToString("O"), newDue?.ToString("O"),
+                reopen ? "SLA tiếp tục sau khi mở lại" : "SLA tiếp tục sau khi khách phản hồi");
         await History(c, tx, t.Id, "Status", t.Status, to, note);
         var notifyUser = to is TicketStatuses.WaitingCustomer or TicketStatuses.Resolved or TicketStatuses.WaitingConfirmation ? t.RequesterUserId : null;
         if (notifyUser is not null && notifyUser != _user.UserId && Notifier is { } n)
@@ -441,7 +458,7 @@ OUTPUT INSERTED.Id VALUES (@id, @cust, @projectId, @title, @description, @Estima
         if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM prj.Projects WHERE Id=@ProjectId AND CustomerId=@cust AND IsDeleted=0", new { r.ProjectId, cust = t.CustomerId }, tx) == 0)
             throw ValidationException.For("projectId", "Project not found for this customer.");
         var taskId = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.ProjectTasks (ProjectId, PhaseId, SortOrder, Title, Description, AssigneeUserId, StartDate, DueDate, Priority, IsCustomerVisible, CreatedBy)
-OUTPUT INSERTED.Id SELECT @ProjectId, @PhaseId, ISNULL(MAX(SortOrder),0)+1, CONCAT('[', @code, '] ', @title), @desc, @AssigneeUserId, CAST(SYSUTCDATETIME() AS DATE), @DueDate,
+OUTPUT INSERTED.Id SELECT @ProjectId, @PhaseId, ISNULL(MAX(SortOrder),0)+1, CONCAT('[', @code, '] ', @title), @desc, @AssigneeUserId, " + VietnamTime.SqlToday + @", @DueDate,
   CASE WHEN @priority IN ('CRITICAL','HIGH') THEN 'HIGH' WHEN @priority='LOW' THEN 'LOW' ELSE 'MEDIUM' END, 1, @uid FROM prj.ProjectTasks WHERE ProjectId=@ProjectId",
             new { r.ProjectId, r.PhaseId, code = t.Code, title = t.Title, desc = $"Từ ticket {t.Code}", r.AssigneeUserId, r.DueDate, priority = t.Priority, uid = _user.UserId }, tx);
         await c.ExecuteAsync("UPDATE sup.Tickets SET LinkedProjectTaskId=@taskId, ProjectId=@ProjectId WHERE Id=@id", new { taskId, r.ProjectId, id }, tx);
@@ -461,27 +478,93 @@ FROM sup.ChangeRequests cr JOIN crm.Customers cu ON cu.Id=cr.CustomerId LEFT JOI
 WHERE cr.IsDeleted=0 AND (@status IS NULL OR cr.Status=@status) AND (@customerId IS NULL OR cr.CustomerId=@customerId) ORDER BY cr.CreatedAt DESC", new { status, customerId });
     }
 
+    /// <summary>
+    /// Updates a change request and moves it through <see cref="ChangeRequestWorkflow"/>. Every rule is checked against the STORED
+    /// state (never the request body): billable → free only in the decision phase, by a change_requests.approve holder, with a reason
+    /// and a ticket judged IN_SCOPE; APPROVED only by a change_requests.approve holder (billable: approved quotation, free: IN_SCOPE);
+    /// work starts only from APPROVED. Status changes publish change_request.status_changed, billing changes
+    /// change_request.billing_changed; both are audited.
+    /// </summary>
     public async Task UpdateChangeRequestAsync(long id, ChangeRequestUpdate r, CancellationToken ct = default)
     {
         RequireStaff(SupportPermissions.ChangeRequestsManage);
-        var statuses = new[] { "DRAFT", "ESTIMATED", "QUOTED", "APPROVED", "REJECTED", "IN_PROGRESS", "DONE", "CANCELLED" };
-        Require(statuses.Contains(r.Status), "status", "Invalid status.");
-        Require(r.Status != "QUOTED" || r.QuotationId is not null, "quotationId", "Link the quotation when the change request is quoted.");
+        Require(ChangeRequestStatuses.All.Contains(r.Status), "status", "Invalid status.");
+        Require(!string.IsNullOrWhiteSpace(r.Title) && r.Title.Length <= 300, "title", "Title is required (max 300).");
+        Require(r.Status != ChangeRequestStatuses.Quoted || r.QuotationId is not null, "quotationId", "Link the quotation when the change request is quoted.");
+        Require(r.EstimatedEffortDays is null or >= 0 && r.EstimatedCost is null or >= 0, "estimatedCost", "Estimates cannot be negative.");
+        Require(r.Reason is null || r.Reason.Length <= 1000, "reason", "Reason is too long (max 1000).");
+        var reason = string.IsNullOrWhiteSpace(r.Reason) ? null : r.Reason.Trim();
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var cr = await c.QuerySingleOrDefaultAsync<(long Id, long CustomerId, string Status, bool IsBillable)>("SELECT Id, CustomerId, Status, IsBillable FROM sup.ChangeRequests WITH (UPDLOCK) WHERE Id=@id AND IsDeleted=0", new { id }, tx);
+        var cr = await c.QuerySingleOrDefaultAsync<(long Id, string Code, long CustomerId, long? TicketId, string Status, bool IsBillable, long? QuotationId)>(
+            "SELECT Id, Code, CustomerId, TicketId, Status, IsBillable, QuotationId FROM sup.ChangeRequests WITH (UPDLOCK, ROWLOCK) WHERE Id=@id AND IsDeleted=0", new { id }, tx);
         if (cr.Id == 0) throw new NotFoundException("Change request", id);
+        if (ChangeRequestWorkflow.IsClosed(cr.Status))
+            throw new BusinessRuleException("change_request_closed", $"Change request {cr.Code} is {cr.Status} and can no longer be changed.");
+        var statusChanged = r.Status != cr.Status;
+        var billingChanged = r.IsBillable != cr.IsBillable;
+        if (statusChanged && !ChangeRequestWorkflow.CanTransition(cr.Status, r.Status))
+            throw new BusinessRuleException("invalid_status_transition", $"A change request cannot move from {cr.Status} to {r.Status}.");
+        if (statusChanged && ChangeRequestWorkflow.RequiresReason(r.Status) && reason is null)
+            throw ValidationException.For("reason", $"A reason is required to set the change request to {r.Status}.");
+        if (ChangeRequestWorkflow.IsCommitted(cr.Status) && (billingChanged || r.QuotationId != cr.QuotationId))
+            throw new BusinessRuleException("change_request_committed", "The billing basis (billable flag, quotation) of an approved change request cannot change.");
         if (r.QuotationId is not null && await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sales.Quotations WHERE Id=@QuotationId AND CustomerId=@cust AND IsDeleted=0", new { r.QuotationId, cust = cr.CustomerId }, tx) == 0)
             throw ValidationException.For("quotationId", "Quotation not found for this customer.");
-        // billable work can only start after a quotation was accepted or an explicit approval
-        if (r.IsBillable && r.Status is "IN_PROGRESS" && cr.Status != "APPROVED")
-            throw new BusinessRuleException("not_approved", "Billable change requests must be APPROVED (quotation accepted) before work starts.");
+        var ticketScope = cr.TicketId is null ? null
+            : await c.ExecuteScalarAsync<string?>("SELECT ScopeDecision FROM sup.Tickets WHERE Id=@TicketId", new { cr.TicketId }, tx);
+
+        if (billingChanged)
+        {
+            if (!ChangeRequestWorkflow.IsDecisionPhase(cr.Status))
+                throw new BusinessRuleException("billing_locked", $"Billable/free can only be changed while the change request is DRAFT or ESTIMATED (current: {cr.Status}).");
+            if (!r.IsBillable)
+            {
+                // free work is a commercial commitment: explicit manager decision, justified, and only for work judged covered by the contract
+                if (!_user.Has(SupportPermissions.ChangeRequestsApprove))
+                    throw new ForbiddenException("Only a manager (change_requests.approve) can turn a billable change request into free work.");
+                if (reason is null) throw ValidationException.For("reason", "A reason is required to make a change request free of charge.");
+                if (cr.TicketId is not null && ticketScope != "IN_SCOPE")
+                    throw new BusinessRuleException("scope_not_confirmed", "Mark the ticket IN_SCOPE (covered by contract) before making the change request free.");
+            }
+        }
+
+        if (statusChanged && r.Status is ChangeRequestStatuses.Approved or ChangeRequestStatuses.InProgress)
+        {
+            if (r.Status == ChangeRequestStatuses.Approved && !_user.Has(SupportPermissions.ChangeRequestsApprove))
+                throw new ForbiddenException("Approving a change request requires change_requests.approve.");
+            if (r.IsBillable)
+            {
+                var qStatus = r.QuotationId is null ? null
+                    : await c.ExecuteScalarAsync<string?>("SELECT Status FROM sales.Quotations WHERE Id=@QuotationId", new { r.QuotationId }, tx);
+                if (qStatus is null || !ChangeRequestWorkflow.ApprovedQuotationStatuses.Contains(qStatus))
+                    throw new BusinessRuleException("quotation_not_approved", "Billable change requests need an approved quotation before they are approved or started.");
+            }
+            else if (cr.TicketId is not null && ticketScope != "IN_SCOPE")
+                throw new BusinessRuleException("scope_not_confirmed", "Free change requests can only be approved when the ticket is IN_SCOPE.");
+        }
+
         await c.ExecuteAsync(@"UPDATE sup.ChangeRequests SET Title=@Title, Description=@Description, EstimatedEffortDays=@EstimatedEffortDays, EstimatedCost=@EstimatedCost,
 IsBillable=@IsBillable, Status=@Status, QuotationId=@QuotationId,
-ApprovedBy=CASE WHEN @Status='APPROVED' AND ApprovedBy IS NULL THEN @uid ELSE ApprovedBy END,
-ApprovedAt=CASE WHEN @Status='APPROVED' AND ApprovedAt IS NULL THEN SYSUTCDATETIME() ELSE ApprovedAt END,
+ApprovedBy=CASE WHEN @Status='APPROVED' AND Status<>'APPROVED' THEN @uid ELSE ApprovedBy END,
+ApprovedAt=CASE WHEN @Status='APPROVED' AND Status<>'APPROVED' THEN SYSUTCDATETIME() ELSE ApprovedAt END,
 UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Title, r.Description, r.EstimatedEffortDays, r.EstimatedCost, r.IsBillable, r.Status, r.QuotationId, uid = _user.UserId }, tx);
-        await _audit.WriteAsync(c, tx, "UPDATE", "CHANGE_REQUEST", id, new { cr.Status }, r, ct);
+        await _audit.WriteAsync(c, tx, "UPDATE", "CHANGE_REQUEST", id, new { cr.Status, cr.IsBillable, cr.QuotationId }, r, ct);
+        var payload = new { changeRequestId = id, code = cr.Code, ticketId = cr.TicketId, customerId = cr.CustomerId, isBillable = r.IsBillable, quotationId = r.QuotationId, reason };
+        if (billingChanged)
+        {
+            await _audit.WriteAsync(c, tx, r.IsBillable ? "MADE_BILLABLE" : "MADE_FREE", "CHANGE_REQUEST", id, new { cr.IsBillable }, new { r.IsBillable, reason }, ct);
+            await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestBillingChanged, "CHANGE_REQUEST", id,
+                new { payload.changeRequestId, payload.code, payload.ticketId, payload.customerId, fromBillable = cr.IsBillable, toBillable = r.IsBillable, reason }), ct);
+        }
+        if (statusChanged)
+        {
+            await _audit.WriteAsync(c, tx, "STATUS", "CHANGE_REQUEST", id, new { cr.Status }, new { r.Status, reason }, ct);
+            await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestStatusChanged, "CHANGE_REQUEST", id,
+                new { payload.changeRequestId, payload.code, payload.ticketId, payload.customerId, from = cr.Status, to = r.Status, payload.isBillable, payload.quotationId, reason }), ct);
+            if (cr.TicketId is not null)
+                await History(c, tx, cr.TicketId.Value, "ChangeRequest", $"{cr.Code}:{cr.Status}", $"{cr.Code}:{r.Status}", reason);
+        }
         await tx.CommitAsync(ct);
     }
 
@@ -548,10 +631,13 @@ WHERE t.IsDeleted=0 AND t.Status NOT IN ('RESOLVED','WAITING_CONFIRMATION','CLOS
             foreach (var (kind, breach) in kinds)
             {
                 var field = breach ? $"SlaBreach{kind}" : $"SlaWarning{kind}";
+                // once per ticket, kind and deadline: a deadline recomputed after a priority change or a reopen can warn/breach again
+                var deadline = (kind == "RESPONSE" ? t.FirstResponseDueAt : t.ResolutionDueAt)!.Value.ToString("O");
                 await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-                if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sup.TicketHistory WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Field=@field", new { t.Id, field }, tx) > 0)
+                if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sup.TicketHistory WITH (UPDLOCK, HOLDLOCK) WHERE TicketId=@Id AND Field=@field AND (Note IS NULL OR Note=@deadline)",
+                        new { t.Id, field, deadline }, tx) > 0)
                 { await tx.CommitAsync(ct); continue; }
-                await History(c, tx, t.Id, field, null, now.ToString("O"), null);
+                await History(c, tx, t.Id, field, null, now.ToString("O"), deadline);
                 if (breach)
                     await c.ExecuteAsync(kind == "RESPONSE" ? "UPDATE sup.Tickets SET ResponseBreached=1 WHERE Id=@Id" : "UPDATE sup.Tickets SET ResolutionBreached=1 WHERE Id=@Id", new { t.Id }, tx);
                 if (Notifier is { } n)

@@ -1,32 +1,32 @@
 namespace XFlow.Crm.Core.Support;
 
 /// <summary>
-/// Computes SLA deadlines. With business hours, time only counts Mon–Fri 08:00–17:30 local time (Asia/Ho_Chi_Minh by default).
+/// Computes SLA deadlines. With business hours, time only counts Mon–Fri 08:00–17:30 local time (Asia/Ho_Chi_Minh by default),
+/// skipping public holidays.
 /// All inputs/outputs are UTC.
 /// </summary>
 public sealed class SlaCalculator
 {
     private readonly TimeZoneInfo _tz;
     private readonly TimeSpan _open, _close;
-    private readonly HashSet<DateOnly> _holidays;
+    private readonly Common.IHolidayCalendar _holidays;
 
     public SlaCalculator(TimeZoneInfo? tz = null, TimeSpan? open = null, TimeSpan? close = null, IEnumerable<DateOnly>? holidays = null)
+        : this(new Common.FixedHolidayCalendar(holidays), tz, open, close) { }
+
+    /// <summary>Business-hours clock that skips the administrator-maintained public holidays (looked up on every use).</summary>
+    public SlaCalculator(Common.IHolidayCalendar holidays, TimeZoneInfo? tz = null, TimeSpan? open = null, TimeSpan? close = null)
     {
         _tz = tz ?? FindVietnam();
         _open = open ?? new TimeSpan(8, 0, 0);
         _close = close ?? new TimeSpan(17, 30, 0);
-        _holidays = new HashSet<DateOnly>(holidays ?? Array.Empty<DateOnly>());
+        _holidays = holidays;
     }
 
-    public static TimeZoneInfo FindVietnam()
-    {
-        foreach (var id in new[] { "Asia/Ho_Chi_Minh", "SE Asia Standard Time" })
-            try { return TimeZoneInfo.FindSystemTimeZoneById(id); } catch (TimeZoneNotFoundException) { }
-        return TimeZoneInfo.CreateCustomTimeZone("ICT", TimeSpan.FromHours(7), "ICT", "ICT");
-    }
+    public static TimeZoneInfo FindVietnam() => Common.VietnamTime.Zone;
 
     private bool IsBusinessDay(DateTime local) =>
-        local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.Contains(DateOnly.FromDateTime(local));
+        local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.IsHoliday(DateOnly.FromDateTime(local));
 
     public DateTime AddMinutes(DateTime startUtc, int minutes, bool businessHoursOnly)
     {
@@ -94,12 +94,59 @@ public static class TicketStatuses
 public static class SupportPermissions
 {
     public const string TicketsView = "tickets.view", TicketsManage = "tickets.manage", TicketsAssign = "tickets.assign", SlaManage = "sla.manage",
-        ChangeRequestsManage = "change_requests.manage", KbManage = "kb.manage";
+        ChangeRequestsManage = "change_requests.manage", KbManage = "kb.manage",
+        /// <summary>Manager-level: approves change requests and is the only one who may turn billable work into free work.</summary>
+        ChangeRequestsApprove = "change_requests.approve";
+}
+
+/// <summary>Change request statuses (CHECK constraint CK_ChangeRequests_Status of migration 0850).</summary>
+public static class ChangeRequestStatuses
+{
+    public const string Draft = "DRAFT", Estimated = "ESTIMATED", Quoted = "QUOTED", Approved = "APPROVED", Rejected = "REJECTED",
+        InProgress = "IN_PROGRESS", Done = "DONE", Cancelled = "CANCELLED";
+    public static readonly string[] All = { Draft, Estimated, Quoted, Approved, Rejected, InProgress, Done, Cancelled };
+}
+
+/// <summary>
+/// Change request state machine. DRAFT/ESTIMATED are the decision phase (estimate, scope); billable work is QUOTED with a
+/// quotation; APPROVED needs a change_requests.approve holder (billable: an approved/sent/accepted quotation; free: the ticket
+/// judged IN_SCOPE); work starts (IN_PROGRESS) only from APPROVED. REJECTED can be revised (→ DRAFT); DONE and CANCELLED are final.
+/// </summary>
+public static class ChangeRequestWorkflow
+{
+    private static readonly Dictionary<string, string[]> Allowed = new()
+    {
+        [ChangeRequestStatuses.Draft] = new[] { ChangeRequestStatuses.Estimated, ChangeRequestStatuses.Quoted, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Estimated] = new[] { ChangeRequestStatuses.Draft, ChangeRequestStatuses.Quoted, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Quoted] = new[] { ChangeRequestStatuses.Estimated, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Approved] = new[] { ChangeRequestStatuses.InProgress, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.InProgress] = new[] { ChangeRequestStatuses.Done, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Rejected] = new[] { ChangeRequestStatuses.Draft, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Done] = Array.Empty<string>(),
+        [ChangeRequestStatuses.Cancelled] = Array.Empty<string>(),
+    };
+
+    /// <summary>Quotation statuses that count as an approved price for billable work.</summary>
+    public static readonly string[] ApprovedQuotationStatuses = { "APPROVED", "SENT", "ACCEPTED" };
+
+    public static bool CanTransition(string from, string to) => Allowed.TryGetValue(from, out var next) && next.Contains(to);
+    public static IReadOnlyList<string> Next(string from) => Allowed.TryGetValue(from, out var next) ? next : Array.Empty<string>();
+
+    /// <summary>Billability (and the free-work decision) can only change before the CR is quoted or approved.</summary>
+    public static bool IsDecisionPhase(string status) => status is ChangeRequestStatuses.Draft or ChangeRequestStatuses.Estimated;
+
+    public static bool IsClosed(string status) => status is ChangeRequestStatuses.Done or ChangeRequestStatuses.Cancelled;
+
+    /// <summary>Once approved the commercial basis (billable flag, quotation) is frozen.</summary>
+    public static bool IsCommitted(string status) => status is ChangeRequestStatuses.Approved or ChangeRequestStatuses.InProgress;
+
+    public static bool RequiresReason(string to) => to is ChangeRequestStatuses.Rejected or ChangeRequestStatuses.Cancelled;
 }
 
 public static class SupportEvents
 {
     public const string TicketCreated = "ticket.created", TicketStatusChanged = "ticket.status_changed", TicketAssigned = "ticket.assigned",
         TicketSlaWarning = "ticket.sla_warning", TicketSlaBreached = "ticket.sla_breached", TicketCustomerReplied = "ticket.customer_replied",
-        TicketClosed = "ticket.closed", ChangeRequestCreated = "change_request.created";
+        TicketClosed = "ticket.closed", ChangeRequestCreated = "change_request.created",
+        ChangeRequestStatusChanged = "change_request.status_changed", ChangeRequestBillingChanged = "change_request.billing_changed";
 }
