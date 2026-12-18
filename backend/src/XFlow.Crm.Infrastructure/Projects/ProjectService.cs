@@ -9,6 +9,7 @@ using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Projects;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Delivery;
 using XFlow.Crm.Infrastructure.Sales;
 
 namespace XFlow.Crm.Infrastructure.Projects;
@@ -734,18 +735,49 @@ WHERE s.SkillCode=@skillCode AND s.Level >= @minLevel AND u.IsActive=1 AND u.IsD
     }
 
     // ------------------------------------------------------------------ comments
+    /// <summary>
+    /// Discussion of a project, or of one task (<paramref name="taskId"/>). Customers only see public comments that are general or on a
+    /// customer-visible task, and only the customer-visible attachments of those (internal comments' files never reach them).
+    /// </summary>
     public async Task<IEnumerable<dynamic>> ListCommentsAsync(long projectId, long? taskId, CancellationToken ct = default)
     {
         await using var c = await _db.OpenAsync(ct);
         await LoadAccessibleAsync(c, projectId);
         return await c.QueryAsync(@"
 SELECT cm.Id, cm.TaskId, cm.ParentId, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt, cm.EditedAt,
-  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes FROM core.Files f WHERE f.EntityType='PROJECT_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 FOR JSON PATH) AS AttachmentsJson
+  cm.MentionUserIdsCsv,
+  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
+    WHERE f.EntityType='PROJECT_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1) ORDER BY f.Id FOR JSON PATH) AS AttachmentsJson
 FROM prj.ProjectComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId
 LEFT JOIN prj.ProjectTasks t ON t.Id=cm.TaskId
 WHERE cm.ProjectId=@projectId AND cm.IsDeleted=0 AND (@taskId IS NULL OR cm.TaskId=@taskId)
   AND (@cust=0 OR (cm.IsInternal=0 AND (cm.TaskId IS NULL OR t.IsCustomerVisible=1)))
 ORDER BY cm.CreatedAt", new { projectId, taskId, cust = IsCustomer ? 1 : 0 });
+    }
+
+    /// <summary>
+    /// People who can be @mentioned in this project's discussion: the PM and the project members (active staff accounts).
+    /// Customers only get the team shown to them on the portal (observers are hidden), so they cannot reach anyone else.
+    /// </summary>
+    public async Task<IReadOnlyList<MentionableUser>> ListMentionableAsync(long projectId, CancellationToken ct = default)
+    {
+        if (IsCustomer ? !_user.Has(ProjectPermissions.PortalAccess) : !_user.Has(ProjectPermissions.View)) throw new ForbiddenException();
+        await using var c = await _db.OpenAsync(ct);
+        await LoadAccessibleAsync(c, projectId);
+        return await MentionableAsync(c, projectId, null);
+    }
+
+    private async Task<List<MentionableUser>> MentionableAsync(SqlConnection c, long projectId, IDbTransaction? tx)
+    {
+        var rows = await c.QueryAsync<MentionableUser>(@"
+SELECT u.Id AS UserId, u.FullName, x.ProjectRole AS Role
+FROM (SELECT m.UserId, m.ProjectRole FROM prj.ProjectMembers m WHERE m.ProjectId=@projectId AND (@cust=0 OR m.ProjectRole <> 'OBSERVER')
+      UNION SELECT p.ProjectManagerId, 'PM' FROM prj.Projects p WHERE p.Id=@projectId AND p.ProjectManagerId IS NOT NULL) x
+JOIN sec.Users u ON u.Id=x.UserId
+WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'", new { projectId, cust = IsCustomer ? 1 : 0 }, tx);
+        // a user can be both PM and member: keep one entry, PM first
+        return rows.GroupBy(r => r.UserId).Select(g => g.OrderBy(r => r.Role == "PM" ? 0 : 1).First())
+            .OrderBy(r => r.Role == "PM" ? 0 : 1).ThenBy(r => r.FullName).ToList();
     }
 
     public async Task<long> AddCommentAsync(long projectId, CommentRequest r, CancellationToken ct = default)
@@ -762,9 +794,22 @@ ORDER BY cm.CreatedAt", new { projectId, taskId, cust = IsCustomer ? 1 : 0 });
                 new { r.TaskId, projectId, cust = IsCustomer ? 1 : 0 });
             if (ok == 0) throw ValidationException.For("taskId", "Task not found in this project.");
         }
-        // mentions are only allowed for project members (or the PM)
+        if (r.ParentId is not null)
+        {
+            // a reply belongs to a comment of the same project (and, for customers, one they can see)
+            var ok = await c.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM prj.ProjectComments cm LEFT JOIN prj.ProjectTasks t ON t.Id=cm.TaskId
+WHERE cm.Id=@ParentId AND cm.ProjectId=@projectId AND cm.IsDeleted=0 AND (@cust=0 OR (cm.IsInternal=0 AND (cm.TaskId IS NULL OR t.IsCustomerVisible=1)))",
+                new { r.ParentId, projectId, cust = IsCustomer ? 1 : 0 });
+            if (ok == 0) throw ValidationException.For("parentId", "Comment to reply to not found in this project.");
+        }
+        // mentions: only people of this project the author can see (customers: the team shown on the portal)
+        var mentionable = await MentionableAsync(c, projectId, null);
+        var mentionableIds = mentionable.Select(m => m.UserId).ToHashSet();
+        var mentions = (r.MentionUserIds ?? Array.Empty<long>()).Distinct().ToList();
+        if (mentions.Count > 20) throw ValidationException.For("mentionUserIds", "Too many mentions (max 20).");
+        if (mentions.Any(m => !mentionableIds.Contains(m)))
+            throw ValidationException.For("mentionUserIds", "Chỉ có thể nhắc đến thành viên của dự án / Only project members can be mentioned.");
         var memberIds = (await c.QueryAsync<long>("SELECT UserId FROM prj.ProjectMembers WHERE ProjectId=@projectId UNION SELECT ProjectManagerId FROM prj.Projects WHERE Id=@projectId AND ProjectManagerId IS NOT NULL", new { projectId })).ToHashSet();
-        var mentions = (r.MentionUserIds ?? Array.Empty<long>()).Where(memberIds.Contains).Distinct().ToList();
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         var id = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.ProjectComments (ProjectId, TaskId, ParentId, AuthorUserId, Body, IsInternal, MentionUserIdsCsv)
 OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ParentId, @uid, @Body, @isInternal, @mentions)",
@@ -772,19 +817,24 @@ OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ParentId, @uid, @Body, @isInter
         var notifier = Notifier;
         if (notifier is not null)
         {
-            var link = $"/projects/{projectId}?tab=discussion";
-            var title = IsCustomer ? $"Khách hàng gửi trao đổi mới trên dự án {p.Code}" : $"{_user.DisplayName} nhắc đến bạn trong dự án {p.Code}";
-            var recipients = IsCustomer
-                ? memberIds.Where(m => m != _user.UserId).ToList()     // customer message → whole internal team is notified
-                : mentions.Where(m => m != _user.UserId).ToList();
+            var link = $"/projects/{projectId}?tab=comments";
+            var mentionTitle = $"{_user.DisplayName} nhắc đến bạn trong dự án {p.Code}";
+            foreach (var uid in mentions.Where(m => m != _user.UserId))
+                await notifier.NotifyAsync(c, tx, uid, "PROJECT_MENTION", mentionTitle, Truncate(r.Body, 300), link, "PROJECT", projectId, ct);
             if (IsCustomer)
-                recipients = (await c.QueryAsync<long>("SELECT Id FROM sec.Users WHERE Id IN @ids AND UserType='STAFF'", new { ids = recipients.DefaultIfEmpty(-1) }, tx)).ToList();
-            foreach (var uid in recipients)
-                await notifier.NotifyAsync(c, tx, uid, IsCustomer ? "PROJECT_CUSTOMER_MESSAGE" : "PROJECT_MENTION", title, Truncate(r.Body, 300), link, "PROJECT", projectId, ct);
+            {
+                // customer message → the rest of the internal team is notified
+                var others = memberIds.Where(m => m != _user.UserId && !mentions.Contains(m)).DefaultIfEmpty(-1).ToList();
+                var staff = await c.QueryAsync<long>("SELECT Id FROM sec.Users WHERE Id IN @ids AND UserType='STAFF'", new { ids = others }, tx);
+                foreach (var uid in staff)
+                    await notifier.NotifyAsync(c, tx, uid, "PROJECT_CUSTOMER_MESSAGE", $"Khách hàng gửi trao đổi mới trên dự án {p.Code}", Truncate(r.Body, 300), link, "PROJECT", projectId, ct);
+            }
         }
+        await _audit.WriteAsync(c, tx, "COMMENT", "PROJECT", projectId, null, new { commentId = id, r.TaskId, r.ParentId, isInternal, mentions }, ct);
         if (IsCustomer)
             await _events.PublishAsync(c, tx, new DomainEventMessage(ProjectEvents.CustomerCommented, "PROJECT", projectId, new { projectId, commentId = id }), ct);
         await tx.CommitAsync(ct);
+        _log.LogInformation("Comment {CommentId} added to project {ProjectId} (task {TaskId}, internal {Internal}, {Mentions} mentions)", id, projectId, r.TaskId, isInternal, mentions.Count);
         return id;
     }
 

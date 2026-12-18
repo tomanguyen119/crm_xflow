@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using XFlow.Crm.Api.Security;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Projects;
+using XFlow.Crm.Infrastructure.Delivery;
 using XFlow.Crm.Infrastructure.Projects;
 
 namespace XFlow.Crm.Api.Controllers.Delivery;
@@ -92,6 +93,10 @@ public sealed class ProjectsController : ControllerBase
     // ---- collaboration
     [HttpGet("{id:long}/comments"), HasPermission(ProjectPermissions.View)]
     public Task<IEnumerable<dynamic>> Comments(long id, [FromQuery] long? taskId, CancellationToken ct) => _svc.ListCommentsAsync(id, taskId, ct);
+
+    /// <summary>Project members (and PM) who can be @mentioned in the discussion.</summary>
+    [HttpGet("{id:long}/mentionable"), HasPermission(ProjectPermissions.View)]
+    public Task<IReadOnlyList<MentionableUser>> Mentionable(long id, CancellationToken ct) => _svc.ListMentionableAsync(id, ct);
 
     [HttpPost("{id:long}/comments"), HasPermission(ProjectPermissions.View)]
     public async Task<IActionResult> AddComment(long id, [FromBody] CommentRequest body, CancellationToken ct)

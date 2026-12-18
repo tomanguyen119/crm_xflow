@@ -8,6 +8,7 @@ using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Projects;
 using XFlow.Crm.Core.Support;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Delivery;
 
 namespace XFlow.Crm.Infrastructure.Support;
 
@@ -21,7 +22,7 @@ public sealed record UpdateTicketRequest(string Title, string Description, strin
     string? SoftwareVersion, long? ContractId, long? ProjectId, string RowVersion);
 
 public sealed record TicketStatusRequest(string Status, string? Note);
-public sealed record TicketCommentRequest(string Body, bool IsInternal);
+public sealed record TicketCommentRequest(string Body, bool IsInternal, long[]? MentionUserIds = null);
 public sealed record ScopeDecisionRequest(string ScopeDecision, string? ScopeNote);
 public sealed record SatisfactionRequest(int Score, string? Note);
 public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable);
@@ -126,8 +127,10 @@ LEFT JOIN sup.SlaPolicies sp ON sp.Id=t.SlaPolicyId WHERE t.Id=@id", new { id })
         ticket.Remove("RowVersionHex");
         if (IsCustomer) { ticket.Remove("ScopeNote"); ticket.Remove("SlaPolicyName"); }
         var comments = await c.QueryAsync(@"SELECT cm.Id, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt,
-  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes FROM core.Files f WHERE f.EntityType='TICKET_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 FOR JSON PATH) AS AttachmentsJson
-FROM sup.TicketComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId WHERE cm.TicketId=@id AND (@cust=0 OR cm.IsInternal=0) ORDER BY cm.CreatedAt",
+  cm.MentionUserIdsCsv,
+  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
+    WHERE f.EntityType='TICKET_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1) ORDER BY f.Id FOR JSON PATH) AS AttachmentsJson
+FROM sup.TicketComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId WHERE cm.TicketId=@id AND cm.IsDeleted=0 AND (@cust=0 OR cm.IsInternal=0) ORDER BY cm.CreatedAt",
             new { id, cust = IsCustomer ? 1 : 0 });
         var history = IsCustomer
             ? await c.QueryAsync("SELECT h.Field, h.OldValue, h.NewValue, h.ChangedAt FROM sup.TicketHistory h WHERE h.TicketId=@id AND h.Field='Status' ORDER BY h.ChangedAt", new { id })
@@ -375,8 +378,21 @@ WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, t
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         var t = await LoadAsync(c, id, tx, true);
         if (t.Status == TicketStatuses.Closed && IsCustomer) throw new BusinessRuleException("ticket_closed", "The ticket is closed. Reopen it to continue.");
-        var cid = await c.ExecuteScalarAsync<long>("INSERT INTO sup.TicketComments (TicketId, AuthorUserId, Body, IsInternal) OUTPUT INSERTED.Id VALUES (@id, @uid, @Body, @isInternal)",
-            new { id, uid = _user.UserId, r.Body, isInternal }, tx);
+        var mentions = (r.MentionUserIds ?? Array.Empty<long>()).Distinct().ToList();
+        if (mentions.Count > 20) throw ValidationException.For("mentionUserIds", "Too many mentions (max 20).");
+        if (mentions.Count > 0)
+        {
+            var allowed = (await MentionableAsync(c, t, tx)).Select(m => m.UserId).ToHashSet();
+            if (mentions.Any(m => !allowed.Contains(m)))
+                throw ValidationException.For("mentionUserIds", "Chỉ có thể nhắc đến nhân viên hỗ trợ của ticket / Only the ticket's support staff can be mentioned.");
+        }
+        var cid = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.TicketComments (TicketId, AuthorUserId, Body, IsInternal, MentionUserIdsCsv)
+OUTPUT INSERTED.Id VALUES (@id, @uid, @Body, @isInternal, @mentionsCsv)",
+            new { id, uid = _user.UserId, r.Body, isInternal, mentionsCsv = mentions.Count > 0 ? string.Join(',', mentions) : null }, tx);
+        if (Notifier is { } mn)
+            foreach (var uid in mentions.Where(m => m != _user.UserId))
+                await mn.NotifyAsync(c, tx, uid, "TICKET_MENTION", $"{_user.DisplayName} nhắc đến bạn trong ticket {t.Code}", Truncate(r.Body), $"/tickets/{id}", "TICKET", id, ct);
+        await _audit.WriteAsync(c, tx, "COMMENT", "TICKET", id, null, new { commentId = cid, isInternal, mentions }, ct);
         if (!IsCustomer && !isInternal)
         {
             // a public staff reply counts as first response
@@ -395,6 +411,32 @@ WHERE Id=@id", new { id, pid = policy?.Id, resp, resol, now = _clock.UtcNow }, t
         }
         await tx.CommitAsync(ct);
         return cid;
+    }
+
+    /// <summary>
+    /// People who can be @mentioned on a ticket. Staff: active staff accounts with tickets.view (tickets are shared by the support desk).
+    /// Customers: only the support staff they already see on the ticket (the assignee and staff who replied publicly).
+    /// </summary>
+    public async Task<IReadOnlyList<MentionableUser>> ListMentionableAsync(long id, CancellationToken ct = default)
+    {
+        if (IsCustomer ? !_user.Has(ProjectPermissions.PortalTickets) : !_user.Has(SupportPermissions.TicketsView)) throw new ForbiddenException();
+        await using var c = await _db.OpenAsync(ct);
+        var t = await LoadAsync(c, id);
+        return await MentionableAsync(c, t, null);
+    }
+
+    private async Task<List<MentionableUser>> MentionableAsync(SqlConnection c, TicketRow t, IDbTransaction? tx)
+    {
+        var sql = IsCustomer
+            ? @"SELECT u.Id AS UserId, u.FullName, CASE WHEN u.Id=@assignee THEN 'ASSIGNEE' ELSE 'SUPPORT' END AS Role FROM sec.Users u
+WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'
+  AND (u.Id=@assignee OR EXISTS (SELECT 1 FROM sup.TicketComments cm WHERE cm.TicketId=@id AND cm.AuthorUserId=u.Id AND cm.IsInternal=0 AND cm.IsDeleted=0))"
+            : @"SELECT u.Id AS UserId, u.FullName, CASE WHEN u.Id=@assignee THEN 'ASSIGNEE' ELSE 'SUPPORT' END AS Role FROM sec.Users u
+WHERE u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'
+  AND EXISTS (SELECT 1 FROM sec.UserRoles ur JOIN sec.RolePermissions rp ON rp.RoleId=ur.RoleId JOIN sec.Permissions pm ON pm.Id=rp.PermissionId
+              WHERE ur.UserId=u.Id AND pm.Code=@perm)";
+        var rows = await c.QueryAsync<MentionableUser>(sql, new { id = t.Id, assignee = t.AssigneeUserId ?? -1, perm = SupportPermissions.TicketsView }, tx);
+        return rows.OrderBy(r => r.Role == "ASSIGNEE" ? 0 : 1).ThenBy(r => r.FullName).ToList();
     }
 
     // ---------------------------------------------------------------- customer actions

@@ -1,18 +1,25 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Paperclip, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
+import { formatBytes } from '@/lib/format';
+import { useToast } from '@/lib/toast';
 import { TicketPriorities, TicketTypes } from '@/lib/codes';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
-import type { PortalDashboard, Ticket } from '@/types/delivery';
+import type { PortalDashboard, Ticket, TicketDetail } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
 import { EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { ContractPicker, CustomerSelect, ProductSelect, ProjectPicker } from '@/components/shared/pickers';
+import { ATTACHMENT_ACCEPT, uploadFiles } from '@/components/delivery/collaboration';
+import { FileIcon } from '@/components/delivery/CommentsPanel';
 
 /**
  * Ticket form. Staff (`portal=false`) pick the customer and may set priority; customers (`portal=true`) post to
  * portal/tickets, where the company comes from the account and contracts/projects are limited to their own.
+ * A new ticket can carry evidence (screenshots, screen recordings, logs): the files are uploaded to the created ticket
+ * (virus-scanned); a refused file is reported without losing the ticket.
  */
 export function TicketFormDialog({ open, onClose, ticket, portal }: { open: boolean; onClose: () => void; ticket?: Ticket | null; portal?: boolean }) {
   const { t } = useTranslation();
@@ -21,10 +28,14 @@ export function TicketFormDialog({ open, onClose, ticket, portal }: { open: bool
     ticketType: 'SUPPORT', title: '', description: '', impact: 'MEDIUM', priority: '', requesterName: '' };
   const [v, setV] = useState(blank);
   const [touched, setTouched] = useState(false);
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const toast = useToast();
   const dash = useApiQuery<PortalDashboard>(['portal', 'dashboard'], 'portal/dashboard', undefined, open && !!portal);
   useEffect(() => {
     if (!open) return;
     setTouched(false);
+    setFiles([]);
     setV(ticket ? { ...blank, customerId: ticket.customerId, contractId: ticket.contractId ?? null, projectId: ticket.projectId ?? null, productId: ticket.productId ?? null,
       softwareVersion: ticket.softwareVersion ?? '', ticketType: ticket.ticketType, title: ticket.title, description: ticket.description, impact: ticket.impact, priority: ticket.priority } : blank);
   }, [open, ticket]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -37,7 +48,12 @@ export function TicketFormDialog({ open, onClose, ticket, portal }: { open: bool
       }
       const common = { ticketType: v.ticketType, title: v.title.trim(), description: v.description.trim(), impact: v.impact, contractId: v.contractId, projectId: v.projectId,
         productId: v.productId, softwareVersion: v.softwareVersion || null };
-      return api.post<{ id: number }>(base, portal ? common : { ...common, customerId: v.customerId, priority: v.priority || null, requesterName: v.requesterName || null });
+      return api.post<TicketDetail>(base, portal ? common : { ...common, customerId: v.customerId, priority: v.priority || null, requesterName: v.requesterName || null })
+        .then(async (created) => {
+          const failed = files.length ? await uploadFiles('TICKET', created.ticket.id, files) : [];
+          failed.forEach((f) => toast.error(t('collab.uploadFailed', { name: f.file.name, error: f.error })));
+          return { id: created.ticket.id };
+        });
     },
     invalidate: [[base], ['tickets'], ['portal']],
     onSuccess: (r) => { onClose(); const id = (r as { id?: number } | undefined)?.id; if (!ticket && id) navigate(portal ? `/portal/tickets/${id}` : `/tickets/${id}`); },
@@ -84,6 +100,25 @@ export function TicketFormDialog({ open, onClose, ticket, portal }: { open: bool
         )}
         {!portal && <Field label={t('tickets.product')}><ProductSelect value={v.productId} onChange={(id) => setV({ ...v, productId: id })} /></Field>}
         <Field label={t('tickets.softwareVersion')}><Input value={v.softwareVersion} onChange={(e) => setV({ ...v, softwareVersion: e.target.value })} /></Field>
+        {!ticket && (
+          <Field label={t('collab.evidence')} hint={t('collab.evidenceHint')} className="sm:col-span-2">
+            <div>
+              <input ref={fileInput} type="file" multiple accept={ATTACHMENT_ACCEPT} className="hidden" data-testid="ticket-evidence-input"
+                onChange={(e) => { const list = Array.from(e.target.files ?? []); if (list.length) setFiles((x) => [...x, ...list]); e.target.value = ''; }} />
+              <Button size="sm" variant="secondary" icon={<Paperclip className="h-4 w-4" />} onClick={() => fileInput.current?.click()}>{t('collab.addEvidence')}</Button>
+              {files.length > 0 && (
+                <ul className="mt-2 flex flex-wrap gap-2">
+                  {files.map((f, i) => (
+                    <li key={`${f.name}-${i}`} className="inline-flex items-center gap-1 rounded bg-slate-50 px-2 py-0.5 text-xs text-slate-700 ring-1 ring-slate-200">
+                      <FileIcon type={f.type} />{f.name}<span className="text-slate-400">({formatBytes(f.size)})</span>
+                      <button type="button" className="text-slate-400 hover:text-red-600" aria-label={t('collab.removeFile')} onClick={() => setFiles((x) => x.filter((_, j) => j !== i))}><X className="h-3 w-3" /></button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </Field>
+        )}
       </div>
     </Modal>
   );

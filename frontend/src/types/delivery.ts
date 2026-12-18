@@ -32,10 +32,10 @@ export interface GanttBar {
 export interface GanttLink { predecessorId: number; successorId: number; type: string; lagDays: number }
 export interface GanttData { bars: GanttBar[]; links: GanttLink[]; projectStart?: string | null; projectEnd?: string | null; baselineEnd?: string | null; criticalTaskCount?: number; delayedTaskCount?: number }
 
-export interface Attachment { id: number; fileName: string; contentType?: string; sizeBytes?: number }
+export interface Attachment { id: number; fileName: string; contentType?: string; sizeBytes?: number; scanStatus?: string }
 export interface Comment {
   id: number; taskId?: number | null; parentId?: number | null; authorUserId?: number | null; authorName?: string | null; authorType?: string | null;
-  body: string; isInternal?: boolean; createdAt: string; editedAt?: string | null; attachmentsJson?: string | null;
+  body: string; isInternal?: boolean; createdAt: string; editedAt?: string | null; attachmentsJson?: string | null; mentionUserIdsCsv?: string | null;
 }
 export interface DataSubmission {
   id: number; fileId: number; fileName: string; contentType?: string; sizeBytes?: number; fileVersionNo?: number; scanStatus?: string; category: string; title: string;

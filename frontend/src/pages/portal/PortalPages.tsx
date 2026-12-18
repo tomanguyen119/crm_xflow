@@ -11,7 +11,7 @@ import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
-import type { Comment, PortalDashboard, ProjectDetail, ProjectListItem, TicketDetail, TicketListItem } from '@/types/delivery';
+import type { PortalDashboard, ProjectDetail, ProjectListItem, TicketDetail, TicketListItem } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
@@ -22,7 +22,8 @@ import { StatusBadge } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
-import { CommentsPanel } from '@/components/delivery/CommentsPanel';
+import { ProjectDiscussion, TaskCommentsButton, TaskCommentsDrawer } from '@/components/delivery/ProjectDiscussion';
+import { TicketDiscussion, TicketEvidence } from '@/components/delivery/TicketDiscussion';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
 import { PortalDocumentsPanel } from '@/components/delivery/PortalDocumentsPanel';
 import { ProgressBar } from '@/pages/projects/ProjectsPage';
@@ -138,8 +139,7 @@ export function PortalProjectDetailPage() {
   const { can } = useAuth();
   const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get('tab') ?? 'progress');
   const q = useQuery({ queryKey: ['portal', 'projects', id], queryFn: () => api.get<ProjectDetail>(`portal/projects/${id}`) });
-  const comments = useQuery({ queryKey: ['portal', 'projects', id, 'comments'], queryFn: () => api.get<Comment[]>(`portal/projects/${id}/comments`), enabled: tab === 'discussion' });
-  const post = useApiMutation({ fn: (c: { body: string; parentId?: number | null }) => api.post(`portal/projects/${id}/comments`, { body: c.body, parentId: c.parentId ?? null }), success: false, invalidate: [['portal', 'projects', id, 'comments']] });
+  const [discussTask, setDiscussTask] = useState<{ id: number; title: string } | null>(null);
   if (q.isLoading) return <LoadingState />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const { project: p, phases, members, tasks, approvals } = q.data;
@@ -178,6 +178,7 @@ export function PortalProjectDetailPage() {
                   { key: 'due', header: t('projects.due'), render: (r) => `${formatDate(r.task.startDate)} → ${formatDate(r.task.dueDate)}` },
                   { key: 'status', header: t('common.status'), render: (r) => <StatusBadge group="projectTaskStatus" code={r.task.status} /> },
                   { key: 'progress', header: t('projects.progress'), render: (r) => <ProgressBar value={r.task.progressPercent} /> },
+                  { key: 'discuss', header: '', align: 'right', render: (r) => <TaskCommentsButton onClick={() => setDiscussTask(r.task)} /> },
                 ]} />
               </Card>
             </div>
@@ -202,8 +203,9 @@ export function PortalProjectDetailPage() {
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="portal" projectId={id} canRespond={can(P.PortalApprove)} invalidate={[['portal']]} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload canResubmit /></Card>}
         {tab === 'documents' && <Card><PortalDocumentsPanel projectId={id} phases={phases} /></Card>}
-        {tab === 'discussion' && <Card><CommentsPanel comments={comments.data} posting={post.isPending} onPost={(c) => post.mutateAsync(c)} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
+        {tab === 'discussion' && <Card><ProjectDiscussion base={`portal/projects/${id}`} queryKey={['portal', 'projects', id]} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
       </div>
+      <TaskCommentsDrawer task={discussTask} onClose={() => setDiscussTask(null)} base={`portal/projects/${id}`} queryKey={['portal', 'projects', id]} />
     </div>
   );
 }
@@ -249,7 +251,6 @@ export function PortalTicketDetailPage() {
   const label = useEnumLabel();
   const q = useQuery({ queryKey: ['portal', 'tickets', id], queryFn: () => api.get<TicketDetail>(`portal/tickets/${id}`) });
   const inv = [['portal']];
-  const comment = useApiMutation({ fn: (c: { body: string }) => api.post(`portal/tickets/${id}/comments`, { body: c.body }), success: false, invalidate: inv });
   const [confirm, setConfirm] = useState<boolean | null>(null);
   const [note, setNote] = useState('');
   const doConfirm = useApiMutation({ fn: () => api.post(`portal/tickets/${id}/confirm`, { resolved: confirm, note: note || null }), invalidate: inv, onSuccess: () => { setConfirm(null); setNote(''); } });
@@ -275,7 +276,8 @@ export function PortalTicketDetailPage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="space-y-4 xl:col-span-2">
           <Card title={t('tickets.description')}><p className="whitespace-pre-wrap text-sm text-slate-800">{tk.description}</p></Card>
-          <Card title={t('tickets.comments')}><CommentsPanel comments={comments} threaded={false} posting={comment.isPending} onPost={(c) => comment.mutateAsync(c)} /></Card>
+          <Card title={t('collab.evidence')}><TicketEvidence ticketId={id} canUpload={tk.status !== 'CLOSED'} /></Card>
+          <Card title={t('tickets.comments')}><TicketDiscussion base={`portal/tickets/${id}`} comments={comments} invalidate={inv} /></Card>
         </div>
         <div className="space-y-4">
           <Card title={t('tickets.sla')}><TicketSla t={tk} /></Card>
