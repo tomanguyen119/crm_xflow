@@ -1,0 +1,58 @@
+# PROJECT PROGRESS — xFlow AI CRM
+
+Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
+
+## Trạng thái theo yêu cầu
+
+| # | Hạng mục (theo đặc tả) | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 1 | Integration hub 4 website (API key, HMAC, rate limit, IP allowlist, idempotency, audit, retry, webhook callback) | ✅ Hoàn thành | SDK TypeScript/PHP + test vector; `docs/INTEGRATION_GUIDE.md` |
+| 2 | Đồng bộ hai chiều chống vòng lặp | ✅ | Origin/causation tracking |
+| 3 | AI Lead Discovery hợp lệ (không vượt CAPTCHA/đăng nhập, không bịa liên hệ) | ✅ | Google Places + phân tích trang chủ theo robots.txt; chưa chạy với key thật |
+| 4 | Chấm điểm lead 0–100 có giải thích | ✅ | 8 tiêu chí, HOT/WARM/COLD |
+| 5 | Marketing automation: Email, Zalo OA, SMS, campaign builder, giới hạn tần suất, consent | ✅ | Zalo chỉ cho tin giao dịch (ZNS); chiến dịch marketing dùng Email/SMS |
+| 6 | Sales CRM: lead, khách hàng, liên hệ, cơ hội 12 giai đoạn, hoạt động, sản phẩm (bản quyền vĩnh viễn mặc định) | ✅ | |
+| 7 | Báo giá, hợp đồng, thanh toán; chỉ triển khai khi đủ điều kiện hợp đồng + thanh toán | ✅ | `contract.deployment_ready` đúng một lần |
+| 8 | Quản lý dự án khách hàng: WBS, Gantt (phụ thuộc, mốc, đường găng, baseline), ma trận kỹ năng, checklist HrOnline/ConBase/LandCore, tài liệu | ✅ | Tạo dự án tự động từ hợp đồng |
+| 9 | Cổng khách hàng: dashboard, tiến độ, trao đổi, upload dữ liệu (quét virus), phê duyệt có audit | ✅ | |
+| 10 | Hỗ trợ: ticket, SLA, bug/change request, không tự cam kết làm miễn phí | ✅ | |
+| 11 | Nhắc gia hạn 90/60/30/7/0 ngày và sau hết hạn | ✅ | Bảo trì & bảo hành |
+| 12 | AI agents: Sales, Marketing, Project, Support, Management; chỉ dữ liệu thật; hành động quan trọng cần xác nhận | ✅ | Chưa gọi Anthropic API thật |
+| 13 | Automation engine dùng chung | ✅ | Workflow builder trực quan |
+| 14 | Dashboard, RBAC 15 vai trò + phạm vi dữ liệu, giao diện vi/en | ✅ | Thêm dashboard giao hàng |
+| 15 | Tài liệu ARCHITECTURE, DATABASE_DESIGN, API_DOCUMENTATION, INTEGRATION_GUIDE, AUTOMATION_GUIDE, DEPLOYMENT_GUIDE, TEST_REPORT, PROJECT_PROGRESS | ✅ | DATABASE_DESIGN và API_DOCUMENTATION sinh tự động từ hệ thống thật |
+
+## Số liệu
+
+- Backend có 16 migration, 77 bảng và 298 endpoint API.
+- 425 test backend, 45 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- Phát triển song song bởi 9 nhóm công việc (agent):
+  - nền tảng/identity, CRM, sales, integration, automation, frontend;
+  - reporting/discovery/triển khai, marketing, AI;
+  - delivery do điều phối viên thực hiện.
+
+## Việc còn lại / rủi ro đã biết
+
+1. **Kết nối dịch vụ thật chưa kiểm chứng** (SMTP, Zalo ZNS, eSMS, Anthropic, Google Places, ClamAV, eContract, ngân hàng) — cần khoá/tài khoản thật; xem `TEST_REPORT.md` §5.
+2. **CI GitHub Actions chưa chạy lần nào trên GitHub**; image web Docker cần build lại trên máy có mạng.
+3. **AI agent:**
+   - Một lượt trả lời chạy đồng bộ trong request, chưa có streaming.
+   - Kiểm tra "số liệu không có nguồn" mới chỉ cảnh báo, chưa chặn.
+   - Ngân sách token mới tính theo người dùng/ngày, chưa có ngân sách toàn tổ chức.
+4. **Marketing:**
+   - Tracking mở/click yêu cầu template có placeholder `{{link.*}}` và `{{openPixelUrl}}`.
+   - Giới hạn số lượt workflow/ngày đang tính theo chiến dịch; với workflow phản ứng theo click cần tăng `maxRunsPerEntityPerDay`.
+5. **Giao diện:**
+   - Form SLA và CR nhập ID hợp đồng/báo giá dạng số, chưa có ô chọn.
+   - Bộ lọc agent trong hộp hành động AI chỉ lọc trang hiện tại.
+6. **Dự án:** PM của dự án tạo tự động do trưởng bộ phận triển khai gán; hệ thống chưa tự đề xuất.
+
+## Nhật ký mốc chính
+
+| Mốc | Nội dung |
+|---|---|
+| 1 | Nền tảng: solution, schema, auth, outbox, audit, fixture test |
+| 2 | Gộp Identity, CRM, Integration, Sales |
+| 3 | Gộp Automation, Reporting/Discovery/Deploy; Delivery (dự án, cổng KH, hỗ trợ) |
+| 4 | Gộp Frontend, Marketing, AI Agent Center; sửa CPM, Swagger; chạy hệ thống thật + E2E |
+| 5 | Tài liệu sinh tự động, báo cáo kiểm thử |

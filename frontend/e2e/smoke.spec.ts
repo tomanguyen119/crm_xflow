@@ -30,7 +30,8 @@ test.describe('staff (live backend)', () => {
     await login(page, email!, password!);
     await expect(page).not.toHaveURL(/\/login/);
     const paths = ['/', '/leads', '/customers', '/opportunities', '/tasks', '/products', '/quotations', '/contracts', '/payments', '/receivables',
-      '/projects', '/tickets', '/sla-policies', '/kb', '/automation/workflows', '/reports', '/system/users', '/system/roles', '/system/audit-logs', '/profile'];
+      '/projects', '/tickets', '/sla-policies', '/kb', '/automation/workflows', '/reports', '/system/users', '/system/roles', '/system/audit-logs', '/profile',
+      '/marketing/campaigns', '/marketing/segments', '/marketing/tags', '/dashboard/marketing', '/discovery/campaigns', '/ai', '/ai/actions', '/ai/insights', '/ai/settings'];
     for (const p of paths) {
       await page.goto(p);
       await expect(page.locator('main')).toBeVisible();

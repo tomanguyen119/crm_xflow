@@ -124,7 +124,7 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         var turn = await SendAsync(s1, conv, "Cho tôi xem lead " + theirs.Str("code"));
 
         seen!.Should().HaveCount(3);
-        IsError(seen[0]).Should().BeTrue();
+        IsError(seen![0]).Should().BeTrue();
         ResultText(seen[0]).Should().Contain("outside the user's data scope").And.NotContain(theirs.Str("fullName"));
         var listed = JsonDocument.Parse(ResultText(seen[1])).RootElement.GetProperty("leads").EnumerateArray().Select(l => l.Id("id")).ToList();
         listed.Should().Contain(mine.Id("id")).And.NotContain(theirs.Id("id"));
@@ -484,11 +484,11 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         requested.Tools.Should().OnlyContain(t => t.InputSchema.GetProperty("type").GetString() == "object");
         for (var i = 0; i < tools.Count; i++)
         {
-            var text = ResultText(seen[i]);
+            var text = ResultText(seen![i]);
             IsError(seen[i]).Should().BeFalse($"{tools[i]} returned {text}");
             JsonDocument.Parse(text).RootElement.ValueKind.Should().Be(JsonValueKind.Object, tools[i]);
         }
-        string Result(string tool) => ResultText(seen[tools.IndexOf(tool)]);
+        string Result(string tool) => ResultText(seen![tools.IndexOf(tool)]);
         if (tools.Contains("get_lead")) Result("get_lead").Should().Contain(lead.Str("code"));
         if (tools.Contains("find_stale_opportunities")) Result("find_stale_opportunities").Should().Contain(w.OpportunityCode);
         if (tools.Contains("get_customer")) Result("get_customer").Should().Contain(w.CustomerName);
