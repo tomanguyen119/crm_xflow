@@ -103,3 +103,25 @@ public interface IMessageService
     /// <summary>Checks consent / unsubscribe / frequency cap, renders the template, sends via the configured provider and logs delivery.</summary>
     Task<SendResult> SendAsync(OutboundMessage message, CancellationToken ct = default);
 }
+
+// ---------------- Domain event consumption (dispatcher owned by Automation module) -------------
+public sealed record DomainEventEnvelope(long Id, string EventType, string EntityType, long EntityId, string? PayloadJson,
+    long? ActorUserId, long? OriginApplicationId, string? CorrelationId, int CausationDepth, DateTime OccurredAt);
+
+/// <summary>
+/// Consumer of outbox events. The Automation module's dispatcher claims pending wf.DomainEvents and calls every
+/// handler whose CanHandle returns true. Handlers MUST be idempotent (an event can be delivered more than once).
+/// Register with services.AddScoped&lt;IDomainEventHandler, MyHandler&gt;().
+/// </summary>
+public interface IDomainEventHandler
+{
+    string Name { get; }
+    bool CanHandle(string eventType);
+    Task HandleAsync(DomainEventEnvelope evt, CancellationToken ct);
+}
+
+/// <summary>Processes pending outbox events once (used by the background worker and by tests, where workers are disabled).</summary>
+public interface IEventDispatcher
+{
+    Task<int> DispatchPendingAsync(int batchSize = 100, CancellationToken ct = default);
+}
