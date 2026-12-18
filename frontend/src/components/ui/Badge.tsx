@@ -31,6 +31,7 @@ const toneByCode: Record<string, Tone> = {
   GREEN: 'success', AMBER: 'warning', RED: 'danger', TODO: 'neutral', WAITING_CUSTOMER: 'warning', IN_REVIEW: 'info', SUBMITTED: 'brand',
   NEEDS_INFO: 'warning', VALID: 'success', CRITICAL: 'danger', ACKNOWLEDGED: 'brand', ANALYZING: 'info', WAITING_TEST: 'info', RESOLVED: 'success',
   WAITING_CONFIRMATION: 'warning', CLOSED: 'neutral', ESTIMATED: 'info', QUOTED: 'info', PUBLISHED: 'success', IN_SCOPE: 'success',
+  SCHEDULED: 'info', SENDING: 'brand',
   BILLABLE: 'warning', OUT_OF_SCOPE: 'danger', UNDECIDED: 'neutral', ON_HOLD: 'warning', WARRANTY: 'success', GO_LIVE: 'success', KICKOFF: 'brand',
 };
 

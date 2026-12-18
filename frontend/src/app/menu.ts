@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen,
+  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { P } from '@/lib/permissions';
@@ -41,6 +41,9 @@ export const menu: MenuGroup[] = [
   {
     key: 'marketing', label: 'marketing', items: [
       { key: 'leads', label: 'leads', to: '/leads', icon: Target, perm: P.LeadsView },
+      { key: 'mktCampaigns', label: 'campaigns', to: '/marketing/campaigns', icon: Megaphone, perm: P.CampaignsView },
+      { key: 'segments', label: 'segments', to: '/marketing/segments', icon: Filter, perm: P.SegmentsManage },
+      { key: 'mktTags', label: 'tags', to: '/marketing/tags', icon: Tag, perm: P.SegmentsManage },
       { key: 'templates', label: 'messageTemplates', to: '/messaging/templates', icon: Mail, perm: P.MessagingManage },
       { key: 'msgLogs', label: 'messageLogs', to: '/messaging/logs', icon: Send, perm: P.MessagingManage },
       { key: 'unsub', label: 'unsubscribes', to: '/messaging/unsubscribes', icon: MailX, perm: P.MessagingManage },

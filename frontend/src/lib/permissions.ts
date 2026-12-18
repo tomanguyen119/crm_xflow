@@ -20,6 +20,7 @@ export const P = {
   TicketsView: 'tickets.view', TicketsManage: 'tickets.manage', TicketsAssign: 'tickets.assign', ChangeRequestsManage: 'change_requests.manage',
   SlaManage: 'sla.manage', KbManage: 'kb.manage',
   PortalAccess: 'portal.access', PortalApprove: 'portal.approve', PortalTickets: 'portal.tickets',
+  CampaignsView: 'campaigns.view', CampaignsManage: 'campaigns.manage', CampaignsApprove: 'campaigns.approve', SegmentsManage: 'segments.manage',
   UsersView: 'users.view', UsersManage: 'users.manage', RolesManage: 'roles.manage', AuditView: 'audit.view', SettingsManage: 'settings.manage',
 } as const;
 

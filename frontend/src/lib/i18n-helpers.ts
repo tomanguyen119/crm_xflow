@@ -15,7 +15,8 @@ export type EnumGroup =
   | 'contractType' | 'contractStatus' | 'scheduleStatus' | 'paymentMethod' | 'paymentSource' | 'paymentStatus' | 'requestStatus'
   | 'webhookStatus' | 'syncStatus' | 'workflowStatus' | 'executionStatus' | 'channel' | 'purpose' | 'messageStatus' | 'dataScope'
   | 'scanStatus' | 'discoveryStatus' | 'userType' | 'language' | 'nodeType' | 'report'
-  | 'projectStatus' | 'health' | 'projectRole' | 'projectTaskStatus' | 'dependencyType' | 'approvalType' | 'approvalStatus' | 'dataCategory' | 'dataStatus' | 'ticketType' | 'ticketPriority' | 'ticketStatus' | 'ticketChannel' | 'scopeDecision' | 'crStatus' | 'kbStatus';
+  | 'projectStatus' | 'health' | 'projectRole' | 'projectTaskStatus' | 'dependencyType' | 'approvalType' | 'approvalStatus' | 'dataCategory' | 'dataStatus' | 'ticketType' | 'ticketPriority' | 'ticketStatus' | 'ticketChannel' | 'scopeDecision' | 'crStatus' | 'kbStatus'
+  | 'campaignStatus' | 'recipientStatus' | 'skipReason' | 'segmentEntity' | 'segmentMatch' | 'segmentOp' | 'segmentField';
 
 export function enumLabel(group: EnumGroup, code: string | null | undefined): string {
   if (code === null || code === undefined || code === '') return '—';

@@ -87,3 +87,9 @@ export const TicketTransitions: Record<string, readonly string[]> = {
 export function nextTicketStatuses(status: string): readonly string[] {
   return TicketTransitions[status] ?? [];
 }
+
+// ---- Marketing (0600_Marketing_Campaigns.sql, Core/Marketing/MarketingCodes.cs)
+export const CampaignStatuses = ['DRAFT', 'SCHEDULED', 'SENDING', 'PAUSED', 'COMPLETED', 'CANCELLED'] as const;
+/** Marketing campaigns may only use these channels (ZALO is refused by the backend). */
+export const CampaignChannels = ['EMAIL', 'SMS'] as const;
+export const RecipientStatuses = ['QUEUED', 'SENT', 'SKIPPED', 'FAILED'] as const;
