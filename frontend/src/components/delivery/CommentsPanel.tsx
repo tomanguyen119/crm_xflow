@@ -23,8 +23,8 @@ export interface PostComment { body: string; isInternal: boolean; parentId?: num
  * Discussion thread (one reply level). Internal notes are only offered when `allowInternal` (staff) and are
  * highlighted; the backend never returns them to customers.
  */
-export function CommentsPanel({ comments, onPost, allowInternal, posting, taskTitle }: {
-  comments: Comment[] | undefined; onPost: (c: PostComment) => Promise<unknown>; allowInternal?: boolean; posting?: boolean; taskTitle?: (id: number) => string | undefined;
+export function CommentsPanel({ comments, onPost, allowInternal, posting, taskTitle, threaded = true }: {
+  comments: Comment[] | undefined; onPost: (c: PostComment) => Promise<unknown>; allowInternal?: boolean; posting?: boolean; taskTitle?: (id: number) => string | undefined; threaded?: boolean;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -59,7 +59,7 @@ export function CommentsPanel({ comments, onPost, allowInternal, posting, taskTi
           ))}
         </div>
       )}
-      {!nested && <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-brand-700" onClick={() => setReplyTo(c)}><Reply className="h-3 w-3" />{t('projects.reply')}</button>}
+      {!nested && threaded && <button type="button" className="mt-1 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-brand-700" onClick={() => setReplyTo(c)}><Reply className="h-3 w-3" />{t('projects.reply')}</button>}
       {!nested && replies(c.id).length > 0 && <ul>{replies(c.id).map((r) => item(r, true))}</ul>}
     </li>
   );
