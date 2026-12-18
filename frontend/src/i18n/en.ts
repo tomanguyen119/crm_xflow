@@ -90,6 +90,7 @@ const en: Dict<typeof vi> = {
       installment_amount_not_positive: 'An installment comes out at zero or less after splitting by percentage. Use fewer installments or change the percentages.',
       overpayment: 'The amount exceeds what is still due.',
       esign_not_configured: 'E-signature is not configured.',
+      payment_not_refundable: 'Only confirmed payments that are not fully refunded can be refunded.',
       refund_exceeds_payment: 'The refund exceeds what can still be refunded on this payment (after confirmed and pending refunds).',
       separation_of_duties: 'The requester cannot approve their own request. Another user with the confirm permission must approve it (separation of duties).',
       deployment_not_ready: 'The contract is not ready for deployment (it must be signed/in progress with every deployment-trigger installment paid).',
@@ -161,7 +162,7 @@ const en: Dict<typeof vi> = {
     searchPlaceholder: 'Search leads, customers, opportunities…', noResults: 'No results', notifications: 'Notifications', markAllRead: 'Mark all as read',
     noNotifications: 'No new notifications', unreadOnly: 'Unread only', profile: 'Profile', searchLeads: 'Leads', searchCustomers: 'Customers',
     searchOpportunities: 'Opportunities', typeToSearch: 'Type at least 2 characters',
-    notificationTypes: { DEPLOYMENT_CONDITION_LOST: 'Deployment condition lost' },
+    notificationTypes: { CONTRACT_DEPLOYMENT_CONDITION_LOST: 'Contract deployment condition lost', PROJECT_DEPLOYMENT_CONDITION_LOST: 'Project deployment condition lost', PROJECT_DEPLOYMENT_CONDITION_RESTORED: 'Project deployment condition restored' },
   },
   dashboard: {
     executive: 'Executive dashboard', sales: 'Sales dashboard', marketing: 'Marketing dashboard', from: 'From', to: 'To',

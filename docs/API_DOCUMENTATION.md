@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **304 endpoint** trong 51 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **309 endpoint** trong 51 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -340,6 +340,11 @@
 | GET | `/api/v1/payments/{id}` |  |
 | POST | `/api/v1/payments/{id}/confirm` |  |
 | POST | `/api/v1/payments/{id}/reject` |  |
+| POST | `/api/v1/payments/{id}/refunds` |  |
+| GET | `/api/v1/payments/refunds` |  |
+| GET | `/api/v1/payments/refunds/{refundId}` |  |
+| POST | `/api/v1/payments/refunds/{refundId}/approve` |  |
+| POST | `/api/v1/payments/refunds/{refundId}/reject` |  |
 | GET | `/api/v1/payments/bank-transactions` |  |
 | POST | `/api/v1/payments/bank-transactions/{id}/match` |  |
 | POST | `/api/v1/payments/bank-transactions/{id}/ignore` |  |

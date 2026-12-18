@@ -4,7 +4,7 @@ import type { Notification } from '@/types/models';
 /** Route of an entity a notification points at, when the server sent no link (types follow backend `NotificationService` usage). */
 const entityRoutes: Record<string, string> = { CONTRACT: '/contracts', PAYMENT: '/payments', TICKET: '/tickets', PROJECT: '/projects', LEAD: '/leads' };
 
-/** In-app route to open: the server's relative `link`, else the notification's entity (a contract for DEPLOYMENT_CONDITION_LOST). */
+/** In-app route to open: the server's relative `link`, else the notification's entity (e.g. the contract or project of a *_DEPLOYMENT_CONDITION_LOST notification). */
 export function notificationLink(n: Pick<Notification, 'link' | 'type' | 'entityType' | 'entityId'>): string | null {
   if (n.link && n.link.startsWith('/') && !n.link.startsWith('//')) return n.link;
   const base = n.entityType ? entityRoutes[n.entityType.toUpperCase()] : undefined;
@@ -20,4 +20,4 @@ export function notificationTypeLabel(type: string | null | undefined): string |
 }
 
 /** Types shown as a warning (amber) in the bell. */
-export const isWarningNotification = (type: string | null | undefined): boolean => type === 'DEPLOYMENT_CONDITION_LOST';
+export const isWarningNotification = (type: string | null | undefined): boolean => !!type && type.endsWith('_DEPLOYMENT_CONDITION_LOST');

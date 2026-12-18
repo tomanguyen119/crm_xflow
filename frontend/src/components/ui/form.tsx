@@ -1,4 +1,4 @@
-import { forwardRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { forwardRef, useId, useLayoutEffect, useRef, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { enumLabel, type EnumGroup } from '@/lib/i18n-helpers';
@@ -16,17 +16,34 @@ interface FieldProps {
   htmlFor?: string;
 }
 
+/**
+ * Label + control + error/hint. The label is linked to the control for screen readers (and getByLabel): with `htmlFor`
+ * when given, otherwise automatically when the field contains exactly one input/select/textarea (custom controls such
+ * as pickers and money inputs included). The error/hint text is linked with aria-describedby, errors set aria-invalid.
+ */
 export function Field({ label, error, hint, required, className, children, htmlFor }: FieldProps) {
+  const autoId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  const [labelId, msgId] = [`${autoId}-label`, `${autoId}-msg`];
+  const hasMsg = !!error || !!hint;
+  useLayoutEffect(() => {
+    const controls = box.current?.querySelectorAll<HTMLElement>('input:not([type=hidden]), select, textarea');
+    if (!controls || controls.length !== 1) return;
+    const el = controls[0];
+    if (!htmlFor && label && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')) el.setAttribute('aria-labelledby', labelId);
+    if (hasMsg) el.setAttribute('aria-describedby', msgId); else el.removeAttribute('aria-describedby');
+    if (error) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  });
   return (
-    <div className={clsx('flex flex-col gap-1', className)}>
+    <div ref={box} className={clsx('flex flex-col gap-1', className)}>
       {label && (
-        <label htmlFor={htmlFor} className="text-xs font-medium text-slate-600">
+        <label id={labelId} htmlFor={htmlFor} className="text-xs font-medium text-slate-600">
           {label}
           {required && <span className="ml-0.5 text-red-500">*</span>}
         </label>
       )}
       {children}
-      {error ? <p className="text-xs text-red-600">{error}</p> : hint ? <p className="text-xs text-slate-500">{hint}</p> : null}
+      {error ? <p id={msgId} className="text-xs text-red-600">{error}</p> : hint ? <p id={msgId} className="text-xs text-slate-500">{hint}</p> : null}
     </div>
   );
 }

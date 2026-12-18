@@ -12,20 +12,20 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 79 trong 11 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 83 trong 11 schema. **View:** `sales.vReceivables`
 
 ## Mục lục
 
 - **ai** (6 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
-- **core** (5 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
+- **core** (6 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
 - **crm** (11 bảng) — CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
 - **discovery** (4 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
 - **intg** (4 bảng) — Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
 - **mkt** (10 bảng) — Marketing: mẫu tin, nhật ký gửi, huỷ đăng ký, phân khúc, chiến dịch, người nhận, tracking, tag.
 - **prj** (10 bảng) — Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
-- **sales** (7 bảng) — Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
+- **sales** (9 bảng) — Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
 - **sec** (8 bảng) — Bảo mật & tổ chức: người dùng, phòng ban, vai trò, quyền, refresh token, kỹ năng nhân sự.
-- **sup** (6 bảng) — Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
+- **sup** (7 bảng) — Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
 - **wf** (8 bảng) — Automation: outbox sự kiện miền, workflow + phiên bản, thực thi, nhật ký thực thi.
 
 ## Schema `ai`
@@ -217,6 +217,19 @@ Index: `IX_AuditLogs_CreatedAt` (CreatedAt); `IX_AuditLogs_Entity` (EntityType, 
 | CreatedBy | bigint | NULL |  |  |  |
 
 Index: `IX_Files_Entity` (EntityType, EntityId) WHERE ([IsDeleted]=(0)); `IX_Files_Previous` (PreviousFileId) WHERE ([PreviousFileId] IS NOT NULL)
+
+### core.HolidayChanges
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| HolidayId | bigint | NOT NULL |  |  |  |
+| ChangeType | varchar(10) | NOT NULL |  |  |  |
+| AddedDate | date | NULL |  |  |  |
+| RemovedDate | date | NULL |  |  |  |
+| HolidaysAfterJson | nvarchar(max) | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
 
 ### core.Notifications
 
@@ -1340,8 +1353,44 @@ Index: `IX_Rpt_ContractItems_Contract` (ContractId)
 | SubmittedAt | datetime2 | NULL |  |  |  |
 | SubmittedBy | bigint | NULL |  |  |  |
 | DeploymentReadyAt | datetime2 | NULL |  |  |  |
+| DeploymentConditionLostAt | datetime2 | NULL |  |  |  |
 
 Index: `IX_Contracts_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Contracts_MaintenanceEnd` (MaintenanceEndDate) WHERE ([IsDeleted]=(0) AND [MaintenanceEndDate] IS NOT NULL); `IX_Contracts_Status` (Status) WHERE ([IsDeleted]=(0)); `IX_Rpt_Contracts_SignedAt` (SignedAt) WHERE ([SignedAt] IS NOT NULL AND [IsDeleted]=(0)); `UX_Contracts_Quotation` (QuotationId) UNIQUE WHERE ([QuotationId] IS NOT NULL AND [IsDeleted]=(0) AND [Status]<>'CANCELLED')
+
+### sales.PaymentAllocations
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| PaymentId | bigint | NOT NULL |  | sales.Payments |  |
+| PaymentScheduleId | bigint | NOT NULL |  | sales.PaymentSchedules |  |
+| Amount | decimal(18,2) | NOT NULL |  |  |  |
+| RefundedAmount | decimal(18,2) | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_PaymentAllocations_Schedule` (PaymentScheduleId); `UX_PaymentAllocations` (PaymentId, PaymentScheduleId) UNIQUE
+
+### sales.PaymentRefunds
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| PaymentId | bigint | NOT NULL |  | sales.Payments |  |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| Amount | decimal(18,0) | NOT NULL |  |  |  |
+| Reason | nvarchar(1000) | NOT NULL |  |  |  |
+| Method | varchar(20) | NOT NULL |  |  |  |
+| RefundedAt | date | NOT NULL |  |  |  |
+| Reference | nvarchar(100) | NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| RequestedBy | bigint | NOT NULL |  | sec.Users |  |
+| RequestedAt | datetime2 | NOT NULL |  |  |  |
+| DecidedBy | bigint | NULL |  | sec.Users |  |
+| DecidedAt | datetime2 | NULL |  |  |  |
+| DecisionNote | nvarchar(1000) | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_PaymentRefunds_Contract` (ContractId, Status); `IX_PaymentRefunds_Payment` (PaymentId, Status); `IX_PaymentRefunds_Status` (Status, RequestedAt)
 
 ### sales.Payments
 
@@ -1370,6 +1419,7 @@ Index: `IX_Contracts_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Contrac
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| RefundedAmount | decimal(18,2) | NOT NULL |  |  |  |
 
 Index: `IX_Payments_Contract` (ContractId, Status); `IX_Rpt_Payments_PaidAt` (Status, PaidAt) WHERE ([IsDeleted]=(0)); `UX_Payments_ExternalTx` (Source, ExternalTransactionId) UNIQUE WHERE ([ExternalTransactionId] IS NOT NULL)
 
@@ -1635,6 +1685,19 @@ Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 
+### sup.SlaHolidayRecalculations
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| HolidayChangeId | bigint | NOT NULL | PK | core.HolidayChanges |  |
+| Status | varchar(10) | NOT NULL |  |  |  |
+| Deferred | bit | NOT NULL |  |  |  |
+| TicketsRecalculated | int | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CompletedAt | datetime2 | NULL |  |  |  |
+
+Index: `IX_SlaHolidayRecalculations_Pending` (Status) WHERE ([Status]='PENDING')
+
 ### sup.SlaPolicies
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1727,8 +1790,10 @@ Index: `IX_TicketHistory_Ticket` (TicketId, ChangedAt)
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| SlaHolidayChangeId | bigint | NULL |  |  |  |
+| SlaResolutionRemainingMinutes | int | NULL |  |  |  |
 
-Index: `IX_Tickets_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_Customer` (CustomerId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaDue` (Status, ResolutionDueAt) WHERE ([IsDeleted]=(0))
+Index: `IX_Tickets_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_Customer` (CustomerId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaDue` (Status, ResolutionDueAt) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaOpen` (Status, SlaPolicyId) WHERE ([IsDeleted]=(0))
 
 
 ## Schema `wf`

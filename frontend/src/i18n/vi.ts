@@ -86,6 +86,7 @@ const vi = {
       installment_amount_not_positive: 'Có đợt thanh toán bằng 0 hoặc âm sau khi chia theo tỷ lệ. Giảm số đợt hoặc chỉnh tỷ lệ.',
       overpayment: 'Số tiền vượt quá số còn phải thu.',
       esign_not_configured: 'Chưa cấu hình dịch vụ ký điện tử.',
+      payment_not_refundable: 'Chỉ hoàn tiền được cho khoản thanh toán đã xác nhận và chưa hoàn hết.',
       refund_exceeds_payment: 'Số tiền hoàn vượt quá số còn có thể hoàn của khoản thanh toán (đã trừ các khoản đã hoàn và đang chờ duyệt).',
       separation_of_duties: 'Người tạo yêu cầu không thể tự duyệt. Một người khác có quyền xác nhận thanh toán phải duyệt (tách bạch nhiệm vụ).',
       deployment_not_ready: 'Hợp đồng chưa đủ điều kiện triển khai (phải đã ký/đang thực hiện và đã thu đủ các đợt kích hoạt triển khai).',
@@ -157,7 +158,7 @@ const vi = {
     searchPlaceholder: 'Tìm lead, khách hàng, cơ hội…', noResults: 'Không có kết quả', notifications: 'Thông báo', markAllRead: 'Đánh dấu tất cả đã đọc',
     noNotifications: 'Không có thông báo mới', unreadOnly: 'Chỉ chưa đọc', profile: 'Hồ sơ', searchLeads: 'Lead', searchCustomers: 'Khách hàng',
     searchOpportunities: 'Cơ hội', typeToSearch: 'Nhập ít nhất 2 ký tự',
-    notificationTypes: { DEPLOYMENT_CONDITION_LOST: 'Mất điều kiện triển khai' },
+    notificationTypes: { CONTRACT_DEPLOYMENT_CONDITION_LOST: 'Hợp đồng mất điều kiện triển khai', PROJECT_DEPLOYMENT_CONDITION_LOST: 'Dự án mất điều kiện triển khai', PROJECT_DEPLOYMENT_CONDITION_RESTORED: 'Dự án đủ điều kiện triển khai trở lại' },
   },
   dashboard: {
     executive: 'Dashboard điều hành', sales: 'Dashboard kinh doanh', marketing: 'Dashboard marketing', from: 'Từ ngày', to: 'Đến ngày',
