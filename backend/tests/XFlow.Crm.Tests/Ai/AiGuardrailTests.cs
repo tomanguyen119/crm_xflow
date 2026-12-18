@@ -410,6 +410,23 @@ public class AiGuardrailTests : IClassFixture<AiFactory>, IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_second_message_while_a_turn_is_still_running_gets_409_after_a_short_wait()
+    {
+        var (_, s) = await _f.LoginAsAsync("SALES_STAFF");
+        var conv = await StartAsync(s);
+        using var started = new ManualResetEventSlim();
+        // the model call of the first turn takes longer than the lock wait
+        _f.Ai.Enqueue(_ => { started.Set(); Thread.Sleep(4000); return Answer("Xong."); });
+        var first = SendAsync(s, conv, "câu hỏi dài");
+        started.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var second = await s.PostAsJsonAsync($"/api/v1/ai/conversations/{conv}/messages", new { message = "câu hỏi thứ hai" });
+        ((int)second.StatusCode).Should().Be(409);
+        sw.ElapsedMilliseconds.Should().BeGreaterThanOrEqualTo(1500, "the new turn waits for the lock before giving up");
+        (await first).GetProperty("answer").Str("outcome").Should().Be(AgentOutcomes.Completed);
+    }
+
+    [Fact]
     public async Task Unexpected_failure_mid_turn_is_reported_without_details()
     {
         var (_, s) = await _f.LoginAsAsync("SALES_STAFF");

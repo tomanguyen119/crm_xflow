@@ -6,7 +6,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **606 / 606 pass**, 0 skip, ~41 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **607 / 607 pass**, 0 skip, ~41 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
 | Frontend unit | Vitest | **86 / 86 pass** (13 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
@@ -45,6 +45,7 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 
 | Lỗi | Phát hiện bởi | Sửa |
 |---|---|---|
+| AI: bấm Dừng rồi hỏi lại ngay có thể nhận 409 (khoá lượt chưa kịp nhả); huỷ giữa chừng đôi khi ghi ERROR thay vì CANCELLED (huỷ lộ ra dưới dạng SqlException/IOException) | CI trên GitHub (test chập chờn) | Lượt mới chờ khoá tối đa 3 giây; mọi ngoại lệ khi yêu cầu đã bị huỷ được xử lý là huỷ; test lặp 10 lần ổn định |
 | Sắp xếp lead/khách hàng theo "Mã" trả lỗi 500 (cột `Id` lặp trong ORDER BY với cột phụ) | Rà soát giao diện trên hệ thống thật | Sắp xếp theo cột `Code`; test `Leads_and_customers_sort_by_code_in_both_directions` |
 | Lỗi nghiệp vụ trả `Content-Type: application/json` thay vì `application/problem+json` như tài liệu | Rà soát khi thêm SSE cho AI | Bộ xử lý lỗi ghi `application/problem+json`; test `Business_errors_are_rfc7807_problem_json` |
 | Token của node workflow `ai_generate` không được ghi lại nên vượt ngân sách AI toàn tổ chức | Rà soát ngân sách token tổ chức | Bảng `ai.UsageLedger` (migration `0920`), node kiểm tra ngân sách trước khi gọi; test `AiUsageLedgerTests` |

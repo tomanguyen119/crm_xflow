@@ -232,6 +232,9 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
     /// after every check that can reject the request (validation, permissions, archived/full conversation, budgets, provider configured),
     /// so a caller that streams can still answer those failures with a normal problem+json response.
     /// </summary>
+    /// <summary>How long a new turn waits for the previous turn of the same conversation to release its lock.</summary>
+    internal const int TurnLockWaitMs = 3000;
+
     public async Task<TurnResultDto> SendAsync(long conversationId, string message, CancellationToken ct, IAgentTurnObserver? observer = null)
     {
         EnsureStaff();
@@ -239,11 +242,13 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
         if (text.Length == 0) throw ValidationException.For("message", "Message is required.");
         if (text.Length > 8000) throw ValidationException.For("message", "Message must be at most 8000 characters.");
 
-        // one turn at a time per conversation: session applock held on a dedicated connection for the whole turn
+        // one turn at a time per conversation: session applock held on a dedicated connection for the whole turn.
+        // A short wait (not 0) lets a turn that is just finishing or being cancelled (user pressed Stop and asks again
+        // right away) release the lock; a turn that is really still running still gets 409 after the wait.
         await using var lockConn = await _db.OpenAsync(ct);
         var got = await lockConn.ExecuteScalarAsync<int>(new CommandDefinition(
-            "DECLARE @r INT; EXEC @r = sp_getapplock @Resource=@res, @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=0; SELECT @r;",
-            new { res = $"ai:conversation:{conversationId}" }, cancellationToken: ct));
+            "DECLARE @r INT; EXEC @r = sp_getapplock @Resource=@res, @LockMode='Exclusive', @LockOwner='Session', @LockTimeout=@wait; SELECT @r;",
+            new { res = $"ai:conversation:{conversationId}", wait = TurnLockWaitMs }, cancellationToken: ct));
         if (got < 0) throw new ConflictException("The agent is still answering the previous message of this conversation.");
         try
         {
@@ -402,6 +407,15 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
                 break;
             }
         }
+        catch (Exception) when (ct.IsCancellationRequested)
+        {
+            // client disconnected / request aborted (first, whatever the exception: an aborted SQL command or HTTP call surfaces as
+            // SqlException / AiProviderException / IOException, not only OperationCanceledException): the turn is dropped from the model context so the history stays valid
+            await AbortTurnAsync(c, conversationId, turnId, AgentOutcomes.Cancelled,
+                "Câu hỏi đã bị hủy trước khi có câu trả lời. / The request was cancelled before an answer was produced.", usage, cost, lastModel, calls);
+            _log.LogInformation("AI turn {TurnId} of conversation {ConversationId} cancelled after {Calls} model call(s)", turnId, conversationId, calls);
+            throw;
+        }
         catch (Exception ex) when (ex is AiNotConfiguredException or AiProviderException)
         {
             await AbortTurnAsync(c, conversationId, turnId, AgentOutcomes.Error, ex.Message, usage, cost, lastModel, calls);
@@ -409,14 +423,6 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
             throw ex is AiNotConfiguredException
                 ? new BusinessRuleException("ai_not_configured", ex.Message)
                 : new BusinessRuleException("ai_provider_error", "The AI provider failed: " + ex.Message);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // client disconnected / request aborted: the turn is dropped from the model context so the history stays valid
-            await AbortTurnAsync(c, conversationId, turnId, AgentOutcomes.Cancelled,
-                "Câu hỏi đã bị hủy trước khi có câu trả lời. / The request was cancelled before an answer was produced.", usage, cost, lastModel, calls);
-            _log.LogInformation("AI turn {TurnId} of conversation {ConversationId} cancelled after {Calls} model call(s)", turnId, conversationId, calls);
-            throw;
         }
         catch (Exception ex)
         {
@@ -664,7 +670,7 @@ OUTPUT INSERTED.Id VALUES (@ConversationId, @assistantMessageId, @turnId, @ToolU
         catch (ForbiddenException ex) { result = AgentToolResult.Error("Permission denied: " + ex.Message); }
         catch (NotFoundException ex) { result = AgentToolResult.Error(ex.Message + " (it does not exist or is outside the user's data scope)"); }
         catch (AppException ex) { result = AgentToolResult.Error(ex.Message); }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested)
         {
             _log.LogError(ex, "AI tool {Tool} failed in conversation {ConversationId}", use.Name, conv.Id);
             result = AgentToolResult.Error("The tool failed with an internal error.");
