@@ -1,6 +1,6 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  BarChart3, Bell, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
+  BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
   Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb,
 } from 'lucide-react';
@@ -103,6 +103,7 @@ export const menu: MenuGroup[] = [
       { key: 'users', label: 'users', to: '/system/users', icon: Users, perm: P.UsersView },
       { key: 'roles', label: 'roles', to: '/system/roles', icon: ShieldCheck, perm: P.RolesManage },
       { key: 'departments', label: 'departments', to: '/system/departments', icon: Network, perm: P.UsersView },
+      { key: 'holidays', label: 'holidays', to: '/system/holidays', icon: CalendarDays, perm: P.SettingsManage },
       { key: 'skills', label: 'skills', to: '/system/skills', icon: Award, perm: P.UsersView },
       { key: 'audit', label: 'auditLogs', to: '/system/audit-logs', icon: ScrollText, perm: P.AuditView },
       { key: 'apps', label: 'integrationApps', to: '/integration/applications', icon: KeyRound, perm: P.IntegrationManage },

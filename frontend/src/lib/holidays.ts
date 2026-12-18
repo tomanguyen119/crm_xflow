@@ -1,0 +1,38 @@
+import { ApiError } from './api';
+
+export interface Holiday { id: number; date: string; name: string; createdAt?: string; updatedAt?: string | null; rowVersion?: string | null }
+export interface HolidayForm { date: string; name: string }
+
+/** yyyy-MM-dd of a holiday (the API sends a DATE as `yyyy-MM-ddT00:00:00`). */
+export const holidayDay = (h: Pick<Holiday, 'date'>): string => (h.date ?? '').slice(0, 10);
+
+/** Day of week 0 (Sunday) … 6 of a yyyy-MM-dd date, independent of the browser time zone. */
+export function weekday(day: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDay();
+}
+
+export const holidayYear = (day: string): number | null => (/^\d{4}-/.test(day) ? Number(day.slice(0, 4)) : null);
+
+export type HolidayErrorKey = 'holidays.dateRequired' | 'holidays.dateRange' | 'holidays.duplicate' | 'holidays.nameRequired' | 'holidays.nameTooLong';
+
+/** Same rules as the API: date between 2000 and 2100, name 1–200 characters, one holiday per date. Returns i18n keys per field. */
+export function validateHoliday(v: HolidayForm, existing: readonly Holiday[], editingId?: number | null): Partial<Record<keyof HolidayForm, HolidayErrorKey>> {
+  const out: Partial<Record<keyof HolidayForm, HolidayErrorKey>> = {};
+  const year = holidayYear(v.date);
+  if (!v.date) out.date = 'holidays.dateRequired';
+  else if (year === null || year < 2000 || year > 2100) out.date = 'holidays.dateRange';
+  else if (existing.some((h) => holidayDay(h) === v.date && h.id !== editingId)) out.date = 'holidays.duplicate';
+  const name = v.name.trim();
+  if (!name) out.name = 'holidays.nameRequired';
+  else if (name.length > 200) out.name = 'holidays.nameTooLong';
+  return out;
+}
+
+/** 409 from POST/PUT when another holiday already uses the date (as opposed to a stale rowVersion). */
+export function isDuplicateDateError(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && /already a holiday|đã là ngày nghỉ/i.test(err.problem?.title ?? '');
+}
+
+export const sortHolidays = (rows: readonly Holiday[]): Holiday[] => [...rows].sort((a, b) => holidayDay(a).localeCompare(holidayDay(b)));
