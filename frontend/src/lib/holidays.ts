@@ -38,6 +38,12 @@ export function isDuplicateDateError(err: unknown): boolean {
 export const sortHolidays = (rows: readonly Holiday[]): Holiday[] => [...rows].sort((a, b) => holidayDay(a).localeCompare(holidayDay(b)));
 
 /** `ticketsRecalculated` of a POST/PUT/DELETE response (open business-hours tickets whose SLA deadlines were recomputed), or null when absent. */
+/** Project managers told that the new holiday falls inside open tasks (POST/PUT response). */
+export function projectsNotified(response: unknown): number {
+  const n = response && typeof response === 'object' ? (response as { projectsNotified?: unknown }).projectsNotified : undefined;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export function ticketsRecalculated(response: unknown): number | null {
   if (!response || typeof response !== 'object') return null;
   const n = (response as { ticketsRecalculated?: unknown }).ticketsRecalculated;

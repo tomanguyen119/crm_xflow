@@ -6,9 +6,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **644 / 644 pass**, 0 skip, ~70 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **649 / 649 pass**, 0 skip, ~70 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **159 / 159 pass** (27 file) |
+| Frontend unit | Vitest | **161 / 161 pass** (27 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
@@ -45,6 +45,10 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 
 | Lỗi | Phát hiện bởi | Sửa |
 |---|---|---|
+| Người đề nghị hoàn tiền tự từ chối được đề nghị của mình (ghi nhận như một quyết định duyệt) | Rà soát sau khi gộp hoàn tiền | Từ chối bởi chính người đề nghị → 403 `separation_of_duties`; thêm rút yêu cầu `cancel` (trạng thái `CANCELLED`, chỉ người đề nghị); nút trên giao diện; test `Requester_cannot_reject_but_can_cancel...`, `Refunds.test.tsx`, kiểm tra trên trình duyệt |
+| Tự xác nhận thanh toán / tự duyệt báo giá, hợp đồng trả mã chung `forbidden` → giao diện không giải thích được lý do | Rà soát sau khi gộp hoàn tiền | Mã `separation_of_duties` thống nhất; test `Confirming_your_own_payment_is_refused...` |
+| API instance khác dùng lịch nghỉ cũ tới 5 phút sau khi đổi ngày nghỉ | Rà soát SLA | Kiểm tra phiên bản `core.HolidayChanges` mỗi 15 giây; test `HolidayCalendarSyncTests` |
+| Ngày nghỉ mới rơi vào công việc dự án đang mở mà quản lý dự án không được biết | Rà soát SLA | Thông báo `PROJECT_SCHEDULE_HOLIDAY` cho quản lý dự án đang chạy (không dời ngày); số dự án được báo hiện trong toast; test `A_new_holiday_inside_open_tasks...` |
 | Nhãn của ô nhập không gắn với ô (htmlFor không được truyền) → trình đọc màn hình và `getByLabel` không tìm thấy ô; lỗi/gợi ý không gắn với ô | Kiểm thử luồng hoàn tiền trên trình duyệt | `Field` tự gắn nhãn (`aria-labelledby`), lỗi/gợi ý (`aria-describedby`), `aria-invalid` cho ô duy nhất bên trong; test `form.test.tsx` |
 | Loại thông báo mất điều kiện triển khai ở giao diện khác backend (`DEPLOYMENT_CONDITION_LOST` vs `CONTRACT_/PROJECT_DEPLOYMENT_CONDITION_LOST`) | Đối chiếu hợp đồng API khi gộp | Giao diện dùng đúng 3 loại của backend; dịch mã `payment_not_refundable` |
 | Outbox dispatcher / workflow / chiến dịch / đồng bộ website lỗi "You can only specify the READPAST lock in the READ COMMITTED…" khi kết nối lấy từ pool vẫn giữ mức cô lập SERIALIZABLE của giao dịch trước (tạo dự án từ hợp đồng) | Test hoàn tiền (khôi phục điều kiện triển khai) | Bốn truy vấn nhận việc `READPAST` đặt `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` trước khi khoá |

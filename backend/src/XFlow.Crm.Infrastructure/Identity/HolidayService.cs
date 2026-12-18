@@ -24,23 +24,30 @@ public sealed class HolidayDto
     public int TicketsRecalculated { get; set; }
     /// <summary>True when too many tickets were affected (or an earlier change is still applying): deadlines are moved shortly by the background worker.</summary>
     public bool SlaRecalculationDeferred { get; set; }
+    /// <summary>Active projects with open tasks spanning the new holiday whose manager was notified (dates are not moved).</summary>
+    public int ProjectsNotified { get; set; }
 }
 
 public sealed record HolidayRequest(DateTime? Date, string? Name, string? RowVersion);
 
 /// <summary>
-/// Cached view of core.PublicHolidays used by the SLA clock and the project calendar. Loaded on first use, reloaded after every
-/// change made through <see cref="HolidayService"/> and at most every 5 minutes otherwise (other API instances pick up changes).
+/// Cached view of core.PublicHolidays used by the SLA clock and the project calendar. Loaded on first use and reloaded after every
+/// change made through <see cref="HolidayService"/> on this instance. Other API instances see a change within
+/// <see cref="CheckIntervalMs"/>: every change writes a row to core.HolidayChanges, so a cheap check of its latest id tells whether the
+/// list must be reloaded. A full reload also runs every 5 minutes, which covers rows edited directly in the database.
 /// </summary>
 public sealed class HolidayCalendar : IHolidayCalendar
 {
-    private static readonly long TtlMs = (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
+    private static readonly long FullReloadMs = (long)TimeSpan.FromMinutes(5).TotalMilliseconds;
     private readonly IDbConnectionFactory _db;
     private readonly ILogger<HolidayCalendar> _log;
     private volatile Snapshot? _snapshot;
     private int _refreshing;
 
-    private sealed record Snapshot(HashSet<DateOnly> Dates, long LoadedAtMs);
+    /// <summary>How often the change log is checked (default 15 s).</summary>
+    public long CheckIntervalMs { get; set; } = (long)TimeSpan.FromSeconds(15).TotalMilliseconds;
+
+    private sealed record Snapshot(HashSet<DateOnly> Dates, long Version, long LoadedAtMs, long CheckedAtMs);
 
     public HolidayCalendar(IDbConnectionFactory db, ILogger<HolidayCalendar> log) { _db = db; _log = log; }
 
@@ -49,10 +56,10 @@ public sealed class HolidayCalendar : IHolidayCalendar
         var s = _snapshot;
         // first use: load synchronously (callers are synchronous calculators); later: serve the snapshot, refresh in the background
         if (s is null) s = LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
-        else if (Environment.TickCount64 - s.LoadedAtMs > TtlMs && Interlocked.CompareExchange(ref _refreshing, 1, 0) == 0)
+        else if (Environment.TickCount64 - s.CheckedAtMs >= CheckIntervalMs && Interlocked.CompareExchange(ref _refreshing, 1, 0) == 0)
             _ = Task.Run(async () =>
             {
-                try { await LoadAsync(CancellationToken.None); }
+                try { await RefreshAsync(CancellationToken.None); }
                 catch (Exception ex) { _log.LogWarning(ex, "Public holiday calendar refresh failed; keeping the previous list"); }
                 finally { Volatile.Write(ref _refreshing, 0); }
             });
@@ -61,11 +68,32 @@ public sealed class HolidayCalendar : IHolidayCalendar
 
     public async Task ReloadAsync(CancellationToken ct) => await LoadAsync(ct);
 
+    /// <summary>Reloads when the change log moved on (or the list is older than 5 minutes); otherwise only records the check.</summary>
+    public async Task RefreshAsync(CancellationToken ct)
+    {
+        var s = _snapshot;
+        var now = Environment.TickCount64;
+        if (s is null || now - s.LoadedAtMs >= FullReloadMs) { await LoadAsync(ct); return; }
+        await using var conn = await _db.OpenAsync(ct);
+        var version = await conn.ExecuteScalarAsync<long>(new CommandDefinition(VersionSql, cancellationToken: ct));
+        if (version != s.Version)
+        {
+            _log.LogInformation("Public holiday calendar changed (version {Old} -> {New}); reloading", s.Version, version);
+            await LoadAsync(ct);
+        }
+        else _snapshot = s with { CheckedAtMs = now };
+    }
+
+    private const string VersionSql = "SELECT ISNULL(MAX(Id), 0) FROM core.HolidayChanges";
+
     private async Task<Snapshot> LoadAsync(CancellationToken ct)
     {
         await using var conn = await _db.OpenAsync(ct);
+        // version first: a change committed between the two reads makes the next check reload again, never miss it
+        var version = await conn.ExecuteScalarAsync<long>(new CommandDefinition(VersionSql, cancellationToken: ct));
         var dates = await conn.QueryAsync<DateTime>(new CommandDefinition("SELECT HolidayDate FROM core.PublicHolidays", cancellationToken: ct));
-        var snapshot = new Snapshot(dates.Select(DateOnly.FromDateTime).ToHashSet(), Environment.TickCount64);
+        var now = Environment.TickCount64;
+        var snapshot = new Snapshot(dates.Select(DateOnly.FromDateTime).ToHashSet(), version, now, now);
         _snapshot = snapshot;
         return snapshot;
     }
@@ -95,10 +123,10 @@ public sealed class HolidayService
             transaction: tx, cancellationToken: ct));
 
     /// <summary>Records the calendar version and moves open SLA deadlines (no-op when the date did not change).</summary>
-    private async Task<SlaRecalculationOutcome> OnDatesChangedAsync(IDbConnection conn, IDbTransaction tx, long holidayId, string changeType,
-        DateTime? added, DateTime? removed, CancellationToken ct)
+    private async Task<(SlaRecalculationOutcome Sla, int ProjectsNotified)> OnDatesChangedAsync(IDbConnection conn, IDbTransaction tx, long holidayId,
+        string changeType, DateTime? added, DateTime? removed, string name, CancellationToken ct)
     {
-        if (added == removed) return new SlaRecalculationOutcome(0, false);
+        if (added == removed) return (new SlaRecalculationOutcome(0, false), 0);
         var after = (await conn.QueryAsync<DateTime>(new CommandDefinition("SELECT HolidayDate FROM core.PublicHolidays ORDER BY HolidayDate",
             transaction: tx, cancellationToken: ct))).Select(d => DateOnly.FromDateTime(d)).ToList();
         var changeId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
@@ -106,16 +134,21 @@ INSERT INTO core.HolidayChanges (HolidayId, ChangeType, AddedDate, RemovedDate, 
 OUTPUT INSERTED.Id VALUES (@holidayId, @changeType, @added, @removed, @json, @now, @me)",
             new { holidayId, changeType, added, removed, json = JsonSerializer.Serialize(after.Select(d => d.ToString("yyyy-MM-dd"))), now = _clock.UtcNow, me = _user.UserId },
             tx, cancellationToken: ct));
+        var projects = 0;
+        if (added is not null && DateOnly.FromDateTime(added.Value) >= DateOnly.FromDateTime(VietnamTime.Today(_clock.UtcNow))
+            && _services.GetService<IProjectHolidayNotifier>() is { } notifier)
+            projects = await notifier.OnHolidayAddedAsync(conn, tx, DateOnly.FromDateTime(added.Value), name, ct);
         var recalculator = _services.GetService<ISlaHolidayRecalculator>();
-        if (recalculator is null) return new SlaRecalculationOutcome(0, false);
-        return await recalculator.OnHolidayChangedAsync(conn, tx, new HolidayCalendarChange(changeId,
-            added is null ? null : DateOnly.FromDateTime(added.Value), removed is null ? null : DateOnly.FromDateTime(removed.Value), after), ct);
+        if (recalculator is null) return (new SlaRecalculationOutcome(0, false), projects);
+        return (await recalculator.OnHolidayChangedAsync(conn, tx, new HolidayCalendarChange(changeId,
+            added is null ? null : DateOnly.FromDateTime(added.Value), removed is null ? null : DateOnly.FromDateTime(removed.Value), after), ct), projects);
     }
 
-    private static HolidayDto With(HolidayDto dto, SlaRecalculationOutcome o)
+    private static HolidayDto With(HolidayDto dto, (SlaRecalculationOutcome Sla, int ProjectsNotified) o)
     {
-        dto.TicketsRecalculated = o.TicketsRecalculated;
-        dto.SlaRecalculationDeferred = o.Deferred;
+        dto.TicketsRecalculated = o.Sla.TicketsRecalculated;
+        dto.SlaRecalculationDeferred = o.Sla.Deferred;
+        dto.ProjectsNotified = o.ProjectsNotified;
         return dto;
     }
 
@@ -183,7 +216,7 @@ OUTPUT INSERTED.Id VALUES (@holidayId, @changeType, @added, @removed, @json, @no
             "INSERT INTO core.PublicHolidays (HolidayDate, Name, CreatedAt, CreatedBy) OUTPUT INSERTED.Id VALUES (@date, @name, @now, @me)",
             new { date, name, now = _clock.UtcNow, me = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "holiday.created", "HOLIDAY", id, null, new { date = date.ToString("yyyy-MM-dd"), name }, ct);
-        var outcome = await OnDatesChangedAsync(conn, tx, id, "CREATED", date, null, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "CREATED", date, null, name, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
@@ -205,7 +238,7 @@ OUTPUT INSERTED.Id VALUES (@holidayId, @changeType, @added, @removed, @json, @no
         if (n == 0) throw new ConflictException("Dữ liệu đã bị thay đổi bởi người khác / The record was modified by someone else.");
         await _audit.WriteAsync(conn, tx, "holiday.updated", "HOLIDAY", id, new { date = old.Date.ToString("yyyy-MM-dd"), old.Name },
             new { date = date.ToString("yyyy-MM-dd"), name }, ct);
-        var outcome = await OnDatesChangedAsync(conn, tx, id, "UPDATED", date, old.Date.Date, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "UPDATED", date, old.Date.Date, name, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
@@ -221,7 +254,7 @@ OUTPUT INSERTED.Id VALUES (@holidayId, @changeType, @added, @removed, @json, @no
         var old = await GetAsync(conn, tx, id, ct);
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM core.PublicHolidays WHERE Id=@id", new { id }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "holiday.deleted", "HOLIDAY", id, new { date = old.Date.ToString("yyyy-MM-dd"), old.Name }, null, ct);
-        var outcome = await OnDatesChangedAsync(conn, tx, id, "DELETED", null, old.Date.Date, ct);
+        var outcome = await OnDatesChangedAsync(conn, tx, id, "DELETED", null, old.Date.Date, old.Name, ct);
         await tx.CommitAsync(ct);
         await _calendar.ReloadAsync(ct);
         return With(old, outcome);

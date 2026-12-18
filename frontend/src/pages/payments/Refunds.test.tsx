@@ -153,6 +153,22 @@ describe('RefundsPage', () => {
     expect(post).toHaveBeenLastCalledWith('payments/refunds/31/reject', { note: 'Sai số tiền' });
   });
 
+  it('the requester can withdraw (not reject) their own request; others cannot withdraw it', async () => {
+    get.mockResolvedValue({ items: [refund({ id: 41 }), refund({ id: 42, requestedBy: 7, requestedByName: 'Kế toán A' })], total: 2, page: 1, pageSize: 20 });
+    post.mockResolvedValue(undefined);
+    await render(<RefundsPage />, '/payments/refunds', '/payments/refunds');
+    await waitFor(() => body().textContent!.includes('Kế toán A'));
+    const rows = [...body().querySelectorAll('tbody tr')];
+    const texts = (tr: Element) => [...tr.querySelectorAll('button')].map((b) => b.textContent);
+    expect(texts(rows[0])).toEqual(['Duyệt', 'Từ chối']);
+    expect(texts(rows[1])).toEqual(['Rút yêu cầu', 'Duyệt']);
+    await click([...rows[1].querySelectorAll('button')].find((b) => b.textContent === 'Rút yêu cầu'));
+    await waitFor(() => !!dialog());
+    await click([...dialog()!.querySelectorAll('button')].find((b) => b.textContent === 'Rút yêu cầu'));
+    await waitFor(() => post.mock.calls.length === 1);
+    expect(post).toHaveBeenCalledWith('payments/refunds/42/cancel', { note: null });
+  });
+
   it('reads the contract and ALL status from the URL and hides decisions without payments.confirm', async () => {
     perms.delete('payments.confirm');
     get.mockImplementation(async (p: string) => (p === 'contracts/3' ? { id: 3, code: 'HD-3', title: 'HĐ' } : { items: [refund()], total: 1, page: 1, pageSize: 20 }));

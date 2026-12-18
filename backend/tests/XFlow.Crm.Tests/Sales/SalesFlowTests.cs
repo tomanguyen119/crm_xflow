@@ -143,7 +143,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         var p2 = await PostAsync(accountant, "/api/v1/payments", new { contractId = cid, paymentScheduleId = s2, amount = 100_000_000m, paidAt = DateTime.UtcNow }, HttpStatusCode.Created);
         var p2Id = p2.GetProperty("id").GetInt64();
         var sod = await PostAsync(accountant, $"/api/v1/payments/{p2Id}/confirm", null, HttpStatusCode.Forbidden);
-        sod.GetProperty("code").GetString().Should().Be("forbidden");
+        sod.GetProperty("code").GetString().Should().Be("separation_of_duties");
         await PostAsync(accountant2, $"/api/v1/payments/{p2Id}/confirm");
         var afterPartial = await GetAsync(accountant, $"/api/v1/contracts/{cid}");
         afterPartial.GetProperty("paymentSchedules")[1].GetProperty("status").GetString().Should().Be("PARTIAL");
@@ -195,7 +195,7 @@ public class SalesFlowTests : IClassFixture<CrmApiFactory>
         var qid = q.GetProperty("id").GetInt64();
         await PostAsync(manager, $"/api/v1/quotations/{qid}/submit");
         var res = await PostAsync(manager, $"/api/v1/quotations/{qid}/approve", new { note = "tự duyệt" }, HttpStatusCode.Forbidden);
-        res.GetProperty("code").GetString().Should().Be("forbidden");
+        res.GetProperty("code").GetString().Should().Be("separation_of_duties");
         await PostAsync(manager, $"/api/v1/quotations/{qid}/reject", new { note = "tự từ chối" }, HttpStatusCode.Forbidden);
         await PostAsync(manager2, $"/api/v1/quotations/{qid}/reject", new { }, HttpStatusCode.BadRequest); // note required
         await PostAsync(manager2, $"/api/v1/quotations/{qid}/approve", new { note = "OK" });

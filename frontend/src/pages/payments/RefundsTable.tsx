@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, X } from 'lucide-react';
+import { Check, Undo2, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -26,7 +26,7 @@ interface Props {
   empty?: ReactNode;
 }
 
-/** Refund rows with approve / reject (payments.confirm; the requester cannot approve — separation of duties). */
+/** Refund rows with approve / reject (payments.confirm; the requester cannot decide — separation of duties) and withdraw (the requester). */
 export function RefundsTable({ rows, loading, fetching, error, onRetry, showPayment, empty }: Props) {
   const { t } = useTranslation();
   const label = useEnumLabel();
@@ -42,7 +42,13 @@ export function RefundsTable({ rows, loading, fetching, error, onRetry, showPaym
     fn: ({ id, note }: { id: number; note: string }) => api.post(`payments/refunds/${id}/reject`, { note }),
     invalidate: inv, success: t('refunds.rejected'), onSuccess: () => setRejecting(null),
   });
+  const [withdrawing, setWithdrawing] = useState<Refund | null>(null);
+  const withdraw = useApiMutation({
+    fn: ({ id, note }: { id: number; note: string }) => api.post(`payments/refunds/${id}/cancel`, { note: note || null }),
+    invalidate: inv, success: t('refunds.withdrawn'), onSuccess: () => setWithdrawing(null),
+  });
   const mayDecide = can(P.PaymentsConfirm);
+  const mayWithdraw = (r: Refund) => isOwnRefund(r, user?.id) && can(P.PaymentsRecord);
   const summary = (r: Refund | null) => r && (
     <p className="mb-3 text-sm text-slate-600">
       {t('refunds.decisionSummary', { payment: r.paymentCode ?? `#${r.paymentId}`, amount: formatMoney(r.amount), method: label('refundMethod', r.method) })}
@@ -68,14 +74,15 @@ export function RefundsTable({ rows, loading, fetching, error, onRetry, showPaym
         {r.decisionNote && <span className="max-w-xs text-xs text-slate-500" title={r.decisionNote}>{r.decisionNote}</span>}
       </div>
     ) },
-    { key: 'actions', header: '', align: 'right', render: (r) => r.status === 'PENDING_APPROVAL' && mayDecide && (
+    { key: 'actions', header: '', align: 'right', render: (r) => r.status === 'PENDING_APPROVAL' && (mayDecide || mayWithdraw(r)) && (
       <div className="flex justify-end gap-1">
-        {canApproveRefund(r, user?.id) ? <Button size="sm" variant="accent" icon={<Check className="h-4 w-4" />} onClick={() => setApproving(r)}>{t('refunds.approve')}</Button> : (
+        {mayWithdraw(r) && <Button size="sm" variant="secondary" icon={<Undo2 className="h-4 w-4" />} onClick={() => setWithdrawing(r)}>{t('refunds.withdraw')}</Button>}
+        {mayDecide && (canApproveRefund(r, user?.id) ? <Button size="sm" variant="accent" icon={<Check className="h-4 w-4" />} onClick={() => setApproving(r)}>{t('refunds.approve')}</Button> : (
           <span title={isOwnRefund(r, user?.id) ? t('refunds.ownRefundHint') : undefined} data-testid="approve-own-disabled">
             <Button size="sm" variant="accent" disabled icon={<Check className="h-4 w-4" />}>{t('refunds.approve')}</Button>
           </span>
-        )}
-        <Button size="sm" variant="secondary" icon={<X className="h-4 w-4" />} onClick={() => setRejecting(r)}>{t('refunds.reject')}</Button>
+        ))}
+        {mayDecide && !isOwnRefund(r, user?.id) && <Button size="sm" variant="secondary" icon={<X className="h-4 w-4" />} onClick={() => setRejecting(r)}>{t('refunds.reject')}</Button>}
       </div>
     ) },
   ];
@@ -86,6 +93,8 @@ export function RefundsTable({ rows, loading, fetching, error, onRetry, showPaym
         confirmLabel={t('refunds.approve')} onSubmit={(note) => approving && approve.mutate({ id: approving.id, note })}>{summary(approving)}</PromptDialog>
       <PromptDialog open={!!rejecting} onClose={() => setRejecting(null)} required danger loading={reject.isPending} title={t('refunds.rejectTitle')} label={t('refunds.rejectNote')}
         confirmLabel={t('refunds.reject')} onSubmit={(note) => rejecting && reject.mutate({ id: rejecting.id, note })}>{summary(rejecting)}</PromptDialog>
+      <PromptDialog open={!!withdrawing} onClose={() => setWithdrawing(null)} danger loading={withdraw.isPending} title={t('refunds.withdrawTitle')} label={t('refunds.withdrawNote')}
+        confirmLabel={t('refunds.withdraw')} onSubmit={(note) => withdrawing && withdraw.mutate({ id: withdrawing.id, note })}>{summary(withdrawing)}</PromptDialog>
     </>
   );
 }

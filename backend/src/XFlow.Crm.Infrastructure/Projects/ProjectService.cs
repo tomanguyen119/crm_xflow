@@ -18,7 +18,7 @@ namespace XFlow.Crm.Infrastructure.Projects;
 /// baseline, members, staffing suggestions, comments, customer approvals and the customer data center.
 /// Customer-portal callers (ICurrentUser.CustomerId set) only ever see customer-visible, non-internal data of their own company.
 /// </summary>
-public sealed class ProjectService
+public sealed class ProjectService : IProjectHolidayNotifier
 {
     private readonly IDbConnectionFactory _db;
     private readonly ICurrentUser _user;
@@ -303,6 +303,37 @@ WHERE p.ContractId=@contractId AND p.IsDeleted=0 AND p.ProjectManagerId IS NOT N
             await n.NotifyAsync(c, tx, p.PmId, type, title, body, $"/projects/{p.Id}", "PROJECT", p.Id, ct);
         }
         await tx.CommitAsync(ct);
+        return projects.Count;
+    }
+
+    /// <summary>
+    /// A new public holiday falls inside open tasks (not DONE / CANCELLED) of an active project (not COMPLETED / CANCELLED): its
+    /// manager gets one notification listing up to 5 tasks. Task dates are not moved — they are commitments made by people.
+    /// Runs inside the holiday transaction, so the notification exists exactly when the holiday does.
+    /// </summary>
+    public async Task<int> OnHolidayAddedAsync(IDbConnection conn, IDbTransaction tx, DateOnly date, string holidayName, CancellationToken ct = default)
+    {
+        if (Notifier is not { } n) return 0;
+        var day = date.ToDateTime(TimeOnly.MinValue);
+        var rows = (await conn.QueryAsync<(long ProjectId, string Code, long PmId, long TaskId, string Title)>(new CommandDefinition(@"
+SELECT p.Id, p.Code, p.ProjectManagerId, t.Id, t.Title
+FROM prj.Projects p JOIN prj.ProjectTasks t ON t.ProjectId = p.Id
+WHERE p.IsDeleted = 0 AND p.ProjectManagerId IS NOT NULL AND p.Status NOT IN ('COMPLETED','CANCELLED')
+  AND t.IsDeleted = 0 AND t.Status NOT IN ('DONE','CANCELLED')
+  AND ISNULL(t.StartDate, t.DueDate) <= @day AND t.DueDate >= @day
+ORDER BY p.Id, t.DueDate, t.Id", new { day }, tx, cancellationToken: ct))).ToList();
+        var projects = rows.GroupBy(r => (r.ProjectId, r.Code, r.PmId)).ToList();
+        foreach (var g in projects)
+        {
+            var tasks = g.ToList();
+            var list = string.Join("; ", tasks.Take(5).Select(t => t.Title)) + (tasks.Count > 5 ? $" và {tasks.Count - 5} công việc khác" : "");
+            await n.NotifyAsync(conn, tx, g.Key.PmId, "PROJECT_SCHEDULE_HOLIDAY",
+                $"Dự án {g.Key.Code}: ngày nghỉ mới {date:dd/MM/yyyy} ({holidayName}) rơi vào {tasks.Count} công việc đang mở",
+                $"Ngày bắt đầu/kết thúc của công việc không tự dời. Hãy xem lại kế hoạch nếu cần: {list}.",
+                $"/projects/{g.Key.ProjectId}?tab=gantt", "PROJECT", g.Key.ProjectId, ct);
+        }
+        if (projects.Count > 0)
+            _log.LogInformation("Holiday {Date} falls inside open tasks of {Projects} projects; managers notified", date, projects.Count);
         return projects.Count;
     }
 

@@ -47,6 +47,7 @@ public interface IPaymentRefundService
     Task<PaymentRefundDto> RequestAsync(long paymentId, RequestRefundRequest r, CancellationToken ct = default);
     Task<PaymentRefundDto> ApproveAsync(long refundId, string? note, CancellationToken ct = default);
     Task<PaymentRefundDto> RejectAsync(long refundId, string? note, CancellationToken ct = default);
+    Task<PaymentRefundDto> CancelAsync(long refundId, string? note, CancellationToken ct = default);
     Task<PagedResult<PaymentRefundDto>> ListAsync(RefundQuery q, PageRequest page, CancellationToken ct = default);
     Task<PaymentRefundDto> GetAsync(long refundId, CancellationToken ct = default);
 }
@@ -298,6 +299,9 @@ UPDATE sales.PaymentRefunds SET Status='CONFIRMED', DecidedBy=@userId, DecidedAt
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var (contract, payment, refund) = await LockForDecisionAsync(conn, tx, refundId, ct);
+        if (_user.UserId is null || refund.RequestedBy == _user.UserId)
+            throw new ForbiddenException("separation_of_duties",
+                "Separation of duties: a refund must be rejected by someone other than the person who requested it; the requester can cancel it instead.");
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.PaymentRefunds SET Status='REJECTED', DecidedBy=@userId, DecidedAt=@now, DecisionNote=@note WHERE Id=@refundId",
             new { refundId, userId = _user.UserId, now = _clock.UtcNow, note = note!.Trim() }, tx, cancellationToken: ct));
@@ -308,6 +312,28 @@ UPDATE sales.PaymentRefunds SET Status='REJECTED', DecidedBy=@userId, DecidedAt=
             await PayloadAsync(conn, tx, dto, contract, payment, null, ct)), ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Refund {RefundId} on payment {PaymentId} rejected by {UserId}", refundId, payment.Id, _user.UserId);
+        return dto;
+    }
+
+    /// <summary>The requester withdraws their own pending request. No money moves, so nothing else changes.</summary>
+    public async Task<PaymentRefundDto> CancelAsync(long refundId, string? note, CancellationToken ct = default)
+    {
+        new Validator().Max("note", note, 1000).ThrowIfInvalid();
+        await using var conn = await _db.OpenAsync(ct);
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        // the requester must still see the refund within their scope
+        await LoadAsync(conn, tx, refundId, true, ct);
+        var (_, payment, refund) = await LockForDecisionAsync(conn, tx, refundId, ct);
+        if (_user.UserId is null || refund.RequestedBy != _user.UserId)
+            throw new ForbiddenException("refund_cancel_not_requester", "Only the person who requested a refund can cancel it.");
+        await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE sales.PaymentRefunds SET Status='CANCELLED', DecidedBy=@userId, DecidedAt=@now, DecisionNote=@note WHERE Id=@refundId",
+            new { refundId, userId = _user.UserId, now = _clock.UtcNow, note = string.IsNullOrWhiteSpace(note) ? null : note.Trim() }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "PAYMENT_REFUND_CANCELLED", SalesEntityTypes.PaymentRefund, refundId, new { refund.Status },
+            new { Status = RefundStatuses.Cancelled, note }, ct);
+        var dto = await LoadAsync(conn, tx, refundId, false, ct);
+        await tx.CommitAsync(ct);
+        _log.LogInformation("Refund {RefundId} on payment {PaymentId} cancelled by its requester {UserId}", refundId, payment.Id, _user.UserId);
         return dto;
     }
 

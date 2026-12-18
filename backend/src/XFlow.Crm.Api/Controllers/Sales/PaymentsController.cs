@@ -61,6 +61,11 @@ public sealed class PaymentsController : ControllerBase
     public Task<PaymentRefundDto> RejectRefund(long refundId, [FromBody] RefundDecisionRequest body, CancellationToken ct) =>
         _refunds.RejectAsync(refundId, body.Note, ct);
 
+    /// <summary>The requester withdraws their own pending refund request.</summary>
+    [HttpPost("refunds/{refundId:long}/cancel"), HasPermission(Permissions.PaymentsRecord)]
+    public Task<PaymentRefundDto> CancelRefund(long refundId, [FromBody] RefundDecisionRequest? body, CancellationToken ct) =>
+        _refunds.CancelAsync(refundId, body?.Note, ct);
+
     // ---- bank transfers received through the bank webhook (manual review of unmatched ones) ----
     [HttpGet("bank-transactions"), HasPermission(Permissions.PaymentsView)]
     public Task<PagedResult<BankTransactionDto>> BankTransactions([FromQuery] string? status, [FromQuery] int page = 1, [FromQuery] int pageSize = 20,

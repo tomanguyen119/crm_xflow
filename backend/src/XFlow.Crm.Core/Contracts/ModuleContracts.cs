@@ -104,6 +104,16 @@ public interface ISlaHolidayRecalculator
     Task<SlaRecalculationOutcome> OnHolidayChangedAsync(IDbConnection conn, IDbTransaction tx, HolidayCalendarChange change, CancellationToken ct = default);
 }
 
+/// <summary>
+/// Tells project managers when a new public holiday falls inside open tasks of their active projects. Task dates are commitments
+/// made by people, so they are never moved automatically; the manager decides whether to re-plan.
+/// </summary>
+public interface IProjectHolidayNotifier
+{
+    /// <summary>Returns the number of projects whose manager was notified.</summary>
+    Task<int> OnHolidayAddedAsync(IDbConnection conn, IDbTransaction tx, DateOnly date, string holidayName, CancellationToken ct = default);
+}
+
 // ---------------- Messaging (Automation/Messaging module) -------------
 // SubjectOverride (EMAIL only): replaces the template subject, rendered with the same placeholders (used by campaign A/B subjects).
 public sealed record OutboundMessage(string Channel, string Purpose, string Recipient, string TemplateCode, string Language,

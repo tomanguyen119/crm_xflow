@@ -182,6 +182,46 @@ public class PaymentRefundTests : IClassFixture<CrmApiFactory>
     }
 
     [Fact]
+    public async Task Requester_cannot_reject_but_can_cancel_their_own_request_and_others_cannot_cancel_it()
+    {
+        var s = await SetupAsync("Công ty Rút Yêu Cầu Hoàn Tiền");
+        var paymentId = await PaidAsync(s, s.Amounts[0]);
+        var refundId = (await PostAsync(s.Accountant1, $"/api/v1/payments/{paymentId}/refunds", RefundBody(s.Amounts[0]), HttpStatusCode.Created))
+            .GetProperty("id").GetInt64();
+
+        (await ReadAsync(await s.Accountant1.PostAsJsonAsync($"/api/v1/payments/refunds/{refundId}/reject", new { note = "Tự từ chối" }, Json),
+            HttpStatusCode.Forbidden)).GetProperty("code").GetString().Should().Be("separation_of_duties");
+        (await ReadAsync(await s.Accountant2.PostAsJsonAsync($"/api/v1/payments/refunds/{refundId}/cancel", new { }, Json),
+            HttpStatusCode.Forbidden)).GetProperty("code").GetString().Should().Be("refund_cancel_not_requester");
+
+        var cancelled = await PostAsync(s.Accountant1, $"/api/v1/payments/refunds/{refundId}/cancel", new { note = "Nhập nhầm số tiền" });
+        cancelled.GetProperty("status").GetString().Should().Be("CANCELLED");
+        cancelled.GetProperty("decisionNote").GetString().Should().Be("Nhập nhầm số tiền");
+        (await ReadAsync(await s.Accountant2.PostAsJsonAsync($"/api/v1/payments/refunds/{refundId}/approve", new { }, Json), HttpStatusCode.UnprocessableEntity))
+            .GetProperty("code").GetString().Should().Be("invalid_status_transition");
+        (await ReadAsync(await s.Accountant1.PostAsJsonAsync($"/api/v1/payments/refunds/{refundId}/cancel", new { }, Json), HttpStatusCode.UnprocessableEntity))
+            .GetProperty("code").GetString().Should().Be("invalid_status_transition");
+
+        var payment = await GetAsync(s.Accountant1, $"/api/v1/payments/{paymentId}");
+        payment.GetProperty("refundedAmount").GetDecimal().Should().Be(0);
+        (await _kit.EventCountAsync(SalesEvents.PaymentRefunded, "PAYMENT", paymentId)).Should().Be(0);
+        var list = await GetAsync(s.Accountant1, $"/api/v1/payments/refunds?status=CANCELLED&paymentId={paymentId}");
+        list.GetProperty("items").GetArrayLength().Should().Be(1);
+        // the cancelled amount is free again
+        await PostAsync(s.Accountant1, $"/api/v1/payments/{paymentId}/refunds", RefundBody(s.Amounts[0]), HttpStatusCode.Created);
+    }
+
+    [Fact]
+    public async Task Confirming_your_own_payment_is_refused_with_the_separation_of_duties_code()
+    {
+        var s = await SetupAsync("Công ty Tự Xác Nhận");
+        var p = await PostAsync(s.Accountant1, "/api/v1/payments",
+            new { contractId = s.ContractId, amount = 1000m, paidAt = DateTime.UtcNow, method = "CASH" }, HttpStatusCode.Created);
+        (await ReadAsync(await s.Accountant1.PostAsJsonAsync($"/api/v1/payments/{p.GetProperty("id").GetInt64()}/confirm", new { }, Json),
+            HttpStatusCode.Forbidden)).GetProperty("code").GetString().Should().Be("separation_of_duties");
+    }
+
+    [Fact]
     public async Task Own_scope_user_cannot_refund_or_see_payments_of_others()
     {
         var s = await SetupAsync("Công ty Phạm Vi Dữ Liệu");

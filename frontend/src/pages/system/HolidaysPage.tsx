@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { serverFieldErrors } from '@/lib/errors';
 import { formatDate } from '@/lib/format';
-import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, validateHoliday, weekday, type Holiday, type HolidayForm } from '@/lib/holidays';
+import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, projectsNotified, validateHoliday, weekday, type Holiday, type HolidayForm } from '@/lib/holidays';
 import { useApiMutation } from '@/lib/hooks';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
@@ -45,7 +45,12 @@ export default function HolidaysPage() {
       return current ? api.put<Holiday>(`settings/holidays/${current.id}`, body) : api.post<Holiday>('settings/holidays', body);
     },
     invalidate: [['holidays'], ['tickets']],
-    success: (h) => { const n = ticketsRecalculated(h); return t(holidayToastKey('saved', n), { count: n ?? 0 }); },
+    success: (h) => {
+      const n = ticketsRecalculated(h);
+      const msg = t(holidayToastKey('saved', n), { count: n ?? 0 });
+      const projects = projectsNotified(h);
+      return projects ? `${msg} ${t('holidays.projectsNotified', { count: projects })}` : msg;
+    },
     onSuccess: (h) => { setEditing(null); const y = Number(holidayDay(h).slice(0, 4)); if (y && y !== year) setYear(y); },
     onError: (e) => {
       if (isDuplicateDateError(e)) { setServerErrors({ date: t('holidays.duplicate') }); return true; }

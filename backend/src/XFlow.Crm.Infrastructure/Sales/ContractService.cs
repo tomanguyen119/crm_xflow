@@ -402,7 +402,7 @@ WHERE Id=@id AND RowVersion=@rv",
         TransitionAsync(id, ContractStatuses.PendingSignature, "CONTRACT_APPROVED", async (conn, tx, c) =>
         {
             if (_user.UserId is null || c.CreatedBy == _user.UserId || c.SubmittedBy == _user.UserId)
-                throw new ForbiddenException("Separation of duties: a contract must be approved by someone other than its creator or submitter.");
+                throw new ForbiddenException("separation_of_duties", "Separation of duties: a contract must be approved by someone other than its creator or submitter.");
             await SetStatusAsync(conn, tx, id, ContractStatuses.PendingSignature, ", ApprovedAt=SYSUTCDATETIME(), ApprovedBy=@userId", null, ct);
             if (c.OpportunityId is not null)
                 await SalesCrmSync.AdvanceOpportunityAsync(conn, tx, _events, _audit, c.OpportunityId.Value, OpportunityStages.AwaitingSignature,

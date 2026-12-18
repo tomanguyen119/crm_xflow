@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Flag, GitMerge, Lock, Pencil, Plus, Trash2, TrendingUp, UserMinus } from 'lucide-react';
 import clsx from 'clsx';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -52,6 +52,8 @@ export function ProjectGanttTab({ path }: { path: string }) {
   return <GanttChart data={q.data} />;
 }
 
+const PROJECT_TABS = ['overview', 'tasks', 'gantt', 'members', 'approvals', 'data', 'comments', 'files'] as const;
+
 export default function ProjectDetailPage() {
   const { id: idParam } = useParams();
   const id = Number(idParam);
@@ -59,7 +61,9 @@ export default function ProjectDetailPage() {
   const { can } = useAuth();
   const label = useEnumLabel();
   const qc = useQueryClient();
-  const [tab, setTab] = useState('overview');
+  const [sp] = useSearchParams();
+  // notifications link to a tab (e.g. ?tab=gantt after a holiday falls inside open tasks)
+  const [tab, setTab] = useState(() => (PROJECT_TABS as readonly string[]).includes(sp.get('tab') ?? '') ? sp.get('tab')! : 'overview');
   const q = useQuery({ queryKey: ['projects', id], queryFn: () => api.get<ProjectDetail>(`projects/${id}`) });
   const comments = useQuery({ queryKey: ['projects', id, 'comments'], queryFn: () => api.get<Comment[]>(`projects/${id}/comments`), enabled: tab === 'comments' });
   const [editing, setEditing] = useState(false);

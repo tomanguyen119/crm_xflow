@@ -326,7 +326,7 @@ WHERE Id=@paymentId", new { paymentId, userId = _user.UserId, singleSchedule }, 
         if (p.Status != PaymentStatuses.PendingConfirmation)
             throw new BusinessRuleException("invalid_status_transition", $"Only payments awaiting confirmation can be confirmed (current: {p.Status}).");
         if (_user.UserId is null || p.CreatedBy == _user.UserId)
-            throw new ForbiddenException("Separation of duties: a payment must be confirmed by someone other than the person who recorded it.");
+            throw new ForbiddenException("separation_of_duties", "Separation of duties: a payment must be confirmed by someone other than the person who recorded it.");
         var contract = await LoadContractAsync(conn, tx, p.ContractId, false, ct);
         if (!ContractWorkflow.IsPayable(contract.Status))
             throw new BusinessRuleException("contract_not_payable", $"The contract is {contract.Status}; the payment cannot be confirmed.");
@@ -347,7 +347,7 @@ WHERE Id=@paymentId", new { paymentId, userId = _user.UserId, singleSchedule }, 
         if (p.Status != PaymentStatuses.PendingConfirmation)
             throw new BusinessRuleException("invalid_status_transition", $"Only payments awaiting confirmation can be rejected (current: {p.Status}).");
         if (_user.UserId is null || p.CreatedBy == _user.UserId)
-            throw new ForbiddenException("Separation of duties: a payment must be reviewed by someone other than the person who recorded it.");
+            throw new ForbiddenException("separation_of_duties", "Separation of duties: a payment must be reviewed by someone other than the person who recorded it.");
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.Payments SET Status='REJECTED', RejectReason=@reason, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@userId WHERE Id=@id",
             new { id, reason = reason!.Trim(), userId = _user.UserId }, tx, cancellationToken: ct));

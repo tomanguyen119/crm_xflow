@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ApiError } from './api';
-import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, validateHoliday, weekday } from './holidays';
+import { holidayDay, holidayToastKey, isDuplicateDateError, sortHolidays, ticketsRecalculated, projectsNotified, validateHoliday, weekday } from './holidays';
 
 const rows = [
   { id: 2, date: '2027-09-02T00:00:00', name: 'Quốc khánh' },
@@ -33,6 +33,12 @@ describe('holidays', () => {
 });
 
 describe('SLA recalculation toast', () => {
+  it('reads projectsNotified (0 when missing or invalid)', () => {
+    expect(projectsNotified({ projectsNotified: 2 })).toBe(2);
+    expect(projectsNotified({ projectsNotified: -1 })).toBe(0);
+    expect(projectsNotified(undefined)).toBe(0);
+  });
+
   it('reads ticketsRecalculated from POST/PUT/DELETE responses', () => {
     expect(ticketsRecalculated({ id: 1, date: '2027-01-01', name: 'x', ticketsRecalculated: 4 })).toBe(4);
     expect(ticketsRecalculated({ ticketsRecalculated: 0 })).toBe(0);

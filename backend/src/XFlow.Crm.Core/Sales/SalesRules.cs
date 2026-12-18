@@ -72,8 +72,8 @@ public static class PaymentStatuses
 /// <summary>Status of a refund / reversal of a confirmed payment (CHECK CK_PaymentRefunds_Status of migration 0320).</summary>
 public static class RefundStatuses
 {
-    public const string PendingApproval = "PENDING_APPROVAL", Confirmed = "CONFIRMED", Rejected = "REJECTED";
-    public static readonly string[] All = { PendingApproval, Confirmed, Rejected };
+    public const string PendingApproval = "PENDING_APPROVAL", Confirmed = "CONFIRMED", Rejected = "REJECTED", Cancelled = "CANCELLED";
+    public static readonly string[] All = { PendingApproval, Confirmed, Rejected, Cancelled };
 }
 
 /// <summary>How the money goes back to the customer. OFFSET = netted against a later invoice (no cash moves).</summary>

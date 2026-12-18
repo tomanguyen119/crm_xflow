@@ -525,7 +525,7 @@ WHERE Id=@id AND RowVersion=@rv",
     private void EnsureNotOwnWork(QuotationDto q)
     {
         if (_user.UserId is null || q.CreatedBy == _user.UserId || q.SubmittedBy == _user.UserId)
-            throw new ForbiddenException("Separation of duties: a quotation must be approved by someone other than its creator or submitter.");
+            throw new ForbiddenException("separation_of_duties", "Separation of duties: a quotation must be approved by someone other than its creator or submitter.");
     }
 
     public Task<QuotationDto> SendAsync(long id, CancellationToken ct = default) =>
