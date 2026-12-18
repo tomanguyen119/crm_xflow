@@ -209,6 +209,9 @@ const vi = {
   },
   opportunities: {
     title: 'Cơ hội', pipeline: 'Pipeline bán hàng', list: 'Danh sách', kanban: 'Kanban', create: 'Tạo cơ hội', edit: 'Sửa cơ hội',
+    reopenForbidden: 'Cơ hội đã chốt (thắng/thua). Chỉ người có quyền mở lại cơ hội mới chuyển được sang giai đoạn khác.',
+    reopenHint: 'Bạn đang mở lại một cơ hội đã {{stage}}. Cần ghi lý do mở lại. Cơ hội đã thắng và đang có hợp đồng thì không mở lại được.',
+    reopenReason: 'Lý do mở lại', probabilityLocked: 'Xác suất cố định khi cơ hội đã chốt (thắng 100%, thua 0%).',
     name: 'Tên cơ hội', customer: 'Khách hàng', contact: 'Người liên hệ', product: 'Sản phẩm', stage: 'Giai đoạn', estimatedValue: 'Giá trị dự kiến',
     probability: 'Xác suất (%)', expectedCloseDate: 'Ngày dự kiến chốt', needs: 'Nhu cầu', competitors: 'Đối thủ', winLossReason: 'Lý do thắng/thua',
     stageHistory: 'Lịch sử giai đoạn', changeStage: 'Chuyển giai đoạn', moveTo: 'Chuyển sang "{{stage}}"', wonReason: 'Lý do thắng', lostReason: 'Lý do thua',

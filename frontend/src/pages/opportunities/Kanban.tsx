@@ -8,6 +8,7 @@ import { api, type QueryParams } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { OpportunityStages } from '@/lib/codes';
 import { errorMessage } from '@/lib/errors';
+import { checkStageChange, isClosedStage } from '@/lib/opportunities';
 import { formatDate, formatMoney } from '@/lib/format';
 import { enumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
@@ -42,7 +43,7 @@ function Card({ o, draggable }: { o: Opportunity; draggable: boolean }) {
   );
 }
 
-function Column({ col, canDrag }: { col: PipelineColumn; canDrag: boolean }) {
+function Column({ col, canDrag, canReopen }: { col: PipelineColumn; canDrag: boolean; canReopen: boolean }) {
   const { t } = useTranslation();
   const { setNodeRef, isOver } = useDroppable({ id: col.stage });
   const tone = col.stage === 'WON' ? 'border-t-accent-500' : col.stage === 'LOST' ? 'border-t-slate-400' : 'border-t-brand-600';
@@ -57,7 +58,7 @@ function Column({ col, canDrag }: { col: PipelineColumn; canDrag: boolean }) {
         <div className="text-[11px] tabular-nums text-slate-400">{t('opportunities.weighted')}: {formatMoney(col.weightedValue)}</div>
       </div>
       <div className="flex min-h-[120px] flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2">
-        {col.items.length === 0 ? <div className="mt-4 text-center text-xs text-slate-400">{t('opportunities.emptyColumn')}</div> : col.items.map((o) => <Card key={o.id} o={o} draggable={canDrag} />)}
+        {col.items.length === 0 ? <div className="mt-4 text-center text-xs text-slate-400">{t('opportunities.emptyColumn')}</div> : col.items.map((o) => <Card key={o.id} o={o} draggable={canDrag && (!isClosedStage(o.stage) || canReopen)} />)}
       </div>
     </div>
   );
@@ -77,6 +78,7 @@ export function Kanban({ filters }: { filters: QueryParams }) {
   const q = useQuery({ queryKey: key, queryFn: () => api.get<PipelineColumn[]>('opportunities/pipeline', filters).then(normalizePipeline) });
   const [pending, setPending] = useState<{ id: number; from: string; to: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const canReopen = can(P.OpportunitiesReopen);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
 
   const move = async (id: number, from: string, change: StageChange) => {
@@ -111,7 +113,13 @@ export function Kanban({ filters }: { filters: QueryParams }) {
     const from = e.active.data.current?.stage as string | undefined;
     if (!to || !from || to === from) return;
     const id = Number(e.active.id);
-    if (to === 'WON' || to === 'LOST') setPending({ id, from, to });
+    const check = checkStageChange(from, to, canReopen);
+    if (!check.allowed) {
+      if (check.reason === 'reopen_forbidden') toast.error(t('opportunities.reopenForbidden'));
+      return;
+    }
+    // closing asks the win/loss reason, reopening asks the reopen reason (note)
+    if (check.needsWinLossReason || check.reopen) setPending({ id, from, to });
     else void move(id, from, { stage: to });
   };
 
@@ -121,10 +129,10 @@ export function Kanban({ filters }: { filters: QueryParams }) {
     <>
       <DndContext sensors={sensors} onDragEnd={onDragEnd}>
         <div className="flex gap-3 overflow-x-auto pb-3" data-testid="kanban">
-          {(q.data ?? []).map((col) => <Column key={col.stage} col={col} canDrag={can(P.OpportunitiesUpdate)} />)}
+          {(q.data ?? []).map((col) => <Column key={col.stage} col={col} canDrag={can(P.OpportunitiesUpdate)} canReopen={canReopen} />)}
         </div>
       </DndContext>
-      <StageDialog open={!!pending} fixedStage={pending?.to} onClose={() => setPending(null)} loading={saving} onSubmit={(c) => pending && void move(pending.id, pending.from, c)} />
+      <StageDialog open={!!pending} fixedStage={pending?.to} currentStage={pending?.from} canReopen={canReopen} onClose={() => setPending(null)} loading={saving} onSubmit={(c) => pending && void move(pending.id, pending.from, c)} />
     </>
   );
 }

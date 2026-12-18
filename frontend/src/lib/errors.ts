@@ -36,15 +36,21 @@ export function serverFieldErrors(err: unknown, fields?: readonly string[]): Rec
   return out;
 }
 
-/** Pushes RFC7807 `errors` into react-hook-form fields. Returns true when at least one field was matched. */
+/**
+ * Pushes RFC7807 `errors` into react-hook-form fields. With `fields` (e.g. `Object.keys(form.getValues())`), only errors whose
+ * root field is in the list are set. Returns true only when every server error landed on a field, so callers can let the
+ * error toast show whatever no field displays.
+ */
 export function applyFieldErrors<T extends FieldValues>(err: unknown, setError: UseFormSetError<T>, fields?: readonly string[]): boolean {
   if (!(err instanceof ApiError) || !err.errors) return false;
-  let matched = false;
-  for (const [key, messages] of Object.entries(err.errors)) {
+  let matched = 0;
+  const entries = Object.entries(err.errors);
+  for (const [key, messages] of entries) {
     const name = camel(key);
-    if (fields && !fields.includes(name)) continue;
+    const root = name.split(/[.[]/)[0];
+    if (fields && !fields.includes(name) && !fields.includes(root)) continue;
     setError(name as Path<T>, { type: 'server', message: messages.join(' ') });
-    matched = true;
+    matched++;
   }
-  return matched;
+  return matched > 0 && matched === entries.length;
 }

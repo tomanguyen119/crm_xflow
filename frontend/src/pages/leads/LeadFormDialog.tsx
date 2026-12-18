@@ -74,7 +74,7 @@ export function LeadFormDialog({ open, onClose, lead, onSaved }: { open: boolean
       const id = (r as Lead | undefined)?.id ?? lead?.id;
       if (id) onSaved?.(id);
     },
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const err = form.formState.errors;
   const msg = (m?: string) => (m === 'phoneOrEmail' ? `${t('common.phone')} / ${t('common.email')}: ${i18n.t('validation.required')}` : m);
@@ -87,34 +87,34 @@ export function LeadFormDialog({ open, onClose, lead, onSaved }: { open: boolean
         <Field label={t('leads.fullName')} error={err.fullName?.message}><Input {...form.register('fullName')} /></Field>
         <Field label={t('common.phone')} error={msg(err.phone?.message)}><Input {...form.register('phone')} invalid={!!err.phone} /></Field>
         <Field label={t('common.email')} error={err.email?.message}><Input type="email" {...form.register('email')} invalid={!!err.email} /></Field>
-        <Field label={t('leads.jobTitle')}><Input {...form.register('jobTitle')} /></Field>
-        <Field label={t('leads.companyName')} className="sm:col-span-2"><Input {...form.register('companyName')} /></Field>
-        <Field label={t('leads.taxCode')}><Input {...form.register('taxCode')} /></Field>
-        <Field label={t('leads.industry')}><Input {...form.register('industry')} /></Field>
-        <Field label={t('leads.companySize')}>
+        <Field label={t('leads.jobTitle')} error={err.jobTitle?.message}><Input {...form.register('jobTitle')} /></Field>
+        <Field label={t('leads.companyName')} className="sm:col-span-2" error={err.companyName?.message}><Input {...form.register('companyName')} /></Field>
+        <Field label={t('leads.taxCode')} error={err.taxCode?.message}><Input {...form.register('taxCode')} /></Field>
+        <Field label={t('leads.industry')} error={err.industry?.message}><Input {...form.register('industry')} /></Field>
+        <Field label={t('leads.companySize')} error={err.companySize?.message}>
           <Select {...form.register('companySize')}><option value="">{t('common.select')}</option>{CompanySizes.map((s) => <option key={s} value={s}>{s}</option>)}</Select>
         </Field>
         <Field label={t('leads.employeeCount')} error={err.employeeCount?.message}><Input type="number" min={0} {...form.register('employeeCount')} /></Field>
-        <Field label={t('leads.province')}><Input {...form.register('province')} /></Field>
-        <Field label={t('common.address')} className="sm:col-span-2"><Input {...form.register('address')} /></Field>
-        <Field label={t('leads.website')}><Input {...form.register('website')} /></Field>
-        <Field label={t('leads.productLine')}><EnumSelect group="productLine" codes={ProductLines} {...form.register('productLine')} /></Field>
-        <Field label={t('leads.product')}>
+        <Field label={t('leads.province')} error={err.province?.message}><Input {...form.register('province')} /></Field>
+        <Field label={t('common.address')} className="sm:col-span-2" error={err.address?.message}><Input {...form.register('address')} /></Field>
+        <Field label={t('leads.website')} error={err.website?.message}><Input {...form.register('website')} /></Field>
+        <Field label={t('leads.productLine')} error={err.productLine?.message}><EnumSelect group="productLine" codes={ProductLines} {...form.register('productLine')} /></Field>
+        <Field label={t('leads.product')} error={err.productId?.message}>
           <Controller control={form.control} name="productId" render={({ field }) => <ProductSelect value={field.value} onChange={field.onChange} productLine={productLine || null} />} />
         </Field>
         <Field label={t('leads.budget')} error={err.budget?.message}><Input type="number" min={0} step="1000" {...form.register('budget')} /></Field>
-        <Field label={t('leads.requestType')} required><EnumSelect group="requestType" codes={RequestTypes} placeholder={false} {...form.register('requestType')} /></Field>
-        <Field label={t('leads.sourceChannel')} required><EnumSelect group="sourceChannel" codes={SourceChannels} placeholder={false} {...form.register('sourceChannel')} /></Field>
-        <Field label={t('leads.priority')} required><EnumSelect group="priority" codes={Priorities} placeholder={false} {...form.register('priority')} /></Field>
-        <Field label={t('leads.sourceWebsite')}><Input {...form.register('sourceWebsite')} /></Field>
+        <Field label={t('leads.requestType')} required error={err.requestType?.message}><EnumSelect group="requestType" codes={RequestTypes} placeholder={false} {...form.register('requestType')} /></Field>
+        <Field label={t('leads.sourceChannel')} required error={err.sourceChannel?.message}><EnumSelect group="sourceChannel" codes={SourceChannels} placeholder={false} {...form.register('sourceChannel')} /></Field>
+        <Field label={t('leads.priority')} required error={err.priority?.message}><EnumSelect group="priority" codes={Priorities} placeholder={false} {...form.register('priority')} /></Field>
+        <Field label={t('leads.sourceWebsite')} error={err.sourceWebsite?.message}><Input {...form.register('sourceWebsite')} /></Field>
         <Field label="UTM source"><Input {...form.register('utmSource')} /></Field>
         <Field label="UTM medium"><Input {...form.register('utmMedium')} /></Field>
         <Field label="UTM campaign"><Input {...form.register('utmCampaign')} /></Field>
-        <Field label={t('leads.owner')}>
+        <Field label={t('leads.owner')} error={err.ownerUserId?.message}>
           <Controller control={form.control} name="ownerUserId" render={({ field }) => <UserSelect value={field.value} onChange={field.onChange} />} />
         </Field>
-        <Field label={t('leads.needs')} className="sm:col-span-3"><Textarea {...form.register('needs')} /></Field>
-        <Field label={t('leads.message')} className="sm:col-span-3"><Textarea {...form.register('message')} /></Field>
+        <Field label={t('leads.needs')} className="sm:col-span-3" error={err.needs?.message}><Textarea {...form.register('needs')} /></Field>
+        <Field label={t('leads.message')} className="sm:col-span-3" error={err.message?.message}><Textarea {...form.register('message')} /></Field>
         <div className="flex flex-wrap gap-4 sm:col-span-3">
           <Checkbox label={t('leads.hasDecisionMaker')} {...form.register('hasDecisionMaker')} />
           <Checkbox label={t('leads.marketingConsent')} {...form.register('marketingConsent')} />

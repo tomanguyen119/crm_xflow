@@ -61,7 +61,7 @@ export function ProductFormDialog({ open, onClose, product, onSaved }: { open: b
     },
     invalidate: [['products']],
     onSuccess: (r) => { onClose(); const id = r?.id ?? product?.id; if (id) onSaved?.(id); },
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const err = form.formState.errors;
   const submit = form.handleSubmit((v) => save.mutate(v));
@@ -71,18 +71,18 @@ export function ProductFormDialog({ open, onClose, product, onSaved }: { open: b
       <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label={t('common.code')} required error={err.code?.message}><Input {...form.register('code')} invalid={!!err.code} /></Field>
         <Field label={t('common.name')} required className="sm:col-span-2" error={err.name?.message}><Input {...form.register('name')} invalid={!!err.name} /></Field>
-        <Field label={t('products.productLine')} required><EnumSelect group="productLine" codes={ProductLines} placeholder={false} {...form.register('productLine')} /></Field>
-        <Field label={t('products.category')} required><EnumSelect group="productCategory" codes={ProductCategories} placeholder={false} {...form.register('category')} /></Field>
-        <Field label={t('products.licenseModel')} required><EnumSelect group="licenseModel" codes={LicenseModels} placeholder={false} {...form.register('licenseModel')} /></Field>
-        <Field label={t('products.version')}><Input {...form.register('version')} /></Field>
+        <Field label={t('products.productLine')} required error={err.productLine?.message}><EnumSelect group="productLine" codes={ProductLines} placeholder={false} {...form.register('productLine')} /></Field>
+        <Field label={t('products.category')} required error={err.category?.message}><EnumSelect group="productCategory" codes={ProductCategories} placeholder={false} {...form.register('category')} /></Field>
+        <Field label={t('products.licenseModel')} required error={err.licenseModel?.message}><EnumSelect group="licenseModel" codes={LicenseModels} placeholder={false} {...form.register('licenseModel')} /></Field>
+        <Field label={t('products.version')} error={err.version?.message}><Input {...form.register('version')} /></Field>
         <Field label={t('products.maintenanceRate')} error={err.defaultMaintenanceRatePercent?.message}><Input type="number" step="0.01" {...form.register('defaultMaintenanceRatePercent')} /></Field>
         <div className="flex items-end pb-2"><Checkbox label={t('common.isActive')} {...form.register('isActive')} /></div>
-        <Field label={t('products.targetSegment')} className="sm:col-span-3"><Input {...form.register('targetSegment')} /></Field>
-        <Field label={t('common.description')} className="sm:col-span-3"><Textarea {...form.register('description')} /></Field>
-        <Field label={t('products.features')} className="sm:col-span-3"><Textarea rows={4} {...form.register('features')} /></Field>
-        <Field label={t('products.deploymentPolicy')}><Textarea {...form.register('deploymentPolicy')} /></Field>
-        <Field label={t('products.maintenancePolicy')}><Textarea {...form.register('maintenancePolicy')} /></Field>
-        <Field label={t('products.upgradePolicy')}><Textarea {...form.register('upgradePolicy')} /></Field>
+        <Field label={t('products.targetSegment')} className="sm:col-span-3" error={err.targetSegment?.message}><Input {...form.register('targetSegment')} /></Field>
+        <Field label={t('common.description')} className="sm:col-span-3" error={err.description?.message}><Textarea {...form.register('description')} /></Field>
+        <Field label={t('products.features')} className="sm:col-span-3" error={err.features?.message}><Textarea rows={4} {...form.register('features')} /></Field>
+        <Field label={t('products.deploymentPolicy')} error={err.deploymentPolicy?.message}><Textarea {...form.register('deploymentPolicy')} /></Field>
+        <Field label={t('products.maintenancePolicy')} error={err.maintenancePolicy?.message}><Textarea {...form.register('maintenancePolicy')} /></Field>
+        <Field label={t('products.upgradePolicy')} error={err.upgradePolicy?.message}><Textarea {...form.register('upgradePolicy')} /></Field>
       </form>
     </Modal>
   );

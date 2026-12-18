@@ -114,7 +114,7 @@ export default function QuotationEditorPage() {
     },
     invalidate: [['quotations']],
     onSuccess: (r) => nav(`/quotations/${r?.id ?? editId}`),
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
 
   if (editId && existing.isLoading) return <LoadingState />;
@@ -131,20 +131,20 @@ export default function QuotationEditorPage() {
       <Card className="mb-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field label={t('quotations.titleField')} required className="sm:col-span-2" error={err.title?.message}><Input {...form.register('title')} invalid={!!err.title} /></Field>
-          <Field label={t('quotations.type')}><EnumSelect group="quotationType" codes={QuotationTypes} placeholder={false} {...form.register('quotationType')} /></Field>
+          <Field label={t('quotations.type')} error={err.quotationType?.message}><EnumSelect group="quotationType" codes={QuotationTypes} placeholder={false} {...form.register('quotationType')} /></Field>
           <Field label={t('quotations.currency')} error={err.currency?.message}><Input maxLength={3} {...form.register('currency')} /></Field>
           <Field label={t('quotations.customer')} required error={reqMsg(err.customerId?.message)}>
             <Controller control={form.control} name="customerId" render={({ field }) => <CustomerSelect value={field.value} onChange={(v) => { field.onChange(v); form.setValue('contactId', null); form.setValue('opportunityId', null); }} initialLabel={existing.data?.customerName} invalid={!!err.customerId} />} />
           </Field>
-          <Field label={t('quotations.contact')}>
+          <Field label={t('quotations.contact')} error={err.contactId?.message}>
             <Controller control={form.control} name="contactId" render={({ field }) => <ContactSelect value={field.value} onChange={field.onChange} customerId={customerId} disabled={!customerId} />} />
           </Field>
-          <Field label={t('quotations.opportunity')}>
+          <Field label={t('quotations.opportunity')} error={err.opportunityId?.message}>
             <Controller control={form.control} name="opportunityId" render={({ field }) => <OpportunitySelect value={field.value} onChange={(v) => field.onChange(v)} customerId={customerId} initialLabel={existing.data?.opportunityName} disabled={!customerId} />} />
           </Field>
           <Field label={t('quotations.headerDiscount')} error={err.headerDiscountPercent?.message}><Input type="number" step="0.01" min={0} max={100} {...form.register('headerDiscountPercent')} /></Field>
           <Field label={t('quotations.issueDate')} required error={err.issueDate?.message}><Input type="date" {...form.register('issueDate')} /></Field>
-          <Field label={t('quotations.validUntil')}><Input type="date" {...form.register('validUntil')} /></Field>
+          <Field label={t('quotations.validUntil')} error={err.validUntil?.message}><Input type="date" {...form.register('validUntil')} /></Field>
         </div>
       </Card>
       <Card title={t('quotations.items')} bodyClassName="p-0" className="mb-4" actions={<Button size="sm" variant="secondary" icon={<Plus className="h-4 w-4" />} onClick={() => append(emptyItem())}>{t('quotations.addLine')}</Button>}>
@@ -211,8 +211,8 @@ export default function QuotationEditorPage() {
       </Card>
       <Card>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('quotations.paymentTerms')}><Textarea rows={4} {...form.register('paymentTerms')} /></Field>
-          <Field label={t('quotations.notes')}><Textarea rows={4} {...form.register('notes')} /></Field>
+          <Field label={t('quotations.paymentTerms')} error={err.paymentTerms?.message}><Textarea rows={4} {...form.register('paymentTerms')} /></Field>
+          <Field label={t('quotations.notes')} error={err.notes?.message}><Textarea rows={4} {...form.register('notes')} /></Field>
         </div>
       </Card>
     </form>

@@ -122,7 +122,7 @@ export default function OpportunityDetailPage() {
             </div>
           </div>
           <OpportunityFormDialog open={dialog === 'edit'} onClose={() => setDialog(null)} opportunity={o} />
-          <StageDialog open={dialog === 'stage'} onClose={() => setDialog(null)} currentStage={o.stage} loading={stage.isPending} onSubmit={(c) => stage.mutate(c)} />
+          <StageDialog open={dialog === 'stage'} onClose={() => setDialog(null)} currentStage={o.stage} canReopen={can(P.OpportunitiesReopen)} loading={stage.isPending} onSubmit={(c) => stage.mutate(c)} />
           <ConfirmDialog open={dialog === 'delete'} onClose={() => setDialog(null)} danger loading={remove.isPending} onConfirm={() => remove.mutate()} />
         </div>
       )}

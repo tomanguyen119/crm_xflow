@@ -50,7 +50,7 @@ export function CustomerFormDialog({ open, onClose, customer, onSaved }: { open:
     },
     invalidate: [['customers']],
     onSuccess: (r) => { onClose(); const id = r?.id ?? customer?.id; if (id) onSaved?.(id); },
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const err = form.formState.errors;
   const submit = form.handleSubmit((v) => save.mutate(v));
@@ -60,19 +60,19 @@ export function CustomerFormDialog({ open, onClose, customer, onSaved }: { open:
       <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <Field label={t('customers.name')} required className="sm:col-span-2" error={err.name?.message}><Input {...form.register('name')} invalid={!!err.name} /></Field>
         <Field label={t('customers.taxCode')} error={err.taxCode?.message}><Input {...form.register('taxCode')} /></Field>
-        <Field label={t('customers.industry')}><Input {...form.register('industry')} /></Field>
-        <Field label={t('customers.companySize')}><Select {...form.register('companySize')}><option value="">{t('common.select')}</option>{CompanySizes.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
+        <Field label={t('customers.industry')} error={err.industry?.message}><Input {...form.register('industry')} /></Field>
+        <Field label={t('customers.companySize')} error={err.companySize?.message}><Select {...form.register('companySize')}><option value="">{t('common.select')}</option>{CompanySizes.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
         <Field label={t('customers.employeeCount')} error={err.employeeCount?.message}><Input type="number" min={0} {...form.register('employeeCount')} /></Field>
-        <Field label={t('common.phone')}><Input {...form.register('phone')} /></Field>
+        <Field label={t('common.phone')} error={err.phone?.message}><Input {...form.register('phone')} /></Field>
         <Field label={t('common.email')} error={err.email?.message}><Input {...form.register('email')} /></Field>
-        <Field label={t('customers.website')}><Input {...form.register('website')} /></Field>
-        <Field label={t('common.address')} className="sm:col-span-2"><Input {...form.register('address')} /></Field>
-        <Field label={t('customers.province')}><Input {...form.register('province')} /></Field>
+        <Field label={t('customers.website')} error={err.website?.message}><Input {...form.register('website')} /></Field>
+        <Field label={t('common.address')} className="sm:col-span-2" error={err.address?.message}><Input {...form.register('address')} /></Field>
+        <Field label={t('customers.province')} error={err.province?.message}><Input {...form.register('province')} /></Field>
         <Field label={t('customers.country')} error={err.country?.message}><Input maxLength={2} {...form.register('country')} /></Field>
-        <Field label={t('customers.legalRepresentative')}><Input {...form.register('legalRepresentative')} /></Field>
-        <Field label={t('common.status')} required><EnumSelect group="customerStatus" codes={CustomerStatuses} placeholder={false} {...form.register('status')} /></Field>
-        <Field label={t('common.owner')}><Controller control={form.control} name="ownerUserId" render={({ field }) => <UserSelect value={field.value} onChange={field.onChange} />} /></Field>
-        <Field label={t('customers.notes')} className="sm:col-span-3"><Textarea {...form.register('notes')} /></Field>
+        <Field label={t('customers.legalRepresentative')} error={err.legalRepresentative?.message}><Input {...form.register('legalRepresentative')} /></Field>
+        <Field label={t('common.status')} required error={err.status?.message}><EnumSelect group="customerStatus" codes={CustomerStatuses} placeholder={false} {...form.register('status')} /></Field>
+        <Field label={t('common.owner')} error={err.ownerUserId?.message}><Controller control={form.control} name="ownerUserId" render={({ field }) => <UserSelect value={field.value} onChange={field.onChange} />} /></Field>
+        <Field label={t('customers.notes')} className="sm:col-span-3" error={err.notes?.message}><Textarea {...form.register('notes')} /></Field>
       </form>
     </Modal>
   );

@@ -213,6 +213,9 @@ const en: Dict<typeof vi> = {
   },
   opportunities: {
     title: 'Opportunities', pipeline: 'Sales pipeline', list: 'List', kanban: 'Kanban', create: 'New opportunity', edit: 'Edit opportunity',
+    reopenForbidden: 'This deal is closed (won/lost). Only users allowed to reopen deals can move it to another stage.',
+    reopenHint: 'You are reopening a deal that is {{stage}}. A reason is required. A won deal with a contract cannot be reopened.',
+    reopenReason: 'Reason for reopening', probabilityLocked: 'Probability is fixed on closed deals (won 100%, lost 0%).',
     name: 'Opportunity name', customer: 'Customer', contact: 'Contact', product: 'Product', stage: 'Stage', estimatedValue: 'Estimated value',
     probability: 'Probability (%)', expectedCloseDate: 'Expected close date', needs: 'Needs', competitors: 'Competitors', winLossReason: 'Win/loss reason',
     stageHistory: 'Stage history', changeStage: 'Change stage', moveTo: 'Move to "{{stage}}"', wonReason: 'Reason for winning', lostReason: 'Reason for losing',
