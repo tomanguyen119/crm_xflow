@@ -305,4 +305,29 @@ SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000,
         await Get(portal, $"/api/v1/portal/kb/{internalId}", HttpStatusCode.NotFound);
         await Post(portal, "/api/v1/kb", new { title = "x", body = "y", isPublic = true, status = "PUBLISHED" }, HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task Delivery_dashboard_reports_real_project_and_ticket_figures_within_scope()
+    {
+        var (pmId, pm) = await _f.LoginAsAsync("PROJECT_MANAGER");
+        var (_, exec) = await _f.LoginAsAsync("EXECUTIVE");
+        var (_, sales) = await _f.LoginAsAsync("SALES_STAFF");
+        var customer = await CustomerAsync("Công ty CP Cảng Hải Phòng Xanh");
+        var projectId = await DeployAsync(await SignedContractAsync(customer, pmId));
+        await AssignPmAsync(projectId, pmId);
+        await using (var c = await _f.OpenAsync())
+            await c.ExecuteAsync("UPDATE prj.ProjectTasks SET StartDate=DATEADD(DAY,-5,CAST(SYSUTCDATETIME() AS DATE)), DueDate=DATEADD(DAY,-3,CAST(SYSUTCDATETIME() AS DATE)) WHERE Id=(SELECT MIN(Id) FROM prj.ProjectTasks WHERE ProjectId=@projectId)", new { projectId });
+        var (_, support) = await _f.LoginAsAsync("SUPPORT");
+        await Post(support, "/api/v1/tickets", new { customerId = customer, ticketType = "SUPPORT", title = "Hướng dẫn chốt công", description = "Cần hướng dẫn chốt công cuối tháng.", impact = "LOW" }, HttpStatusCode.Created);
+
+        var d = await Get(exec, "/api/v1/dashboard/delivery");
+        d.GetProperty("delayedProjects").EnumerateArray().Select(x => x.GetProperty("id").GetInt64()).Should().Contain(projectId);
+        d.GetProperty("delayedProjects").EnumerateArray().Single(x => x.GetProperty("id").GetInt64() == projectId).GetProperty("overdueTasks").GetInt32().Should().Be(1);
+        d.GetProperty("openTickets").GetInt32().Should().BeGreaterThan(0);
+
+        var mine = await Get(pm, "/api/v1/dashboard/delivery");
+        mine.GetProperty("delayedProjects").EnumerateArray().Select(x => x.GetProperty("id").GetInt64()).Should().Equal(projectId);
+
+        await Get(sales, "/api/v1/dashboard/delivery", HttpStatusCode.Forbidden);
+    }
 }

@@ -119,3 +119,6 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
 Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created (entity types PROJECT, TICKET, CHANGE_REQUEST).
+
+### Delivery dashboard
+`GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.
