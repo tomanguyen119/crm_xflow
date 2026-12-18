@@ -1,7 +1,7 @@
 # xFlow AI CRM web front end: builds frontend/ (Vite -> dist) and serves it with unprivileged nginx,
 # proxying /api to the API container. Build context = repository root:
 #   docker build -f deploy/frontend.Dockerfile -t xflow-crm-web .
-FROM node:20-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
