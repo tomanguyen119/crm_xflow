@@ -8,7 +8,7 @@ import { P } from '@/lib/permissions';
 import { Languages, MessageChannels, MessagePurposes, MessageStatuses, ProductLines } from '@/lib/codes';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
-import { useEnumLabel } from '@/lib/i18n-helpers';
+import { tx, useEnumLabel } from '@/lib/i18n-helpers';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
@@ -233,7 +233,7 @@ function ProviderCard({ data }: { data: ProviderConfig }) {
             : f.endpoint ? t(canEditEndpoints ? 'automation.endpointHint' : 'automation.endpointLocked')
             : f.default ? `${t('automation.defaultValue')}: ${f.default}` : undefined;
           return (
-            <Field key={f.name} label={`${f.name}${f.required ? ' *' : ''}`} hint={hint}>
+            <Field key={f.name} label={<span>{tx(`automation.providerField.${f.name}`, { defaultValue: f.name })} <span className="font-mono text-[10px] font-normal text-slate-400">{f.name}</span></span>} required={f.required} hint={hint}>
               <Input type={f.secret ? 'password' : 'text'} autoComplete="new-password" disabled={locked} placeholder={f.default ?? undefined}
                 value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
             </Field>

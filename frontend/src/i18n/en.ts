@@ -389,6 +389,12 @@ const en: Dict<typeof vi> = {
     duplicateLead: 'Duplicate lead', entity: 'Entity', confirmRotate: 'I understand, rotate the key', savedSecrets: 'I have stored these values',
   },
   automation: { resumeAt: 'Resume at', context: 'Execution context',
+    providerField: {
+      host: 'SMTP host', port: 'Port', security: 'Connection security', username: 'Username', password: 'Password', fromEmail: 'From e-mail', fromName: 'From name', replyTo: 'Reply-to e-mail',
+      publicBaseUrl: 'Public base URL (tracking, unsubscribe)', dailyLimit: 'Daily limit', apiUrl: 'API URL', apiKey: 'API key', secretKey: 'Secret key', accessToken: 'Access token',
+      oaName: 'Official Account name', brandname: 'Brandname', smsType: 'SMS type', baseUrl: 'API base URL', model: 'Model', maxTokens: 'Max tokens', timeoutSeconds: 'Timeout (seconds)',
+      fallbacks: 'Fallback models', secret: 'Webhook signing secret',
+    },
     variables: 'Data available in templates', variablesHint: 'Click to copy, then paste into a config field and type the field name (e.g. {{example}}).', variablesNone: 'Choose a trigger event to see the available data',
     triggerEntity: 'Record: {{entity}}',
     contextRoot: { lead: 'Lead', owner: 'Owner', customer: 'Customer', contact: 'Contact', opportunity: 'Opportunity', quotation: 'Quotation', contract: 'Contract', payment: 'Payment', receivable: 'Installment due', task: 'Task', project: 'Project', ticket: 'Ticket', changeRequest: 'Change request', campaign: 'Campaign', event: 'Event' },

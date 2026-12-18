@@ -385,6 +385,12 @@ const vi = {
     duplicateLead: 'Lead trùng', entity: 'Đối tượng', confirmRotate: 'Tôi đã hiểu, tạo key mới', savedSecrets: 'Tôi đã lưu các giá trị này',
   },
   automation: { resumeAt: 'Tiếp tục lúc', context: 'Ngữ cảnh thực thi',
+    providerField: {
+      host: 'Máy chủ SMTP', port: 'Cổng', security: 'Bảo mật kết nối', username: 'Tên đăng nhập', password: 'Mật khẩu', fromEmail: 'Email gửi đi', fromName: 'Tên người gửi', replyTo: 'Email trả lời',
+      publicBaseUrl: 'Địa chỉ công khai (link theo dõi, hủy đăng ký)', dailyLimit: 'Giới hạn mỗi ngày', apiUrl: 'Địa chỉ API', apiKey: 'API key', secretKey: 'Secret key', accessToken: 'Access token',
+      oaName: 'Tên Official Account', brandname: 'Brandname', smsType: 'Loại tin SMS', baseUrl: 'Địa chỉ API', model: 'Mô hình', maxTokens: 'Số token tối đa', timeoutSeconds: 'Thời gian chờ (giây)',
+      fallbacks: 'Mô hình dự phòng', secret: 'Khóa ký webhook',
+    },
     variables: 'Dữ liệu dùng được trong mẫu', variablesHint: 'Bấm để sao chép, rồi dán vào ô cấu hình và gõ tiếp tên trường (ví dụ {{example}}).', variablesNone: 'Chọn sự kiện kích hoạt để xem dữ liệu dùng được',
     triggerEntity: 'Đối tượng: {{entity}}',
     contextRoot: { lead: 'Lead', owner: 'Người phụ trách', customer: 'Khách hàng', contact: 'Người liên hệ', opportunity: 'Cơ hội', quotation: 'Báo giá', contract: 'Hợp đồng', payment: 'Thanh toán', receivable: 'Đợt công nợ', task: 'Công việc', project: 'Dự án', ticket: 'Ticket', changeRequest: 'Yêu cầu thay đổi', campaign: 'Chiến dịch', event: 'Sự kiện' },
