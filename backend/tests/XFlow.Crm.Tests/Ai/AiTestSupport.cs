@@ -24,7 +24,11 @@ public sealed class ScriptedAiChatClient : IAiChatClient
     public List<AiChatRequest> Requests { get; } = new();
     public const string Model = "claude-sonnet-5-5";
 
-    public void Reset() { _steps.Clear(); lock (Requests) Requests.Clear(); }
+    /// <summary>What <see cref="IsConfiguredAsync"/> reports (the real client checks the provider settings).</summary>
+    public bool Configured { get; set; } = true;
+
+    public void Reset() { _steps.Clear(); lock (Requests) Requests.Clear(); Configured = true; }
+    public Task<bool> IsConfiguredAsync(CancellationToken ct = default) => Task.FromResult(Configured);
     public void Enqueue(Func<AiChatRequest, AiChatResponse> step) => _steps.Enqueue(step);
     public void Enqueue(AiChatResponse response) => _steps.Enqueue(_ => response);
 

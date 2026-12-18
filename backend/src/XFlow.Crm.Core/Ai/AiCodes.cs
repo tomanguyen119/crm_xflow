@@ -41,7 +41,7 @@ public static class AgentActionStatuses
 public static class AgentOutcomes
 {
     public const string Completed = "COMPLETED", Refused = "REFUSED", MaxIterations = "MAX_ITERATIONS", BudgetExceeded = "BUDGET_EXCEEDED",
-        MaxTokens = "MAX_TOKENS", Error = "ERROR";
+        MaxTokens = "MAX_TOKENS", Error = "ERROR", Withheld = "WITHHELD", Cancelled = "CANCELLED";
 }
 
 /// <summary>Messages API stop reasons the agent loop handles.</summary>

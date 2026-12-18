@@ -25,6 +25,9 @@ public sealed class AnthropicChatClient : IAiChatClient
     public AnthropicChatClient(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<AnthropicChatClient> log)
     { _settings = settings; _http = http; _log = log; }
 
+    public async Task<bool> IsConfiguredAsync(CancellationToken ct = default) =>
+        ProviderSchemas.Ai.IsConfigured(await _settings.GetAsync(ProviderSchemas.Ai, ct));
+
     public async Task<AiChatResponse> CompleteAsync(AiChatRequest request, CancellationToken ct = default)
     {
         var s = await _settings.GetAsync(ProviderSchemas.Ai, ct);

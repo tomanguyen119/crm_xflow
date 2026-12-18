@@ -53,7 +53,7 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
             results.Should().HaveCount(1);
             IsError(results[0]).Should().BeFalse();
             ResultText(results[0]).Should().Contain(leadCode);
-            return Answer($"Lead {leadCode} is NEW [LEAD#{leadId}]. Revenue last year was 987654321.");
+            return Answer($"Lead {leadCode} is NEW [LEAD#{leadId}].");
         });
 
         var conv = await StartAsync(s, AgentTypes.Sales);
@@ -63,8 +63,11 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         answer.Str("outcome").Should().Be(AgentOutcomes.Completed);
         answer.Str("stopReason").Should().Be("end_turn");
         answer.GetProperty("citations").EnumerateArray().Should().ContainSingle(r => r.Str("entityType") == "LEAD" && r.Id("id") == leadId && r.Str("code") == leadCode);
-        // a number not present in any tool result is flagged
-        answer.GetProperty("unverifiedNumbers").EnumerateArray().Select(x => x.GetString()).Should().Contain("987654321");
+        // every figure and citation is backed by the tool result: the answer passes the grounding gate unchanged
+        answer.GetProperty("unverifiedNumbers").EnumerateArray().Should().BeEmpty();
+        answer.GetProperty("unverifiedCitations").EnumerateArray().Should().BeEmpty();
+        answer.GetProperty("withheld").GetBoolean().Should().BeFalse();
+        answer.GetProperty("withheldText").ValueKind.Should().Be(JsonValueKind.Null);
 
         var calls = turn.GetProperty("toolCalls").EnumerateArray().ToList();
         calls.Should().ContainSingle();

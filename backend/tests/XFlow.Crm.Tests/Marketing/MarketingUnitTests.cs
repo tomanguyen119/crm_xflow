@@ -324,6 +324,69 @@ public class EmailLinkRewriterTests
         HtmlLinkRewriter.InjectOpenPixel(withPixel, Base + "/api/public/m/o/P").Should().Be(withPixel);
     }
 
+    private const string Pixel = "<img src=\"https://crm.example.vn/api/public/m/o/P\" width=\"1\" height=\"1\" alt=\"\" style=\"display:block;border:0;width:1px;height:1px\">";
+
+    [Fact]
+    public void Outlook_vml_button_inside_a_conditional_comment_is_tracked_with_the_same_link_as_its_html_twin()
+    {
+        const string html = "<body><!--[if mso]><v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\" href=\"https://hronline.vn/demo\" style=\"height:40px\" arcsize=\"10%\">" +
+                            "<w:anchorlock/><center>Đăng ký demo</center></v:roundrect><![endif]-->" +
+                            "<!--[if !mso]><!--><a href=\"https://hronline.vn/demo\" class=\"btn\">Đăng ký demo</a><!--<![endif]--></body>";
+        var hrefs = HtmlLinkRewriter.FindHrefs(html);
+        hrefs.Select(h => (h.Url, h.InConditionalComment)).Should().Equal(("https://hronline.vn/demo", true), ("https://hronline.vn/demo", false));
+        CampaignAutoTracking.StaticTrackableUrls(html, Base).Should().Equal("https://hronline.vn/demo");
+
+        var r = Track(html);
+        r.Should().Be("<body><!--[if mso]><v:roundrect xmlns:v=\"urn:schemas-microsoft-com:vml\" href=\"https://crm.example.vn/api/public/m/c/T1\" style=\"height:40px\" arcsize=\"10%\">" +
+                      "<w:anchorlock/><center>Đăng ký demo</center></v:roundrect><![endif]-->" +
+                      "<!--[if !mso]><!--><a href=\"https://crm.example.vn/api/public/m/c/T1\" class=\"btn\">Đăng ký demo</a><!--<![endif]-->" + Pixel + "</body>");
+        Track(r).Should().Be(r, "a second pass changes nothing");
+    }
+
+    [Fact]
+    public void Conditional_comments_keep_the_exclusions_and_ordinary_comments_stay_untouched()
+    {
+        var html = $"<!--[if mso]><a href=\"{Unsub}\">Hủy</a><a href=\"mailto:a@b.vn\">m</a><a href=\"/rel\">r</a><a href=\"#x\">x</a>" +
+                   "<a href=\"https://u:p@evil.vn/\">u</a><link href=\"https://fonts.vn/a.css\"><v:rect href='https://x.vn/a'></v:rect><![endif]-->" +
+                   "<!-- <a href=\"https://plain-comment.vn\">c</a> --><!--[if mso]> broken, never closed <a href=\"https://never.vn\">n</a> -->";
+        HtmlLinkRewriter.FindHrefs(html).Select(h => h.Url).Should().Equal(Unsub, "mailto:a@b.vn", "/rel", "#x", "https://u:p@evil.vn/", "https://x.vn/a");
+        var r = Track(html);
+        r.Should().Be(html.Replace("href='https://x.vn/a'", "href='https://crm.example.vn/api/public/m/c/T1'") + Pixel);
+        CampaignAutoTracking.UntrackableHrefs(html).Should().Equal("/rel", "https://u:p@evil.vn/");
+    }
+
+    [Fact]
+    public void Nested_and_stray_endif_markers_are_balanced()
+    {
+        const string html = "<!--[if gte mso 9]><v:background><!--[if mso 16]><v:oval href=\"https://inner.vn\"/><![endif]-->" +
+                            "<v:rect href=\"https://outer.vn\"/></v:background><![endif]--><![endif]-->" +
+                            "<a href=\"https://after.vn\">a</a><v:rect href=\"https://vml-outside.vn\"/>";
+        HtmlLinkRewriter.FindHrefs(html).Select(h => (h.Url, h.InConditionalComment))
+            .Should().Equal(("https://inner.vn", true), ("https://outer.vn", true), ("https://after.vn", false));
+        var spans = HtmlLinkRewriter.CommentSpans(html);
+        spans.Should().ContainSingle().Which.Should().Be((0, html.IndexOf("<![endif]--><![endif]-->", StringComparison.Ordinal) + "<![endif]-->".Length));
+    }
+
+    [Fact]
+    public void Pixel_is_never_injected_inside_a_conditional_comment()
+    {
+        const string html = "<html><body><p>x</p><!--[if mso]><table><tr><td></td></tr></table></body><![endif]--></body></html>";
+        HtmlLinkRewriter.InjectOpenPixel(html, Base + "/api/public/m/o/P")
+            .Should().Be("<html><body><p>x</p><!--[if mso]><table><tr><td></td></tr></table></body><![endif]-->" + Pixel + "</body></html>");
+        const string onlyInside = "<p>x</p><!--[if mso]></body><![endif]-->";
+        HtmlLinkRewriter.InjectOpenPixel(onlyInside, Base + "/api/public/m/o/P").Should().Be(onlyInside + Pixel);
+        const string unterminated = "<p>x</p><!-- note";
+        HtmlLinkRewriter.InjectOpenPixel(unterminated, Base + "/api/public/m/o/P").Should().Be(unterminated + "-->" + Pixel);
+    }
+
+    [Fact]
+    public void Tracking_warnings_do_not_report_tracked_links_of_conditional_comments()
+    {
+        const string body = "<!--[if mso]><v:roundrect href=\"https://hronline.vn/demo\"></v:roundrect><v:rect href=\"demo.html\"></v:rect><![endif]-->" +
+                            "<a href=\"https://hronline.vn/demo\">d</a>";
+        CampaignService.TrackingWarnings("EMAIL", null, body, Array.Empty<string>(), autoTracking: true).Should().ContainSingle().Which.Should().Contain("demo.html");
+    }
+
     [Fact]
     public void Auto_link_keys_are_stable_and_cannot_clash_with_marketer_keys()
     {

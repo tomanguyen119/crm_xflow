@@ -72,7 +72,13 @@ unsubscribe footer is appended), `CampaignSender` rewrites the HTML:
   values, comments, `<script>`/`<style>` contents skipped); only the value span is replaced, the rest of the HTML is kept byte for byte.
   An href is rewritten to `{publicBaseUrl}/api/public/m/c/{token}` when it is an absolute http(s) URL (≤ 2000 chars, no user-info) and is not
   the unsubscribe link or any other CRM public URL (`{publicBaseUrl}/api/public/…`, i.e. already tracked `{{link.*}}` URLs). `mailto:`, `tel:`,
-  `#anchors`, relative links and hrefs inside comments (e.g. Outlook `<!--[if mso]>` buttons) are left as they are. A second pass changes nothing.
+  `#anchors` and relative links are left as they are. A second pass changes nothing.
+- **Outlook conditional comments.** Inside downlevel-hidden conditional comments (`<!--[if mso]> … <![endif]-->`, read only by Outlook)
+  the hrefs of `a`, `area` and VML elements (`v:roundrect`, `v:rect`, `v:oval`, … — the "bulletproof button" pattern) are found and
+  rewritten with the same rules and the same link registration, so a VML button and its non-Outlook twin with the same URL map to the
+  same stored `auto:` link. Conditionals may nest (`<![endif]-->` markers are balanced); one without a closing `<![endif]-->` is treated as
+  an ordinary comment; downlevel-revealed markers (`<!--[if !mso]><!-->` … `<!--<![endif]-->`) are plain comments around normal markup.
+  Ordinary comments are never touched, and other elements inside a conditional (e.g. `<link href>`) are not links.
 - **Stored targets (no open redirect).** Each rewritten URL is a row of `mkt.CampaignLinks` with `IsAuto = 1`, key `auto:` + 40 hex chars of
   SHA-256(url), `Url` = the href (HTML-decoded) and `TargetUrl` = the href with UTM parameters added before the fragment. Static hrefs of the
   template are registered when the campaign is scheduled; hrefs built from placeholders (e.g. `?email={{email}}`) are registered the first
@@ -80,7 +86,8 @@ unsubscribe footer is appended), `CampaignSender` rewrites the HTML:
   stored for the recipient's campaign. Campaign detail lists them as `autoLinks` (marketer-defined `links` stay separate); stats `links[]`
   carry `isAuto`. The click activity on the lead shows the URL instead of the key; `campaign.link_clicked` carries `autoTracked`.
 - **Open pixel.** When the rendered body does not contain the recipient's pixel URL, `<img … width="1" height="1">` is inserted before the last
-  `</body>` (appended when there is none). The plain-text part produced by the SMTP provider strips tags, so it has no pixel and no tracked hrefs.
+  `</body>` that is not inside a comment (appended when there is none; after an unterminated trailing comment a `-->` is added first),
+  so it is never placed inside a conditional comment. The plain-text part produced by the SMTP provider strips tags, so it has no pixel and no tracked hrefs.
 - **Warnings.** With auto-tracking `trackingWarnings` only reports what cannot be tracked: `{{link.x}}` without a campaign link `x`, campaign
   links the template does not use, and hrefs that are not absolute http(s) URLs (relative/malformed). Without it (or for SMS): missing pixel,
   plain hrefs that are not tracked, and URLs in SMS text that are not `{{link.*}}`.
@@ -196,7 +203,9 @@ permissions and role mapping. 0610 adds `mkt.Campaigns.AutoTracking` (default 1)
 ## Tests (`tests/XFlow.Crm.Tests/Marketing`)
 Unit: compiler (parameters only, LIKE escaping, unknown fields/ops, enum whitelist, ranges, entity applicability, ALL/ANY, tags, consent
 channel, every catalog field compiles with all its parameters bound), tracking tokens, variant split, UTM link builder, status flow, tracking warnings,
-href rewriter (double/single/unquoted, entities, query strings and fragments, unsubscribe/mailto/tel/relative/own links untouched, comments and
+href rewriter (double/single/unquoted, entities, query strings and fragments, unsubscribe/mailto/tel/relative/own links untouched, Outlook VML
+buttons and their HTML twins sharing one link, exclusions inside conditionals, nested/unclosed conditionals, pixel never inside a comment,
+warnings for conditional links, comments and
 `<style>` skipped, pixel injection, idempotent second pass, auto link keys).
 Integration (`MarketingApiFactory`: stub providers, threshold 3): preview counts/samples/eligibility, contact & customer segments with
 contract expiry, injection attempts, approval threshold, sending with consent/unsubscribe skips and A/B subjects, throttle + pause/resume +
