@@ -486,26 +486,37 @@ SELECT b.Id, b.Status, b.PaymentId, b.ContractId, b.MatchNote FROM sales.BankTra
     private const string BankColumns = @"b.Id, b.ExternalTransactionId, b.Amount, b.Currency, b.TransactionAt, b.Description, b.AccountNumber, b.ReferenceNo,
 b.Status, b.MatchNote, b.ContractId, c.Code AS ContractCode, b.PaymentId, b.ReceivedAt, b.ResolvedAt, b.ResolvedBy, b.RowVersion AS RowVersionRaw";
 
+    /// <summary>
+    /// Visibility of bank transactions (finance data): users with the ALL data scope see every transaction; other users see only
+    /// transactions linked to a contract within their scope (contract owner). Unmatched / ignored transfers without a contract are
+    /// therefore visible to ALL-scope users (accounting, sales management) only. Applies to list, match and ignore.
+    /// </summary>
+    private (string Sql, DynamicParameters Params) BankScope() => DataScopeFilter.For(_user, "c.OwnerUserId");
+
     public async Task<PagedResult<BankTransactionDto>> ListBankTransactionsAsync(string? status, PageRequest page, CancellationToken ct = default)
     {
-        var where = "1=1";
-        var p = new DynamicParameters();
+        var (where, p) = BankScope();
         if (!string.IsNullOrWhiteSpace(status)) { where += " AND b.Status=@status"; p.Add("status", status); }
         if (!string.IsNullOrWhiteSpace(page.Search))
         { where += " AND (b.ExternalTransactionId LIKE @s OR b.Description LIKE @s OR b.ReferenceNo LIKE @s)"; p.Add("s", SqlSort.Like(page.Search)); }
         p.Add("offset", page.Offset); p.Add("size", page.SafePageSize);
         await using var conn = await _db.OpenAsync(ct);
-        var total = await conn.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT COUNT(*) FROM sales.BankTransactions b WHERE {where}", p, cancellationToken: ct));
+        var total = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            $"SELECT COUNT(*) FROM sales.BankTransactions b LEFT JOIN sales.Contracts c ON c.Id=b.ContractId WHERE {where}", p, cancellationToken: ct));
         var items = (await conn.QueryAsync<BankTransactionDto>(new CommandDefinition(
             $"SELECT {BankColumns} FROM sales.BankTransactions b LEFT JOIN sales.Contracts c ON c.Id=b.ContractId WHERE {where} ORDER BY b.ReceivedAt DESC, b.Id DESC OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY",
             p, cancellationToken: ct))).ToList();
         return new PagedResult<BankTransactionDto>(items, total, page.SafePage, page.SafePageSize);
     }
 
-    private static async Task<BankTransactionDto> LoadBankTransactionAsync(IDbConnection conn, IDbTransaction tx, long id, CancellationToken ct) =>
-        await conn.QuerySingleOrDefaultAsync<BankTransactionDto>(new CommandDefinition(
-            $"SELECT {BankColumns} FROM sales.BankTransactions b WITH (UPDLOCK, ROWLOCK) LEFT JOIN sales.Contracts c ON c.Id=b.ContractId WHERE b.Id=@id",
-            new { id }, tx, cancellationToken: ct)) ?? throw new NotFoundException("BankTransaction", id);
+    private async Task<BankTransactionDto> LoadBankTransactionAsync(IDbConnection conn, IDbTransaction tx, long id, CancellationToken ct)
+    {
+        var (scope, p) = BankScope();
+        p.Add("id", id);
+        return await conn.QuerySingleOrDefaultAsync<BankTransactionDto>(new CommandDefinition(
+            $"SELECT {BankColumns} FROM sales.BankTransactions b WITH (UPDLOCK, ROWLOCK) LEFT JOIN sales.Contracts c ON c.Id=b.ContractId WHERE b.Id=@id AND {scope}",
+            p, tx, cancellationToken: ct)) ?? throw new NotFoundException("BankTransaction", id);
+    }
 
     /// <summary>
     /// Manual resolution of an unmatched transfer: records a payment (awaiting confirmation by a second person) on the chosen contract.

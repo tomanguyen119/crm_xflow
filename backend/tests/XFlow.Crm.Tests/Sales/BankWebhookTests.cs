@@ -69,6 +69,14 @@ public class BankWebhookTests : IClassFixture<SalesConfiguredApiFactory>
         (await _kit.EventCountAsync("contract.deployment_ready", "CONTRACT", cid)).Should().Be(1);
         (await c.ExecuteScalarAsync<string>("SELECT ActorType FROM core.AuditLogs WHERE Action='BANK_TRANSACTION_RECEIVED' AND EntityId=@id",
             new { id = r1.GetProperty("bankTransactionId").GetInt64() })).Should().Be("INTEGRATION");
+
+        // matched transfers are visible to users who can see the linked contract, not to other OWN-scope staff
+        var btId = r1.GetProperty("bankTransactionId").GetInt64();
+        (await GetAsync(staff, "/api/v1/payments/bank-transactions")).GetProperty("items").EnumerateArray()
+            .Should().Contain(i => i.GetProperty("id").GetInt64() == btId);
+        var (_, otherStaff) = await _f.LoginAsAsync("SALES_STAFF");
+        (await GetAsync(otherStaff, "/api/v1/payments/bank-transactions")).GetProperty("items").EnumerateArray()
+            .Should().NotContain(i => i.GetProperty("id").GetInt64() == btId);
     }
 
     [Fact]
@@ -89,6 +97,16 @@ public class BankWebhookTests : IClassFixture<SalesConfiguredApiFactory>
 
         var list = await GetAsync(accountant, "/api/v1/payments/bank-transactions?status=UNMATCHED");
         list.GetProperty("items").EnumerateArray().Should().Contain(i => i.GetProperty("id").GetInt64() == btId);
+        // unmatched transfers are finance data: hidden from users without the ALL data scope
+        var staffList = await GetAsync(staff, "/api/v1/payments/bank-transactions?status=UNMATCHED");
+        staffList.GetProperty("items").EnumerateArray().Should().NotContain(i => i.GetProperty("id").GetInt64() == btId);
+        staffList.GetProperty("total").GetInt32().Should().Be(0);
+        await using (var db = await _f.OpenAsync())
+            await db.ExecuteAsync(@"INSERT INTO sec.Roles (Code, Name, IsSystem, DataScope) VALUES (@code, N'Ghi nhận thanh toán', 0, 'OWN');
+INSERT INTO sec.RolePermissions (RoleId, PermissionId) SELECT r.Id, p.Id FROM sec.Roles r CROSS JOIN sec.Permissions p
+WHERE r.Code=@code AND p.Code IN ('payments.view','payments.record')", new { code = "PAYMENT_RECORDER_" + cid });
+        var (_, ownScopeRecorder) = await _f.LoginAsAsync("SALES_STAFF", "PAYMENT_RECORDER_" + cid);
+        await PostAsync(ownScopeRecorder, $"/api/v1/payments/bank-transactions/{btId}/match", new { contractId = cid }, HttpStatusCode.NotFound);
 
         var payment = await PostAsync(manager, $"/api/v1/payments/bank-transactions/{btId}/match", new { contractId = cid, paymentScheduleId = scheduleIds[0] });
         payment.GetProperty("status").GetString().Should().Be("PENDING_CONFIRMATION");
