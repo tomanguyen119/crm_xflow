@@ -19,7 +19,7 @@ interface Template { code: string; name: string; productLine?: string | null }
 export function ProjectFormDialog({ open, onClose, project }: { open: boolean; onClose: () => void; project?: Project | null }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const templates = useQuery({ queryKey: ['projects', 'templates'], queryFn: () => api.get<Template[]>('projects/checklist-templates'), enabled: open && !project });
+  const templates = useQuery({ queryKey: ['projects', 'templates'], queryFn: () => api.get<Template[]>('projects/checklist-templates', { activeOnly: true }), enabled: open && !project });
   const blank = { name: '', customerId: null as number | null, contractId: null as number | null, productId: null as number | null, productLine: '', scope: '', startDate: '',
     plannedEndDate: '', projectManagerId: null as number | null, budget: '', templateCode: '', customerSummary: '', healthStatus: 'GREEN' };
   const [v, setV] = useState(blank);

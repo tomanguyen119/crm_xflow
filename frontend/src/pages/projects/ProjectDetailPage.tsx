@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Flag, GitMerge, Lock, Pencil, Plus, Trash2, TrendingUp, UserMinus } from 'lucide-react';
+import { Flag, GitMerge, History, Lock, Pencil, Plus, Trash2, TrendingUp, UserMinus } from 'lucide-react';
 import clsx from 'clsx';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -29,6 +29,7 @@ import { ProjectMeetingsPanel } from '@/components/delivery/ProjectMeetingsPanel
 import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
+import { TaskHistoryDialog } from './ProjectTaskExtras';
 
 function StatusDialog({ open, onClose, projectId, current }: { open: boolean; onClose: () => void; projectId: number; current: string }) {
   const { t } = useTranslation();
@@ -64,7 +65,9 @@ export default function ProjectDetailPage() {
   const qc = useQueryClient();
   const [sp] = useSearchParams();
   // notifications link to a tab (e.g. ?tab=gantt after a holiday falls inside open tasks)
-  const [tab, setTab] = useState(() => (PROJECT_TABS as readonly string[]).includes(sp.get('tab') ?? '') ? sp.get('tab')! : 'overview');
+  const [tab, setTab] = useState(() => (PROJECT_TABS as readonly string[]).includes(sp.get('tab') ?? '') ? sp.get('tab')! : sp.get('task') ? 'tasks' : 'overview');
+  const focusTask = Number(sp.get('task')) || null; // task notifications (assigned / overdue) link here
+  const [historyTask, setHistoryTask] = useState<ProjectTask | null>(null);
   const q = useQuery({ queryKey: ['projects', id], queryFn: () => api.get<ProjectDetail>(`projects/${id}`) });
   const [editing, setEditing] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
@@ -155,7 +158,7 @@ export default function ProjectDetailPage() {
             </>
           )}>
             <DataTable<{ task: ProjectTask; depth: number }> rows={orderTasks(tasks)} rowKey={(r) => r.task.id}
-              rowClassName={(r) => (r.task.isOverdue ? 'bg-red-50/40' : undefined)} columns={[
+              rowClassName={(r) => (r.task.id === focusTask ? 'bg-amber-50' : r.task.isOverdue ? 'bg-red-50/40' : undefined)} columns={[
                 { key: 'wbs', header: t('projects.wbs'), render: (r) => <span className="font-mono text-xs">{r.task.wbsCode}</span> },
                 { key: 'title', header: t('projects.taskTitle'), render: (r) => (
                   <div style={{ paddingLeft: r.depth * 16 }} className="flex items-center gap-1.5">
@@ -183,6 +186,7 @@ export default function ProjectDetailPage() {
                 { key: 'actions', header: '', align: 'right', render: (r) => (
                   <div className="flex justify-end gap-1">
                     <TaskCommentsButton onClick={() => setDiscussTask(r.task)} />
+                    <Button size="sm" variant="ghost" icon={<History className="h-4 w-4" />} title={t('projectTasks.history')} aria-label={t('projectTasks.history')} onClick={() => setHistoryTask(r.task)} />
                     {updateTasks && <Button size="sm" variant="ghost" icon={<TrendingUp className="h-4 w-4" />} title={t('projects.updateProgress')} onClick={() => setProgressTask(r.task)} />}
                     {manage && <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} title={t('common.edit')} onClick={() => setTaskEdit(r.task)} />}
                     {manage && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} title={t('common.delete')} onClick={() => setDeleteTask(r.task)} />}
@@ -212,7 +216,8 @@ export default function ProjectDetailPage() {
       <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />
       <StatusDialog open={statusOpen} onClose={() => setStatusOpen(false)} projectId={id} current={p.status} />
       <ConfirmDialog open={baselineOpen} onClose={() => setBaselineOpen(false)} message={t('projects.baselineConfirm')} loading={baseline.isPending} onConfirm={() => baseline.mutate()} />
-      <TaskDialog open={taskEdit !== null} onClose={() => setTaskEdit(null)} projectId={id} task={taskEdit === 'new' ? null : taskEdit} phases={phases} tasks={tasks} invalidate={inv} />
+      <TaskDialog open={taskEdit !== null} onClose={() => setTaskEdit(null)} projectId={id} task={taskEdit === 'new' ? null : taskEdit} phases={phases} tasks={tasks} invalidate={inv} members={members} />
+      <TaskHistoryDialog projectId={id} task={historyTask} onClose={() => setHistoryTask(null)} />
       <ProgressDialog task={progressTask} onClose={() => setProgressTask(null)} projectId={id} invalidate={inv} />
       <DependencyDialog open={depOpen} onClose={() => { setDepOpen(false); void qc.invalidateQueries({ queryKey: ['projects', `projects/${id}/gantt`] }); }} projectId={id} tasks={tasks} invalidate={inv} />
       <MemberDialog open={memberOpen} onClose={() => setMemberOpen(false)} projectId={id} invalidate={inv} />

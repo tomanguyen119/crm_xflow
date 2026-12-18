@@ -148,7 +148,7 @@ public sealed class SuggestStaffTool : AgentToolBase
     public override async Task<AgentToolResult> ExecuteAsync(ToolArgs a, AgentToolContext ctx, CancellationToken ct)
     {
         var skill = a.RequiredString("skillCode", 50).ToUpperInvariant();
-        var list = await _projects.SuggestStaffAsync(skill, a.Int("minLevel", 1, 5) ?? 1, ct);
+        var list = await _projects.SuggestStaffAsync(skill, a.Int("minLevel", 1, 5) ?? 1, ct: ct);
         var top = list.Take(10).ToList();
         return new AgentToolResult(new { skillCode = skill, candidates = top }, $"{top.Count} candidates for {skill}",
             top.Select(s => new RecordRef("USER", s.UserId, null, s.FullName)).ToList());

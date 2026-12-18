@@ -128,14 +128,17 @@ public sealed class ProjectsController : ControllerBase
     { await _svc.ReviewDataAsync(id, submissionId, body, ct); return NoContent(); }
 
     // ---- resourcing & templates
+    /// <summary>Staff ranked for a skill; with projectId the project's product line is boosted (productLineOnly filters) and members are flagged.</summary>
     [HttpGet("staff-suggestions"), HasPermission(ProjectPermissions.Manage)]
-    public Task<IReadOnlyList<StaffSuggestion>> SuggestStaff([FromQuery] string skillCode, [FromQuery] int minLevel = 1, CancellationToken ct = default)
-        => _svc.SuggestStaffAsync(skillCode, minLevel, ct);
+    public Task<IReadOnlyList<StaffSuggestion>> SuggestStaff([FromQuery] string skillCode, [FromQuery] int minLevel = 1, [FromQuery] long? projectId = null,
+        [FromQuery] bool productLineOnly = false, CancellationToken ct = default)
+        => _svc.SuggestStaffAsync(skillCode, minLevel, projectId, productLineOnly, ct);
 
     [HttpGet("checklist-templates"), HasPermission(ProjectPermissions.View)]
-    public Task<IEnumerable<dynamic>> Templates(CancellationToken ct) => _svc.ListTemplatesAsync(ct);
+    public Task<IEnumerable<dynamic>> Templates([FromQuery] bool activeOnly = false, CancellationToken ct = default) => _svc.ListTemplatesAsync(activeOnly, ct);
 
+    /// <summary>Creates a checklist template (code unique: 422 checklist_template_code_exists). Edit with PUT, deactivate with DELETE.</summary>
     [HttpPost("checklist-templates"), HasPermission(ProjectPermissions.TemplatesManage)]
     public async Task<IActionResult> SaveTemplate([FromBody] ProjectService.TemplateInput body, CancellationToken ct)
-        => Ok(new { id = await _svc.SaveTemplateAsync(body, ct) });
+        => Ok(new { id = await _svc.CreateTemplateAsync(body, ct) });
 }

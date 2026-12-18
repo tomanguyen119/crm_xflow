@@ -508,10 +508,13 @@ WHEN NOT MATCHED THEN INSERT (ProjectId, UserId, ProjectRole, AllocationPercent)
     public async Task<long> CreateTaskAsync(long projectId, UpsertTaskRequest r, CancellationToken ct = default)
     {
         RequireManage();
+        r = NormalizeTask(r);
         ValidateTask(r);
         await using var c = await _db.OpenAsync(ct);
-        await LoadAccessibleAsync(c, projectId);
+        var project = await LoadAccessibleAsync(c, projectId);
         await EnsureTaskRefsAsync(c, projectId, r);
+        var collaborators = ParseCollaborators(r.CollaboratorIdsCsv);
+        await EnsureTaskPeopleAsync(c, null, projectId, project.PmId, r.ApproverUserId, collaborators, null);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         var sort = r.SortOrder ?? await c.ExecuteScalarAsync<int>("SELECT ISNULL(MAX(SortOrder),0)+1 FROM prj.ProjectTasks WHERE ProjectId=@projectId", new { projectId }, tx);
         var id = await c.ExecuteScalarAsync<long>(@"
@@ -526,9 +529,11 @@ OUTPUT INSERTED.Id VALUES (@projectId, @PhaseId, @ParentTaskId, @sort, @Title, @
                 r.IsCustomerVisible, r.RequiresCustomerApproval, r.ApprovalType, r.ChecklistJson, r.InternalNote, uid = _user.UserId
             }, tx);
         await RecalculateAsync(c, tx, projectId);
-        await _audit.WriteAsync(c, tx, "CREATE", "PROJECT_TASK", id, null, new { projectId, r.Title, r.AssigneeUserId }, ct);
+        await _audit.WriteAsync(c, tx, "CREATE", "PROJECT_TASK", id, null, new { projectId, r.Title, r.AssigneeUserId, r.ApproverUserId, r.CollaboratorIdsCsv }, ct);
+        await WriteTaskHistoryAsync(c, tx, projectId, id, "CREATE", Array.Empty<(string, string?, string?)>(), r.Title, ct);
         if (r.AssigneeUserId is not null && r.AssigneeUserId != _user.UserId && Notifier is { } n)
             await n.NotifyAsync(c, tx, r.AssigneeUserId.Value, "PROJECT_TASK_ASSIGNED", $"Công việc mới: {r.Title}", null, $"/projects/{projectId}?task={id}", "PROJECT_TASK", id, ct);
+        await NotifyCollaboratorsAsync(c, tx, projectId, id, r.Title, collaborators, r.AssigneeUserId, ct);
         await tx.CommitAsync(ct);
         return id;
     }
@@ -536,13 +541,18 @@ OUTPUT INSERTED.Id VALUES (@projectId, @PhaseId, @ParentTaskId, @sort, @Title, @
     public async Task UpdateTaskAsync(long projectId, long taskId, UpsertTaskRequest r, CancellationToken ct = default)
     {
         RequireManage();
+        r = NormalizeTask(r);
         ValidateTask(r);
         if (r.ParentTaskId == taskId) throw ValidationException.For("parentTaskId", "A task cannot be its own parent.");
         await using var c = await _db.OpenAsync(ct);
-        await LoadAccessibleAsync(c, projectId);
+        var project = await LoadAccessibleAsync(c, projectId);
         await EnsureTaskRefsAsync(c, projectId, r);
-        var oldAssignee = await c.ExecuteScalarAsync<long?>("SELECT AssigneeUserId FROM prj.ProjectTasks WHERE Id=@taskId AND ProjectId=@projectId AND IsDeleted=0", new { taskId, projectId });
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        var before = await TaskSnapshotAsync(c, tx, projectId, taskId) ?? throw new NotFoundException("Task", taskId);
+        var oldAssignee = before.Row.AssigneeUserId;
+        var oldCollaborators = ParseCollaborators(before.Row.CollaboratorIdsCsv);
+        var addedCollaborators = ParseCollaborators(r.CollaboratorIdsCsv).Except(oldCollaborators).ToList();
+        await EnsureTaskPeopleAsync(c, tx, projectId, project.PmId, r.ApproverUserId, addedCollaborators, before.Row.ApproverUserId);
         var n = await c.ExecuteAsync(@"
 UPDATE prj.ProjectTasks SET PhaseId=@PhaseId, ParentTaskId=@ParentTaskId, SortOrder=ISNULL(@SortOrder, SortOrder), Title=@Title, Description=@Description,
    SkillCode=@SkillCode, AssigneeUserId=@AssigneeUserId, ReviewerUserId=@ReviewerUserId, ApproverUserId=@ApproverUserId, CollaboratorIdsCsv=@CollaboratorIdsCsv,
@@ -558,9 +568,13 @@ WHERE Id=@taskId AND ProjectId=@projectId AND IsDeleted=0 AND (@rv IS NULL OR Ro
             }, tx);
         if (n == 0) throw new ConflictException("The task was modified by someone else or does not exist.");
         await RecalculateAsync(c, tx, projectId);
-        await _audit.WriteAsync(c, tx, "UPDATE", "PROJECT_TASK", taskId, null, r with { RowVersion = null }, ct);
-        if (r.AssigneeUserId is not null && r.AssigneeUserId != oldAssignee && r.AssigneeUserId != _user.UserId && Notifier is { } nw)
-            await nw.NotifyAsync(c, tx, r.AssigneeUserId.Value, "PROJECT_TASK_ASSIGNED", $"Bạn được giao công việc: {r.Title}", null, $"/projects/{projectId}?task={taskId}", "PROJECT_TASK", taskId, ct);
+        var changes = Diff(before, (await TaskSnapshotAsync(c, tx, projectId, taskId))!);
+        await _audit.WriteAsync(c, tx, "UPDATE", "PROJECT_TASK", taskId, changes.ToDictionary(x => x.Field, x => x.Old), changes.ToDictionary(x => x.Field, x => x.New), ct);
+        if (changes.Count > 0) await WriteTaskHistoryAsync(c, tx, projectId, taskId, "UPDATE", changes, null, ct);
+        var assigneeNotified = r.AssigneeUserId is not null && r.AssigneeUserId != oldAssignee && r.AssigneeUserId != _user.UserId;
+        if (assigneeNotified && Notifier is { } nw)
+            await nw.NotifyAsync(c, tx, r.AssigneeUserId!.Value, "PROJECT_TASK_ASSIGNED", $"Bạn được giao công việc: {r.Title}", null, $"/projects/{projectId}?task={taskId}", "PROJECT_TASK", taskId, ct);
+        await NotifyCollaboratorsAsync(c, tx, projectId, taskId, r.Title, addedCollaborators, assigneeNotified ? r.AssigneeUserId : null, ct);
         await tx.CommitAsync(ct);
     }
 
@@ -578,6 +592,7 @@ WHERE Id=@taskId AND ProjectId=@projectId AND IsDeleted=0 AND (@rv IS NULL OR Ro
         await c.ExecuteAsync("DELETE FROM prj.ProjectTaskDependencies WHERE PredecessorId=@taskId OR SuccessorId=@taskId", new { taskId }, tx);
         await RecalculateAsync(c, tx, projectId);
         await _audit.WriteAsync(c, tx, "DELETE", "PROJECT_TASK", taskId, null, null, ct);
+        await WriteTaskHistoryAsync(c, tx, projectId, taskId, "DELETE", Array.Empty<(string, string?, string?)>(), null, ct);
         await tx.CommitAsync(ct);
     }
 
@@ -594,23 +609,35 @@ WHERE Id=@taskId AND ProjectId=@projectId AND IsDeleted=0 AND (@rv IS NULL OR Ro
         if (t.Id == 0) throw new NotFoundException("Task", taskId);
         var involved = _user.UserId is { } me && (t.AssigneeUserId == me || t.ReviewerUserId == me || t.ApproverUserId == me);
         if (!_user.Has(ProjectPermissions.Manage) && !(involved && _user.Has(ProjectPermissions.TasksUpdate))) throw new ForbiddenException();
+        var checklist = r.ChecklistJson is null ? null : TaskChecklist.Parse(r.ChecklistJson);
+        if (checklist is not null && !_user.Has(ProjectPermissions.Manage))
+        {
+            // people working on the task tick items off; only the project manager changes what the checklist contains
+            var current = TaskChecklist.Parse(await c.ExecuteScalarAsync<string?>("SELECT ChecklistJson FROM prj.ProjectTasks WHERE Id=@taskId", new { taskId }));
+            if (!current.Select(i => i.Text).SequenceEqual(checklist.Select(i => i.Text)))
+                throw ValidationException.For("checklistJson", "Only the done state of checklist items can be changed.");
+        }
+        r = r with { ChecklistJson = checklist is null ? null : TaskChecklist.Serialize(checklist) ?? "" };
         if (r.Status == ProjectTaskStatuses.Done && t.RequiresCustomerApproval)
         {
             var approved = await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM prj.ProjectApprovals WHERE TaskId=@taskId AND Status='APPROVED'", new { taskId });
             if (approved == 0) throw new BusinessRuleException("customer_approval_required", "This task requires the customer's confirmation before it can be completed.");
         }
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        var before = (await TaskSnapshotAsync(c, tx, projectId, taskId))!;
         await c.ExecuteAsync($@"
 UPDATE prj.ProjectTasks SET
   Status = ISNULL(@Status, Status),
   ProgressPercent = CASE WHEN @Status='DONE' THEN 100 ELSE ISNULL(@ProgressPercent, ProgressPercent) END,
-  ChecklistJson = ISNULL(@ChecklistJson, ChecklistJson),
+  ChecklistJson = CASE WHEN @ChecklistJson IS NULL THEN ChecklistJson WHEN @ChecklistJson = '' THEN NULL ELSE @ChecklistJson END,
   ActualStartDate = CASE WHEN ActualStartDate IS NULL AND (@Status IN ('IN_PROGRESS','IN_REVIEW','DONE') OR @ProgressPercent > 0) THEN {VietnamTime.SqlToday} ELSE ActualStartDate END,
   ActualEndDate = CASE WHEN @Status='DONE' THEN {VietnamTime.SqlToday} WHEN @Status IS NOT NULL THEN NULL ELSE ActualEndDate END,
   UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
 WHERE Id=@taskId", new { taskId, r.Status, r.ProgressPercent, r.ChecklistJson, uid = _user.UserId }, tx);
         await RecalculateAsync(c, tx, projectId);
         await _audit.WriteAsync(c, tx, "PROGRESS", "PROJECT_TASK", taskId, new { t.Status }, r, ct);
+        var progressChanges = Diff(before, (await TaskSnapshotAsync(c, tx, projectId, taskId))!);
+        if (progressChanges.Count > 0) await WriteTaskHistoryAsync(c, tx, projectId, taskId, "PROGRESS", progressChanges, null, ct);
         await tx.CommitAsync(ct);
     }
 
@@ -708,30 +735,56 @@ JOIN prj.ProjectTasks t ON t.Id=d.SuccessorId WHERE t.ProjectId=@projectId AND t
     // ------------------------------------------------------------------ staffing
     /// <summary>
     /// Ranks staff for a skill: level (40%), experience (20%), availability = fewer open project tasks (30%), fewer active projects (10%).
-    /// A suggestion only — the project manager decides the assignment.
+    /// With <paramref name="projectId"/> (caller must have access to it) the project's product line counts too: level 35%, experience 15%,
+    /// open tasks 25%, active projects 10%, product-line skill 15%; <paramref name="productLineOnly"/> keeps only staff with that skill.
+    /// Every row carries the current workload (open / overdue project tasks, active projects, total allocation). A suggestion only —
+    /// the project manager decides the assignment.
     /// </summary>
-    public async Task<IReadOnlyList<StaffSuggestion>> SuggestStaffAsync(string skillCode, int minLevel = 1, CancellationToken ct = default)
+    public async Task<IReadOnlyList<StaffSuggestion>> SuggestStaffAsync(string skillCode, int minLevel = 1, long? projectId = null, bool productLineOnly = false,
+        CancellationToken ct = default)
     {
         if (IsCustomer || !_user.Has(ProjectPermissions.View)) throw new ForbiddenException();
         Validate(!string.IsNullOrWhiteSpace(skillCode), "skillCode", "Skill is required.");
+        Validate(minLevel is >= 1 and <= 5, "minLevel", "Minimum level must be 1..5.");
         await using var c = await _db.OpenAsync(ct);
-        var rows = (await c.QueryAsync<(long UserId, string FullName, string SkillCode, int Level, decimal? Years, int OpenTasks, int ActiveProjects)>(@"
+        string? productLine = null;
+        if (projectId is not null)
+        {
+            await LoadAccessibleAsync(c, projectId.Value);
+            productLine = await c.ExecuteScalarAsync<string?>("SELECT ProductLine FROM prj.Projects WHERE Id=@projectId", new { projectId });
+        }
+        Validate(!productLineOnly || productLine is not null, "productLineOnly", "The project has no product line.");
+        var rows = (await c.QueryAsync<(long UserId, string FullName, string SkillCode, int Level, decimal? Years, int OpenTasks, int OverdueTasks, int ActiveProjects,
+            int AllocationPercent, int LineLevel, bool IsMember)>($@"
 SELECT u.Id, u.FullName, s.SkillCode, s.Level, s.YearsOfExperience,
   (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.AssigneeUserId=u.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED')) AS OpenTasks,
+  (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.AssigneeUserId=u.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday}) AS OverdueTasks,
   (SELECT COUNT(DISTINCT m.ProjectId) FROM prj.ProjectMembers m JOIN prj.Projects p ON p.Id=m.ProjectId
-     WHERE m.UserId=u.Id AND p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED','WARRANTY')) AS ActiveProjects
+     WHERE m.UserId=u.Id AND p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED','WARRANTY')) AS ActiveProjects,
+  ISNULL((SELECT SUM(m.AllocationPercent) FROM prj.ProjectMembers m JOIN prj.Projects p ON p.Id=m.ProjectId
+     WHERE m.UserId=u.Id AND p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED','WARRANTY')), 0) AS AllocationPercent,
+  ISNULL((SELECT MAX(x.Level) FROM sec.EmployeeSkills x WHERE x.UserId=u.Id AND x.SkillCode=@productLine), 0) AS LineLevel,
+  CAST(CASE WHEN EXISTS (SELECT 1 FROM prj.ProjectMembers m WHERE m.ProjectId=@projectId AND m.UserId=u.Id) THEN 1 ELSE 0 END AS BIT) AS IsMember
 FROM sec.EmployeeSkills s JOIN sec.Users u ON u.Id=s.UserId
-WHERE s.SkillCode=@skillCode AND s.Level >= @minLevel AND u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'", new { skillCode, minLevel })).ToList();
+WHERE s.SkillCode=@skillCode AND s.Level >= @minLevel AND u.IsActive=1 AND u.IsDeleted=0 AND u.UserType='STAFF'
+  AND (@lineOnly=0 OR EXISTS (SELECT 1 FROM sec.EmployeeSkills x WHERE x.UserId=u.Id AND x.SkillCode=@productLine))",
+            new { skillCode = skillCode.Trim().ToUpperInvariant(), minLevel, productLine = productLine ?? "", projectId = projectId ?? -1, lineOnly = productLineOnly ? 1 : 0 })).ToList();
         if (rows.Count == 0) return Array.Empty<StaffSuggestion>();
         var maxTasks = Math.Max(1, rows.Max(r => r.OpenTasks));
         var maxProjects = Math.Max(1, rows.Max(r => r.ActiveProjects));
         return rows.Select(r =>
         {
-            var score = 0.4 * r.Level / 5.0 + 0.2 * Math.Min(1.0, (double)(r.Years ?? 0) / 10.0)
-                        + 0.3 * (1 - (double)r.OpenTasks / maxTasks) + 0.1 * (1 - (double)r.ActiveProjects / maxProjects);
-            var reason = $"Trình độ {r.Level}/5" + (r.Years is not null ? $", {r.Years} năm kinh nghiệm" : "") + $", đang có {r.OpenTasks} công việc mở, {r.ActiveProjects} dự án đang chạy";
-            return new StaffSuggestion(r.UserId, r.FullName, r.SkillCode, r.Level, r.Years, r.OpenTasks, r.ActiveProjects, Math.Round(score * 100, 1), reason);
-        }).OrderByDescending(s => s.Score).ToList();
+            double level = r.Level / 5.0, years = Math.Min(1.0, (double)(r.Years ?? 0) / 10.0),
+                tasks = 1 - (double)r.OpenTasks / maxTasks, projects = 1 - (double)r.ActiveProjects / maxProjects;
+            var score = productLine is null
+                ? 0.4 * level + 0.2 * years + 0.3 * tasks + 0.1 * projects
+                : 0.35 * level + 0.15 * years + 0.25 * tasks + 0.1 * projects + 0.15 * r.LineLevel / 5.0;
+            var reason = $"Trình độ {r.Level}/5" + (r.Years is not null ? $", {r.Years} năm kinh nghiệm" : "")
+                         + (productLine is not null ? (r.LineLevel > 0 ? $", {productLine} cấp {r.LineLevel}/5" : $", chưa có kỹ năng {productLine}") : "")
+                         + $", đang có {r.OpenTasks} công việc mở ({r.OverdueTasks} trễ hạn), {r.ActiveProjects} dự án đang chạy, phân bổ {r.AllocationPercent}%";
+            return new StaffSuggestion(r.UserId, r.FullName, r.SkillCode, r.Level, r.Years, r.OpenTasks, r.ActiveProjects, Math.Round(score * 100, 1), reason,
+                r.OverdueTasks, r.AllocationPercent, productLine is null ? null : r.LineLevel, r.IsMember, productLine);
+        }).OrderByDescending(s => s.Score).ThenBy(s => s.FullName).ToList();
     }
 
     // ------------------------------------------------------------------ comments
@@ -925,42 +978,17 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
 
     // customer data center: ProjectService.DataCenter.cs
 
-    public async Task<IEnumerable<dynamic>> ListTemplatesAsync(CancellationToken ct = default)
+    public async Task<IEnumerable<dynamic>> ListTemplatesAsync(bool activeOnly = false, CancellationToken ct = default)
     {
         await using var c = await _db.OpenAsync(ct);
         return await c.QueryAsync(@"SELECT t.Id, t.Code, t.Name, t.ProductLine, t.IsActive,
  (SELECT i.Id, i.SortOrder, i.PhaseCode, i.Title, i.SkillCode, i.DurationDays, i.IsMilestone, i.RequiresCustomerApproval, i.ApprovalType, i.IsCustomerVisible
   FROM prj.ChecklistTemplateItems i WHERE i.TemplateId=t.Id ORDER BY i.SortOrder FOR JSON PATH) AS ItemsJson
-FROM prj.ChecklistTemplates t ORDER BY t.ProductLine, t.Code");
+FROM prj.ChecklistTemplates t WHERE @activeOnly=0 OR t.IsActive=1 ORDER BY t.ProductLine, t.Code", new { activeOnly });
     }
 
     public sealed record TemplateItemInput(string PhaseCode, string Title, string? SkillCode, int DurationDays, bool IsMilestone, bool RequiresCustomerApproval, string? ApprovalType, bool IsCustomerVisible = true);
     public sealed record TemplateInput(string Code, string Name, string ProductLine, bool IsActive, IReadOnlyList<TemplateItemInput> Items);
-
-    /// <summary>Creates or replaces a checklist template (items fully replaced). Existing projects are not affected.</summary>
-    public async Task<long> SaveTemplateAsync(TemplateInput t, CancellationToken ct = default)
-    {
-        if (IsCustomer || !_user.Has(ProjectPermissions.TemplatesManage)) throw new ForbiddenException();
-        Validate(!string.IsNullOrWhiteSpace(t.Code) && t.Code.Length <= 50, "code", "Code is required.");
-        Validate(t.Items.Count is > 0 and <= 300, "items", "Template needs 1..300 items.");
-        Validate(t.Items.All(i => StandardPhases.All.Any(p => p.Code == i.PhaseCode) && i.DurationDays > 0 && !string.IsNullOrWhiteSpace(i.Title)), "items", "Each item needs a valid phase, title and duration > 0.");
-        await using var c = await _db.OpenAsync(ct);
-        await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var id = await c.ExecuteScalarAsync<long>(@"
-MERGE prj.ChecklistTemplates AS x USING (SELECT @Code AS Code) s ON x.Code=s.Code
-WHEN MATCHED THEN UPDATE SET Name=@Name, ProductLine=@ProductLine, IsActive=@IsActive, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
-WHEN NOT MATCHED THEN INSERT (Code, Name, ProductLine, IsActive, CreatedBy) VALUES (@Code, @Name, @ProductLine, @IsActive, @uid)
-OUTPUT INSERTED.Id;", new { t.Code, t.Name, t.ProductLine, t.IsActive, uid = _user.UserId }, tx);
-        await c.ExecuteAsync("DELETE FROM prj.ChecklistTemplateItems WHERE TemplateId=@id", new { id }, tx);
-        var order = 0;
-        foreach (var i in t.Items)
-            await c.ExecuteAsync(@"INSERT INTO prj.ChecklistTemplateItems (TemplateId, SortOrder, PhaseCode, Title, SkillCode, DurationDays, IsMilestone, RequiresCustomerApproval, ApprovalType, IsCustomerVisible)
-VALUES (@id, @ord, @PhaseCode, @Title, @SkillCode, @DurationDays, @IsMilestone, @RequiresCustomerApproval, @ApprovalType, @IsCustomerVisible)",
-                new { id, ord = ++order, i.PhaseCode, i.Title, i.SkillCode, i.DurationDays, i.IsMilestone, i.RequiresCustomerApproval, i.ApprovalType, i.IsCustomerVisible }, tx);
-        await _audit.WriteAsync(c, tx, "SAVE", "CHECKLIST_TEMPLATE", id, null, new { t.Code, items = t.Items.Count }, ct);
-        await tx.CommitAsync(ct);
-        return id;
-    }
 
     // ------------------------------------------------------------------ helpers
     private static void ValidateTask(UpsertTaskRequest r)

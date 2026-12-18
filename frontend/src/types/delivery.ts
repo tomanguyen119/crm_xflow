@@ -53,7 +53,8 @@ export interface DataSubmissionAction {
   note?: string | null; internalNote?: string | null; fileId?: number | null; fileName?: string | null; actorName: string; actorType: string; createdAt: string;
 }
 export interface DataSubmissionHistory { rootSubmissionId: number; versions: DataSubmissionVersion[]; history: DataSubmissionAction[] }
-export interface StaffSuggestion { userId: number; fullName: string; skillCode?: string | null; skillLevel: number; yearsOfExperience?: number | null; openTasks: number; activeProjects: number; score: number; reason: string }
+export interface StaffSuggestion { userId: number; fullName: string; skillCode?: string | null; skillLevel: number; yearsOfExperience?: number | null; openTasks: number; activeProjects: number; score: number; reason: string;
+  overdueTasks?: number; allocationPercent?: number; productLineLevel?: number | null; isProjectMember?: boolean; productLine?: string | null }
 
 export interface TicketListItem {
   id: number; code: string; customerId: number; customerName: string; productLine?: string | null; ticketType: string; title: string; impact: string; priority: string;

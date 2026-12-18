@@ -122,6 +122,10 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/meetings/{meetingId}/complete | `{ minutes, minutesFileId?, attendedUserIds?, attendedContactIds?, rowVersion? }`; minutes required (400); 422 `meeting_not_started`; TRAINING with customer attendees needs `attendedContactIds`; file = entityType `PROJECT_MEETING` of this meeting |
 | POST | /api/v1/projects/{id}/meetings/{meetingId}/cancel | `{ reason, rowVersion? }` |
 | GET | /api/v1/customers/{id}/trainings | `customers.view` + customer data scope (404 outside) — completed trainings `{ id, projectId, projectCode, projectName, title, startAt, endAt, location, minutes, minutesFileId, minutesFileName, completedAt, trainers[], trainees[] }` |
+| GET | /api/v1/projects/staff-suggestions?skillCode&minLevel&projectId&productLineOnly | ranked staff with reason and workload (openTasks, overdueTasks, activeProjects, allocationPercent); with projectId: productLineLevel boost, isProjectMember |
+| GET | /api/v1/projects/{id}/tasks/{taskId}/history | `[{id, action, field, oldValue, newValue, changedBy, changedByName, changedAt}]` newest first; staff with project access only |
+| GET/POST | /api/v1/projects/checklist-templates(?activeOnly) | `projects.templates.manage` for POST (create only; duplicate code → 422 `checklist_template_code_exists`) |
+| GET/PUT/DELETE | /api/v1/projects/checklist-templates/{templateId} | detail with items; PUT `{name, productLine, isActive, items[]}` replaces items; DELETE deactivates (`projects.templates.manage`) |
 
 ### Customer portal — customer accounts only (staff get 403); always limited to the user's own company
 | Method | Route | Permission |

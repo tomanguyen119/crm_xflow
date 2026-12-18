@@ -96,7 +96,7 @@ public static class AutomationCatalog
         ["project.created"] = "Dự án triển khai mới", ["project.status_changed"] = "Dự án đổi giai đoạn",
         ["project.approval_requested"] = "Gửi khách phê duyệt", ["project.approval_responded"] = "Khách phản hồi phê duyệt",
         ["project.accepted"] = "Khách nghiệm thu dự án", ["project.customer_commented"] = "Khách bình luận dự án",
-        ["project.data_submitted"] = "Khách gửi dữ liệu", ["project.meeting_scheduled"] = "Lên lịch họp/đào tạo dự án",
+        ["project.data_submitted"] = "Khách gửi dữ liệu", ["project.task_overdue"] = "Công việc dự án quá hạn", ["project.meeting_scheduled"] = "Lên lịch họp/đào tạo dự án",
         ["project.meeting_completed"] = "Hoàn thành họp/đào tạo dự án (có biên bản)", ["ticket.created"] = "Ticket mới", ["ticket.status_changed"] = "Ticket đổi trạng thái",
         ["ticket.assigned"] = "Ticket được phân công", ["ticket.sla_warning"] = "Ticket sắp vi phạm SLA", ["ticket.sla_breached"] = "Ticket vi phạm SLA",
         ["ticket.customer_replied"] = "Khách phản hồi ticket", ["ticket.closed"] = "Ticket đã đóng", ["change_request.created"] = "Yêu cầu thay đổi mới", ["change_request.status_changed"] = "Yêu cầu thay đổi đổi trạng thái",

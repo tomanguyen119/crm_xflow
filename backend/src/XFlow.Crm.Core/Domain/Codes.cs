@@ -73,7 +73,7 @@ public static class EventTypes
         "quotation.accepted", "quotation.declined", "quotation.version_created", "payment.rejected", "payment.bank_unmatched",
         "payment.refund_requested", "payment.refunded", "payment.refund_rejected", "contract.deployment_condition_lost", "contract.deployment_condition_restored",
         "project.created", "project.status_changed", "project.approval_requested", "project.approval_responded", "project.accepted",
-        "project.customer_commented", "project.data_submitted", "project.meeting_scheduled", "project.meeting_completed",
+        "project.customer_commented", "project.data_submitted", "project.meeting_scheduled", "project.meeting_completed", "project.task_overdue",
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
         "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
         CampaignSent, CampaignLinkClicked

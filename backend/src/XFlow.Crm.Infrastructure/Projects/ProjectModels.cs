@@ -58,4 +58,5 @@ public sealed record GanttData(IReadOnlyList<GanttBar> Bars, IReadOnlyList<Gantt
     DateTime? BaselineEnd, int CriticalTaskCount, int DelayedTaskCount);
 
 public sealed record StaffSuggestion(long UserId, string FullName, string? SkillCode, int SkillLevel, decimal? YearsOfExperience,
-    int OpenTasks, int ActiveProjects, double Score, string Reason);
+    int OpenTasks, int ActiveProjects, double Score, string Reason, int OverdueTasks = 0, int AllocationPercent = 0, int? ProductLineLevel = null,
+    bool IsProjectMember = false, string? ProductLine = null);
