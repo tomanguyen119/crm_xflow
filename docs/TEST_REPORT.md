@@ -6,9 +6,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **656 / 656 pass**, 0 skip, ~70 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **681 / 681 pass**, 0 skip, ~70 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **161 / 161 pass** (27 file) |
+| Frontend unit | Vitest | **225 / 225 pass** (35 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |

@@ -156,12 +156,12 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
   return (
     <Card title={t('projectDocuments.title')} actions={(
       <>
-        <Select aria-label={t('projectDocuments.phase')} className="h-8 w-44" value={phaseFilter} onChange={(e) => setPhaseFilter(e.target.value)}>
+        <Select aria-label={t('projectDocuments.phase')} className="h-8 !w-44" value={phaseFilter} onChange={(e) => setPhaseFilter(e.target.value)}>
           <option value="">{t('projectDocuments.allPhases')}</option>
           {phases.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           <option value="none">{t('projectDocuments.noPhase')}</option>
         </Select>
-        <Select aria-label={t('projectDocuments.docType')} className="h-8 w-44" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+        <Select aria-label={t('projectDocuments.docType')} className="h-8 !w-44" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
           <option value="">{t('projectDocuments.allTypes')}</option>
           {ProjectDocumentTypes.map((c) => <option key={c} value={c}>{t(`projectDocuments.types.${c}`)}</option>)}
         </Select>

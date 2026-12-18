@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **310 endpoint** trong 51 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **337 endpoint** trong 58 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -154,6 +154,12 @@
 | GET | `/api/v1/customers/{id}` |  |
 | PUT | `/api/v1/customers/{id}` |  |
 | DELETE | `/api/v1/customers/{id}` |  |
+
+## CustomerTrainings
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/customers/{customerId}/trainings` |  |
 
 ## Dashboard
 
@@ -360,7 +366,7 @@
 | GET | `/api/v1/portal/projects/{id}/gantt` |  |
 | GET | `/api/v1/portal/projects/{id}/comments` |  |
 | POST | `/api/v1/portal/projects/{id}/comments` |  |
-| GET | `/api/v1/portal/projects/{id}/mentionable` | People the customer can @mention (project team shown on the portal) |
+| GET | `/api/v1/portal/projects/{id}/mentionable` |  |
 | GET | `/api/v1/portal/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/portal/projects/{id}/data-submissions` |  |
 | GET | `/api/v1/portal/projects/{id}/data-submissions/{submissionId}/history` |  |
@@ -369,12 +375,31 @@
 | GET | `/api/v1/portal/tickets` |  |
 | POST | `/api/v1/portal/tickets` |  |
 | GET | `/api/v1/portal/tickets/{id}` |  |
+| GET | `/api/v1/portal/tickets/{id}/mentionable` |  |
 | POST | `/api/v1/portal/tickets/{id}/comments` |  |
-| GET | `/api/v1/portal/tickets/{id}/mentionable` | Support staff the customer can @mention (assignee, staff who replied publicly) |
 | POST | `/api/v1/portal/tickets/{id}/confirm` |  |
 | POST | `/api/v1/portal/tickets/{id}/rating` |  |
 | GET | `/api/v1/portal/kb` |  |
 | GET | `/api/v1/portal/kb/{id}` |  |
+
+## PortalMeetings
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/projects/{projectId}/meetings` |  |
+| GET | `/api/v1/portal/meetings/upcoming` |  |
+
+## PortalOverview
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/dashboard/projects` |  |
+
+## PortalProjectDocuments
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/projects/{projectId}/documents` |  |
 
 ## PriceLists
 
@@ -405,6 +430,36 @@
 | DELETE | `/api/v1/products/{id}` |  |
 | POST | `/api/v1/products/{id}/modules` |  |
 
+## ProjectDocuments
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{projectId}/documents` |  |
+| POST | `/api/v1/projects/{projectId}/documents` |  |
+| PUT | `/api/v1/projects/{projectId}/documents/{fileId}` |  |
+| POST | `/api/v1/projects/{projectId}/documents/{fileId}/share` |  |
+| GET | `/api/v1/projects/{projectId}/documents/{fileId}/versions` |  |
+
+## ProjectMeetings
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{projectId}/meetings` |  |
+| POST | `/api/v1/projects/{projectId}/meetings` |  |
+| GET | `/api/v1/projects/{projectId}/meetings/{meetingId}` |  |
+| PUT | `/api/v1/projects/{projectId}/meetings/{meetingId}` |  |
+| POST | `/api/v1/projects/{projectId}/meetings/{meetingId}/complete` |  |
+| POST | `/api/v1/projects/{projectId}/meetings/{meetingId}/cancel` |  |
+
+## ProjectPlanning
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{id}/tasks/{taskId}/history` |  |
+| GET | `/api/v1/projects/checklist-templates/{templateId}` |  |
+| PUT | `/api/v1/projects/checklist-templates/{templateId}` |  |
+| DELETE | `/api/v1/projects/checklist-templates/{templateId}` |  |
+
 ## Projects
 
 | Method | Path | Mô tả |
@@ -423,25 +478,21 @@
 | PUT | `/api/v1/projects/{id}/tasks/{taskId}` |  |
 | DELETE | `/api/v1/projects/{id}/tasks/{taskId}` |  |
 | POST | `/api/v1/projects/{id}/tasks/{taskId}/progress` |  |
-| GET | `/api/v1/projects/{id}/tasks/{taskId}/history` | Lịch sử thay đổi task (từng trường, cũ → mới, ai, khi nào) |
 | POST | `/api/v1/projects/{id}/dependencies` |  |
 | DELETE | `/api/v1/projects/{id}/dependencies/{predecessorId}/{successorId}` |  |
 | GET | `/api/v1/projects/{id}/gantt` |  |
 | GET | `/api/v1/projects/{id}/comments` |  |
 | POST | `/api/v1/projects/{id}/comments` |  |
-| GET | `/api/v1/projects/{id}/mentionable` | Project members (and PM) who can be @mentioned |
+| GET | `/api/v1/projects/{id}/mentionable` |  |
 | POST | `/api/v1/projects/{id}/approvals` |  |
 | POST | `/api/v1/projects/{id}/approvals/{approvalId}/cancel` |  |
 | GET | `/api/v1/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/projects/{id}/data-submissions` |  |
-| POST | `/api/v1/projects/{id}/data-submissions/{submissionId}/review` |  |
 | GET | `/api/v1/projects/{id}/data-submissions/{submissionId}/history` |  |
+| POST | `/api/v1/projects/{id}/data-submissions/{submissionId}/review` |  |
 | GET | `/api/v1/projects/staff-suggestions` |  |
 | GET | `/api/v1/projects/checklist-templates` |  |
-| POST | `/api/v1/projects/checklist-templates` | Tạo mẫu (mã trùng → 422 `checklist_template_code_exists`) |
-| GET | `/api/v1/projects/checklist-templates/{templateId}` |  |
-| PUT | `/api/v1/projects/checklist-templates/{templateId}` | Sửa mẫu, thay toàn bộ hạng mục |
-| DELETE | `/api/v1/projects/checklist-templates/{templateId}` | Ngừng sử dụng mẫu |
+| POST | `/api/v1/projects/checklist-templates` |  |
 
 ## PublicUnsubscribe
 
@@ -536,8 +587,8 @@
 | PUT | `/api/v1/tickets/{id}` |  |
 | POST | `/api/v1/tickets/{id}/assign` |  |
 | POST | `/api/v1/tickets/{id}/status` |  |
+| GET | `/api/v1/tickets/{id}/mentionable` |  |
 | POST | `/api/v1/tickets/{id}/comments` |  |
-| GET | `/api/v1/tickets/{id}/mentionable` | Support staff who can be @mentioned on the ticket |
 | POST | `/api/v1/tickets/{id}/scope` |  |
 | POST | `/api/v1/tickets/{id}/change-request` |  |
 | POST | `/api/v1/tickets/{id}/project-task` |  |

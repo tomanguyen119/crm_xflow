@@ -12,7 +12,7 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 83 trong 11 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 88 trong 11 schema. **View:** `sales.vReceivables`
 
 ## Mục lục
 
@@ -22,7 +22,7 @@
 - **discovery** (4 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
 - **intg** (4 bảng) — Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
 - **mkt** (10 bảng) — Marketing: mẫu tin, nhật ký gửi, huỷ đăng ký, phân khúc, chiến dịch, người nhận, tracking, tag.
-- **prj** (10 bảng) — Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
+- **prj** (15 bảng) — Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
 - **sales** (9 bảng) — Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
 - **sec** (8 bảng) — Bảo mật & tổ chức: người dùng, phòng ban, vai trò, quyền, refresh token, kỹ năng nhân sự.
 - **sup** (7 bảng) — Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
@@ -407,7 +407,6 @@ Index: `IX_Customers_Domain` (WebsiteDomain) WHERE ([WebsiteDomain] IS NOT NULL 
 | Status | varchar(20) | NOT NULL |  |  |  |
 | Score | int | NULL |  |  |  |
 | Grade | varchar(10) | NULL |  |  |  |
-| Qualification | varchar(20) | NULL |  |  | QUALIFIED / UNQUALIFIED (LeadScorer), migration 0455 |
 | ScoreReasonsJson | nvarchar(max) | NULL |  |  |  |
 | ScoredAt | datetime2 | NULL |  |  |  |
 | Priority | varchar(10) | NOT NULL |  |  |  |
@@ -428,8 +427,9 @@ Index: `IX_Customers_Domain` (WebsiteDomain) WHERE ([WebsiteDomain] IS NOT NULL 
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| Qualification | varchar(20) | NULL |  |  |  |
 
-Index: `IX_Leads_Email` (NormalizedEmail) WHERE ([NormalizedEmail] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_Owner` (OwnerUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Leads_OwnerAssignedAt` (OwnerUserId, AssignedAt); `IX_Leads_Phone` (NormalizedPhone) WHERE ([NormalizedPhone] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_Source` (SourceWebsite, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_Leads_Status` (Status, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_Leads_TaxCode` (TaxCode) WHERE ([TaxCode] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_UtmCampaign` (UtmCampaign) WHERE ([UtmCampaign] IS NOT NULL AND [IsDeleted]=(0)); `IX_Rpt_Leads_CompanyName` (NormalizedCompanyName) WHERE ([NormalizedCompanyName] IS NOT NULL AND [IsDeleted]=(0)); `IX_Rpt_Leads_CreatedAt` (CreatedAt) WHERE ([IsDeleted]=(0))
+Index: `IX_Leads_Email` (NormalizedEmail) WHERE ([NormalizedEmail] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_Owner` (OwnerUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Leads_OwnerAssignedAt` (OwnerUserId, AssignedAt); `IX_Leads_Phone` (NormalizedPhone) WHERE ([NormalizedPhone] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_Qualification` (Qualification, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_Leads_Source` (SourceWebsite, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_Leads_Status` (Status, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_Leads_TaxCode` (TaxCode) WHERE ([TaxCode] IS NOT NULL AND [IsDeleted]=(0)); `IX_Leads_UtmCampaign` (UtmCampaign) WHERE ([UtmCampaign] IS NOT NULL AND [IsDeleted]=(0)); `IX_Rpt_Leads_CompanyName` (NormalizedCompanyName) WHERE ([NormalizedCompanyName] IS NOT NULL AND [IsDeleted]=(0)); `IX_Rpt_Leads_CreatedAt` (CreatedAt) WHERE ([IsDeleted]=(0))
 
 ### crm.Opportunities
 
@@ -1085,6 +1085,25 @@ Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, c�
 
 Index: `UQ_ChecklistTemplates_Code` (Code) UNIQUE
 
+### prj.DataSubmissionHistory
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| SubmissionId | bigint | NOT NULL |  | prj.DataSubmissions |  |
+| RootSubmissionId | bigint | NOT NULL |  | prj.DataSubmissions |  |
+| VersionNo | int | NOT NULL |  |  |  |
+| Action | varchar(20) | NOT NULL |  |  |  |
+| FromStatus | varchar(20) | NULL |  |  |  |
+| ToStatus | varchar(20) | NOT NULL |  |  |  |
+| Note | nvarchar(2000) | NULL |  |  |  |
+| InternalNote | nvarchar(2000) | NULL |  |  |  |
+| FileId | bigint | NULL |  | core.Files |  |
+| ActorUserId | bigint | NOT NULL |  | sec.Users |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_DataSubmissionHistory_Root` (RootSubmissionId, CreatedAt, Id)
+
 ### prj.DataSubmissions
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1102,34 +1121,13 @@ Index: `UQ_ChecklistTemplates_Code` (Code) UNIQUE
 | SubmittedBy | bigint | NOT NULL |  | sec.Users |  |
 | SubmittedAt | datetime2 | NOT NULL |  |  |  |
 | IsDeleted | bit | NOT NULL |  |  |  |
-| VersionNo | int | NOT NULL |  |  | 1 = first submission (0875) |
-| RootSubmissionId | bigint | NULL |  | prj.DataSubmissions | first version of the chain (0875) |
-| PreviousSubmissionId | bigint | NULL |  | prj.DataSubmissions | version this one corrects (0875) |
-| SupersededById | bigint | NULL |  | prj.DataSubmissions | newer version; set = closed, read-only (0875) |
-| SupersededAt | datetime2 | NULL |  |  | (0875) |
-
-Index: `IX_DataSubmissions_Project` (ProjectId, Status) WHERE ([IsDeleted]=(0)); `UX_DataSubmissions_Previous` (PreviousSubmissionId) UNIQUE WHERE NOT NULL; `IX_DataSubmissions_Root` (RootSubmissionId, VersionNo)
-
-### prj.DataSubmissionHistory
-
-One row per action on a data submission chain (0875), written in the action's transaction.
-
-| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
-|---|---|---|---|---|---|
-| Id | bigint | NOT NULL | PK |  | identity |
-| SubmissionId | bigint | NOT NULL |  | prj.DataSubmissions | version acted on |
-| RootSubmissionId | bigint | NOT NULL |  | prj.DataSubmissions |  |
 | VersionNo | int | NOT NULL |  |  |  |
-| Action | varchar(20) | NOT NULL |  |  | SUBMITTED / RESUBMITTED / REVIEWED |
-| FromStatus | varchar(20) | NULL |  |  |  |
-| ToStatus | varchar(20) | NOT NULL |  |  |  |
-| Note | nvarchar(2000) | NULL |  |  | customer-visible |
-| InternalNote | nvarchar(2000) | NULL |  |  | staff only, never returned to the portal |
-| FileId | bigint | NULL |  | core.Files | file sent with (re)submission |
-| ActorUserId | bigint | NOT NULL |  | sec.Users |  |
-| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| RootSubmissionId | bigint | NULL |  | prj.DataSubmissions |  |
+| PreviousSubmissionId | bigint | NULL |  | prj.DataSubmissions |  |
+| SupersededById | bigint | NULL |  | prj.DataSubmissions |  |
+| SupersededAt | datetime2 | NULL |  |  |  |
 
-Index: `IX_DataSubmissionHistory_Root` (RootSubmissionId, CreatedAt, Id)
+Index: `IX_DataSubmissions_Project` (ProjectId, Status) WHERE ([IsDeleted]=(0)); `IX_DataSubmissions_Root` (RootSubmissionId, VersionNo); `UX_DataSubmissions_Previous` (PreviousSubmissionId) UNIQUE WHERE ([PreviousSubmissionId] IS NOT NULL)
 
 ### prj.ProjectApprovals
 
@@ -1170,7 +1168,70 @@ Index: `IX_ProjectApprovals_Project` (ProjectId, Status)
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | EditedAt | datetime2 | NULL |  |  |  |
 
-Index: `IX_ProjectComments_Project` (ProjectId, CreatedAt) WHERE ([IsDeleted]=(0))
+Index: `IX_ProjectComments_Project` (ProjectId, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_ProjectComments_Task` (TaskId, CreatedAt) WHERE ([TaskId] IS NOT NULL AND [IsDeleted]=(0))
+
+### prj.ProjectDocuments
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| FileId | bigint | NOT NULL | PK | core.Files |  |
+| ProjectId | bigint | NOT NULL |  | prj.Projects |  |
+| RootFileId | bigint | NOT NULL |  | core.Files |  |
+| DocType | varchar(30) | NOT NULL |  |  |  |
+| PhaseId | bigint | NULL |  | prj.ProjectPhases |  |
+| Title | nvarchar(300) | NULL |  |  |  |
+| SharedAt | datetime2 | NULL |  |  |  |
+| SharedBy | bigint | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+
+Index: `IX_ProjectDocuments_Project` (ProjectId, PhaseId, DocType); `IX_ProjectDocuments_Root` (RootFileId)
+
+### prj.ProjectMeetingAttendees
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| MeetingId | bigint | NOT NULL |  | prj.ProjectMeetings |  |
+| UserId | bigint | NULL |  | sec.Users |  |
+| ContactId | bigint | NULL |  | crm.Contacts |  |
+| Attended | bit | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_ProjectMeetingAttendees_UserId` (UserId) WHERE ([UserId] IS NOT NULL); `UX_ProjectMeetingAttendees_Contact` (MeetingId, ContactId) UNIQUE WHERE ([ContactId] IS NOT NULL); `UX_ProjectMeetingAttendees_User` (MeetingId, UserId) UNIQUE WHERE ([UserId] IS NOT NULL)
+
+### prj.ProjectMeetings
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ProjectId | bigint | NOT NULL |  | prj.Projects |  |
+| MeetingType | varchar(10) | NOT NULL |  |  |  |
+| Title | nvarchar(300) | NOT NULL |  |  |  |
+| Agenda | nvarchar(4000) | NULL |  |  |  |
+| StartAt | datetime2 | NOT NULL |  |  |  |
+| EndAt | datetime2 | NOT NULL |  |  |  |
+| Location | nvarchar(300) | NULL |  |  |  |
+| OnlineUrl | nvarchar(1000) | NULL |  |  |  |
+| Status | varchar(10) | NOT NULL |  |  |  |
+| IsCustomerVisible | bit | NOT NULL |  |  |  |
+| Minutes | nvarchar(max) | NULL |  |  |  |
+| MinutesFileId | bigint | NULL |  | core.Files |  |
+| CompletedAt | datetime2 | NULL |  |  |  |
+| CompletedBy | bigint | NULL |  | sec.Users |  |
+| CancelReason | nvarchar(1000) | NULL |  |  |  |
+| CancelledAt | datetime2 | NULL |  |  |  |
+| CancelledBy | bigint | NULL |  | sec.Users |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_ProjectMeetings_Project` (ProjectId, StartAt) WHERE ([IsDeleted]=(0)); `IX_ProjectMeetings_Upcoming` (Status, StartAt) WHERE ([IsDeleted]=(0))
 
 ### prj.ProjectMembers
 
@@ -1239,6 +1300,22 @@ Index: `IX_Projects_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Projects
 | LagDays | int | NOT NULL |  |  |  |
 
 Index: `UQ_TaskDeps` (PredecessorId, SuccessorId) UNIQUE
+
+### prj.ProjectTaskHistory
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ProjectId | bigint | NOT NULL |  | prj.Projects |  |
+| TaskId | bigint | NOT NULL |  | prj.ProjectTasks |  |
+| Action | varchar(20) | NOT NULL |  |  |  |
+| Field | varchar(40) | NULL |  |  |  |
+| OldValue | nvarchar(1000) | NULL |  |  |  |
+| NewValue | nvarchar(1000) | NULL |  |  |  |
+| ChangedBy | bigint | NULL |  |  |  |
+| ChangedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_ProjectTaskHistory_Task` (TaskId, ChangedAt)
 
 ### prj.ProjectTasks
 
@@ -1755,6 +1832,8 @@ Index: `IX_SlaHolidayRecalculations_Pending` (Status) WHERE ([Status]='PENDING')
 | Body | nvarchar(max) | NOT NULL |  |  |  |
 | IsInternal | bit | NOT NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| MentionUserIdsCsv | varchar(500) | NULL |  |  |  |
 
 Index: `IX_TicketComments_Ticket` (TicketId, CreatedAt)
 
