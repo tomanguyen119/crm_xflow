@@ -256,7 +256,7 @@ INSERT INTO sec.Permissions (Code, Module, Name) VALUES
 
 DECLARE @map TABLE (RoleCode VARCHAR(50), Pattern VARCHAR(100));
 INSERT INTO @map VALUES
-('ADMIN','projects.%'),('EXECUTIVE','projects.view'),('SALES_MANAGER','projects.view'),
+('ADMIN','projects.%'),('ADMIN','portal.%'),('EXECUTIVE','projects.view'),('SALES_MANAGER','projects.view'),
 ('PROJECT_MANAGER','projects.%'),('CONSULTANT','projects.view'),('CONSULTANT','projects.tasks.update'),
 ('DEVELOPER','projects.view'),('DEVELOPER','projects.tasks.update'),('TESTER','projects.view'),('TESTER','projects.tasks.update'),
 ('SUPPORT','projects.view'),('PRESALES','projects.view'),
