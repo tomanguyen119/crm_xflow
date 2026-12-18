@@ -45,8 +45,8 @@ The shared automation engine of xFlow AI CRM. **Every reminder, customer message
 | Event | Entity | Condition | Bucket |
 |---|---|---|---|
 | `opportunity.stale` | OPPORTUNITY | open, `COALESCE(LastActivityAt, UpdatedAt, CreatedAt)` older than `Automation:StaleOpportunityDays` (7) | last activity + period index (re-reminds each period) |
-| `payment.overdue` | PAYMENT_SCHEDULE | `sales.vReceivables` PENDING/PARTIAL, due date passed | due date + 1/7/15/30/60/90 days overdue |
-| `contract.maintenance_expiring`, `contract.warranty_expiring` | CONTRACT | SIGNED/IN_PROGRESS/COMPLETED, end date within 90 days ahead / 30 days behind | end date + 90/60/30/7/0/-7 days; payload `daysRemaining`, `bucket`, `endDate` |
+| `payment.overdue` | PAYMENT_SCHEDULE | `sales.vReceivables` PENDING/PARTIAL of a payable (signed or later) contract, due date before today (Vietnamese calendar day) | due date + 1/7/15/30/60/90 days overdue |
+| `contract.maintenance_expiring`, `contract.warranty_expiring` | CONTRACT | SIGNED/IN_PROGRESS/COMPLETED, end date within 90 days ahead / 30 days behind; maintenance reminders stop once a RENEWAL contract (SIGNED/IN_PROGRESS/COMPLETED) exists for it | end date + 90/60/30/7/0/-7 days; payload `daysRemaining`, `bucket`, `endDate` |
 | `quotation.expired` | QUOTATION | `SENT` and `ValidUntil` passed → status set to `EXPIRED` (audited) | valid-until date |
 | `task.overdue` | TASK | OPEN/IN_PROGRESS, `DueAt` passed (last 30 days) | due time |
 
@@ -55,8 +55,8 @@ The shared automation engine of xFlow AI CRM. **Every reminder, customer message
 2. Recipient normalised (email lower-case; phone `84xxxxxxxxx`); invalid/missing → `FAILED`.
 3. Purpose = MARKETING if either the template or the caller says so.
 4. `UnsubscribeRecords` channel `ALL` blocks everything; a channel unsubscribe blocks MARKETING only (service notices still go out).
-5. MARKETING requires `marketingConsent` in the context (lead or contact consent, filled by the engine), and at most `Messaging:MarketingCapPerWeek` (3) marketing messages per recipient per 7 days.
-6. ZALO only for TRANSACTIONAL templates with `ProviderTemplateId`; SMS daily budget `messaging.sms.dailyLimit`.
+5. MARKETING requires consent recorded for the address actually messaged: a lead or contact whose normalised email / phone is the recipient has `MarketingConsent = 1` (the `marketingConsent` context value is kept for templates and conditions but is not trusted for sending, so a workflow cannot borrow the triggering record's consent for another address). At most `Messaging:MarketingCapPerWeek` (3) marketing messages per **person** per 7 days, counted over all addresses (emails and mobiles) of the leads/contacts holding the recipient, on every channel; per-address applocks are taken in one sorted order. Unsubscribe stays per address and channel (or ALL): unsubscribing SMS does not stop email.
+6. ZALO only for TRANSACTIONAL templates with `ProviderTemplateId`; SMS daily budget `messaging.sms.dailyLimit`, counted per Vietnamese calendar day (from 00:00 ICT).
 7. Marketing emails get a signed unsubscribe link (`{{unsubscribeUrl}}`, appended automatically if the template does not include it) and `List-Unsubscribe` + `List-Unsubscribe-Post` headers. Requires `Messaging:PublicBaseUrl` or `messaging.email.publicBaseUrl`.
 8. Provider not configured → `BLOCKED NO_PROVIDER`; provider rejection/transport error → `FAILED`.
 Block reasons: `NO_CONSENT`, `UNSUBSCRIBED`, `FREQUENCY_CAP`, `NO_PROVIDER`, `DAILY_LIMIT`, `ZALO_TEMPLATE_REQUIRED`, `TEST_RUN`.

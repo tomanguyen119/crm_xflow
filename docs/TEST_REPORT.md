@@ -6,7 +6,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **459 / 459 pass**, 0 skip, ~35 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **510 / 510 pass**, 0 skip, ~55 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
 | Frontend unit | Vitest | **86 / 86 pass** (13 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
@@ -38,6 +38,7 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | Delivery (dự án, cổng KH, hỗ trợ) | 8 (+4 CPM trong Core) | Tạo dự án từ hợp đồng idempotent; Gantt/đường găng; chặn vòng phụ thuộc; cô lập dữ liệu giữa khách hàng; bình luận nội bộ ẩn; cổng nghiệm thu + quyền `portal.approve`; upload/duyệt dữ liệu; vòng đời ticket; SLA breach phát một lần; CR miễn phí cần IN_SCOPE; KB; dashboard giao hàng |
 | AI Agent Center | 38 | Vòng lặp tool với client giả lập; agent không đọc được dữ liệu ngoài phạm vi người dùng; quyền theo từng agent; hành động đề xuất chỉ chạy sau xác nhận có quyền; từ chối; vượt ngân sách token; giới hạn số vòng; xử lý `refusal`/`max_tokens`; ngân sách token tổ chức; cổng kiểm chứng (sửa một lần rồi giữ lại câu trả lời không có nguồn); SSE tiến trình, huỷ khi client ngắt |
 | Hạ tầng | 4 | Fixture, problem+json, OpenAPI sinh được cho mọi controller |
+| Rà soát nghiệp vụ (`tests/…/Review`) | 51 | 17 test chứng minh lỗi R01–R11 (giữ nguyên) + test cho từng bản sửa: sẵn sàng triển khai, máy trạng thái CR, SLA tạm dừng/mở lại/đổi ưu tiên, ngày theo giờ VN, cơ hội (khoá, mở lại, xác suất, ký khi LOST), SĐT + migration, từ khoá chấm điểm, một hợp đồng/thương vụ, webhook ngân hàng đồng thời, consent theo địa chỉ, giới hạn tần suất theo người, ngày nghỉ lễ, mốc 0 ngày, đợt thanh toán > 0 |
 
 ## 3. Lỗi phát hiện và đã sửa trong quá trình kiểm thử
 
@@ -53,6 +54,22 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | ADMIN thiếu quyền `portal.*` mới → test quản trị người dùng 403 | Chạy toàn bộ test sau khi gộp | Bổ sung ánh xạ quyền trong migration |
 | E2E điều hướng trước khi đăng nhập xong | E2E trên hệ thống thật | Helper chờ phiên đăng nhập |
 | Tool `stale opportunities` của AI agent sai điều kiện | Test smoke từng tool trên dữ liệu thật | Sửa truy vấn (agent 9) |
+| Tạo dự án từ hợp đồng (API `from-contract` và tạo tay có `contractId`) không kiểm tra hợp đồng đã sẵn sàng triển khai; chuyển hợp đồng sang IN_PROGRESS không phát sự kiện, không ghi audit (R01, R02) | Rà soát nghiệp vụ (test R01/R02) | Mọi đường tạo dự án kiểm tra `ContractDeployment.CheckReadinessAsync` → 422 `deployment_not_ready`; SIGNED→IN_PROGRESS qua `MarkInProgressAsync` (audit + `contract.status_changed`); test `ReviewFixesDeliveryTests` |
+| Change request đổi trạng thái tuỳ ý, tự chuyển tính phí → miễn phí không cần duyệt (R03) | Rà soát nghiệp vụ (test R03) | Máy trạng thái `ChangeRequestWorkflow`, quyền `change_requests.approve` (migration `0860`), lý do bắt buộc, khoá tính phí sau khi duyệt, CR tính phí cần báo giá đã duyệt; sự kiện + audit |
+| SLA: tiếp tục sau WAITING_CUSTOMER / mở lại ticket cộng sai thời gian (lẫn giờ hành chính và 24/7, tính cả thời gian đã giải quyết); đổi độ ưu tiên không xoá cờ vi phạm (R04) | Rà soát nghiệp vụ (test R04) | Hạn mới = lúc tiếp tục + thời gian còn lại theo đồng hồ của chính sách; reset cờ vi phạm khi hạn mới chưa qua; quét SLA chống trùng theo từng hạn; test `ReviewFixesSlaTests` |
+| Hợp đồng đã gia hạn vẫn nhận nhắc hết hạn bảo trì (R05) | Rà soát nghiệp vụ (test R05) | Bộ quét bỏ qua hợp đồng có hợp đồng RENEWAL đang hiệu lực |
+| Nhiều chỗ lấy "hôm nay" theo UTC (quá hạn, hạn mức SMS/ngày, báo cáo, Gantt…) → sai ngày từ 00:00–07:00 giờ VN (R06) | Rà soát nghiệp vụ (test R06) | Helper `VietnamTime` trong Core, dùng ở mọi nơi (SQL `VietnamTime.SqlToday`); riêng ngân sách token AI giữ theo ngày UTC như tài liệu |
+| Công nợ (`vReceivables`) gồm cả hợp đồng nháp/đã huỷ (R07) | Rà soát nghiệp vụ (test R07) | Migration `0310`: chỉ hợp đồng đã ký trở đi, thêm `ContractStatus`, quá hạn theo ngày VN |
+| Nhiều yêu cầu "thắng" đồng thời làm cơ hội đóng nhiều lần, phát `opportunity.won` nhiều lần (R08) | Rà soát nghiệp vụ (test R08) | Khoá UPDLOCK dòng cơ hội trước khi đọc giai đoạn; yêu cầu sau nhận 422 `stage_unchanged` |
+| Mở lại cơ hội đã đóng không cần quyền/lý do, kể cả khi đã có hợp đồng; sửa được xác suất của cơ hội đã đóng; ký hợp đồng khi cơ hội LOST (P2) | Truy vết luồng nghiệp vụ | Quyền `opportunities.reopen` (migration `0210`) + lý do; 422 `opportunity_has_contract`, `probability_locked`, `opportunity_lost` |
+| SĐT dạng `+84 0912…`, `+84 (0) 912…`, `0084 0912…`, `84 0912…` chuẩn hoá sai → không phát hiện lead trùng, không gửi được SMS (R09) | Rà soát nghiệp vụ (test R09) | Sửa `ContactNormalizer` và `RecipientNormalizer`; migration `0220` + `0710` chuẩn hoá lại dữ liệu đã lưu |
+| Chấm điểm lead khớp từ khoá theo chuỗi con ("ai" trong "lại", "hai") (R10) | Rà soát nghiệp vụ (test R10) | So khớp theo ranh giới từ cho nhu cầu, ngành, chức danh, ngân sách |
+| Tạo phiên bản báo giá mới sau khi đã có hợp đồng → một thương vụ có hai hợp đồng hiệu lực (R11) | Rà soát nghiệp vụ (test R11) | 422 `quotation_already_contracted` khi tạo phiên bản mới / tạo hợp đồng nếu cả nhóm báo giá đã có hợp đồng chưa huỷ |
+| Webhook ngân hàng bỏ qua khoản chờ xác nhận (gây trả thừa), khoá lịch thanh toán trước hợp đồng (ngược thứ tự → deadlock), deadlock trả 500 (P1) | Truy vết luồng nghiệp vụ | Tính cả PENDING_CONFIRMATION (để UNMATCHED kèm lý do), khoá hợp đồng → lịch, READ COMMITTED, thử lại 3 lần khi deadlock; test chạy đồng thời |
+| Gửi marketing tin cờ `marketingConsent` trong ngữ cảnh workflow thay vì consent của chính địa chỉ nhận; giới hạn tần suất tính theo từng địa chỉ chứ không theo người (P3, P4) | Truy vết luồng nghiệp vụ | Consent tra theo lead/liên hệ có địa chỉ nhận; giới hạn tuần tính trên mọi email/SĐT của người đó, mọi kênh; huỷ đăng ký vẫn theo từng kênh |
+| Không có ngày nghỉ lễ: SLA và lịch dự án coi ngày lễ là ngày làm việc (P5) | Truy vết luồng nghiệp vụ | Bảng `core.PublicHolidays` (migration `0110`) + API `settings/holidays` (`settings.manage`), dùng cho SLA và lịch dự án; không mã cứng ngày nào |
+| Đường găng tính mốc (milestone) là 1 ngày làm việc → đẩy lùi việc sau mốc và ngày kết thúc (P6) | Truy vết luồng nghiệp vụ | Mốc có thời lượng 0; mốc cuối quyết định ngày kết thúc dự án |
+| Chia đợt thanh toán theo % có thể sinh đợt 0 đ (tổng nhỏ) → đợt điều kiện triển khai không bao giờ thanh toán được (P7) | Truy vết luồng nghiệp vụ | 422 `installment_amount_not_positive` khi có đợt ≤ 0 |
 
 ## 4. Kiểm tra trên hệ thống chạy thật (API + SQL Server + giao diện)
 
