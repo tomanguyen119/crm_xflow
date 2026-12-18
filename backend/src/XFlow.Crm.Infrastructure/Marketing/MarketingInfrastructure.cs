@@ -76,6 +76,15 @@ public sealed class AudienceRow
 
 public sealed record EligibleRecipient(AudienceRow Row, string Recipient);
 
+/// <summary>Count per UPPER_SNAKE reason (returned as a list so reason codes keep their exact spelling in camelCase JSON).</summary>
+public sealed record ReasonCount(string Reason, int Count)
+{
+    public static IReadOnlyList<ReasonCount> From(IReadOnlyDictionary<string, int>? d) =>
+        d is null ? Array.Empty<ReasonCount>() : d.Select(kv => new ReasonCount(kv.Key, kv.Value)).ToList();
+}
+
+public sealed record VariantCount(string Key, int Count);
+
 /// <summary>Result of applying channel eligibility (address, consent, unsubscribe, de-duplication) to a segment's rows.</summary>
 public sealed record AudienceEvaluation(int Matched, IReadOnlyList<EligibleRecipient> Eligible, IReadOnlyDictionary<string, int> Excluded);
 

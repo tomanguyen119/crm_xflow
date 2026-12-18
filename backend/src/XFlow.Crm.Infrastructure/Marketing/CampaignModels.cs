@@ -76,8 +76,8 @@ public sealed record CampaignVariantDto(string Key, string Subject, int SplitPer
 
 public sealed record CampaignLinkDto(long Id, string Key, string Url, string TargetUrl, bool AppendUtm);
 
-public sealed record AudienceBuildResult(long CampaignId, int Matched, int AudienceCount, IReadOnlyDictionary<string, int> Excluded,
-    bool ApprovalRequired, int ApprovalThreshold, IReadOnlyDictionary<string, int> Variants);
+public sealed record AudienceBuildResult(long CampaignId, int Matched, int AudienceCount, IReadOnlyList<ReasonCount> Excluded,
+    bool ApprovalRequired, int ApprovalThreshold, IReadOnlyList<VariantCount> Variants);
 
 public sealed record CampaignRecipientItem(long Id, string Recipient, string EntityType, long EntityId, long? LeadId, long? ContactId, long? CustomerId,
     string? FullName, string? VariantKey, string Status, string? SkipReason, string? Error, DateTime? SentAt, DateTime? FirstOpenedAt, int OpenCount,

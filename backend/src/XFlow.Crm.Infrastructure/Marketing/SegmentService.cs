@@ -37,7 +37,7 @@ public sealed record SegmentItem(long Id, string Name, string? Description, stri
 public sealed record SegmentDetail(long Id, string Name, string? Description, string EntityType, string Match, IReadOnlyList<SegmentRule> Rules,
     int? LastCount, DateTime? LastCountedAt, long? OwnerUserId, DateTime CreatedAt, DateTime? UpdatedAt, string? RowVersion);
 
-public sealed record SegmentPreview(int Count, IReadOnlyList<AudienceRow> Sample, string? Channel, int? Eligible, IReadOnlyDictionary<string, int>? Excluded,
+public sealed record SegmentPreview(int Count, IReadOnlyList<AudienceRow> Sample, string? Channel, int? Eligible, IReadOnlyList<ReasonCount>? Excluded,
     bool EligibilityTruncated);
 
 public sealed class TagInput
@@ -150,7 +150,7 @@ FROM mkt.Segments WHERE Id=@id AND IsDeleted=0", new { id }, tx, cancellationTok
         var rows = await AudienceQuery.AllAsync(c, null, compiled, _opt.MaxAudience, ct);
         var truncated = rows.Count > _opt.MaxAudience;
         var eval = await AudienceQuery.EvaluateAsync(c, null, truncated ? rows.Take(_opt.MaxAudience).ToList() : rows, ch, ct);
-        return new SegmentPreview(count, sample, ch, eval.Eligible.Count, eval.Excluded, truncated);
+        return new SegmentPreview(count, sample, ch, eval.Eligible.Count, ReasonCount.From(eval.Excluded), truncated);
     }
 
     // ------------------------------------------------------------------ commands

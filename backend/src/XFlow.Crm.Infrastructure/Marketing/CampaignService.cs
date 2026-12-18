@@ -124,8 +124,12 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
             audience = new
             {
                 count = r.AudienceCount, builtAt = r.AudienceBuiltAt, matched = r.AudienceMatched,
-                excluded = r.ExclusionsJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(r.ExclusionsJson),
-                byStatus = RecipientStatuses.All.ToDictionary(s => s, s => counts.GetValueOrDefault(s))
+                excluded = ReasonCount.From(r.ExclusionsJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(r.ExclusionsJson)),
+                byStatus = new
+                {
+                    queued = counts.GetValueOrDefault(RecipientStatuses.Queued), sent = counts.GetValueOrDefault(RecipientStatuses.Sent),
+                    skipped = counts.GetValueOrDefault(RecipientStatuses.Skipped), failed = counts.GetValueOrDefault(RecipientStatuses.Failed)
+                }
             },
             approval = new
             {
@@ -445,7 +449,8 @@ WHERE Id=@id",
             new { segmentId = r.SegmentId, matched = eval.Matched, audience = eval.Eligible.Count, excluded = eval.Excluded, approvalRequired }, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Campaign {CampaignId} audience built: {Matched} matched, {Audience} eligible", id, eval.Matched, eval.Eligible.Count);
-        return new AudienceBuildResult(id, eval.Matched, eval.Eligible.Count, eval.Excluded, approvalRequired, _opt.ApprovalThreshold, variantCounts);
+        return new AudienceBuildResult(id, eval.Matched, eval.Eligible.Count, ReasonCount.From(eval.Excluded), approvalRequired, _opt.ApprovalThreshold,
+            variantCounts.Select(kv => new VariantCount(kv.Key, kv.Value)).ToList());
     }
 
     // =============================================================================================== approval & status flow
@@ -564,7 +569,7 @@ SELECT COUNT(*),
 FROM mkt.CampaignRecipients WHERE CampaignId=@id", new { id }, cancellationToken: ct));
         var skippedByReason = (await c.QueryAsync<(string Reason, int N)>(new CommandDefinition(@"
 SELECT COALESCE(SkipReason, 'UNKNOWN'), COUNT(*) FROM mkt.CampaignRecipients WHERE CampaignId=@id AND Status='SKIPPED' GROUP BY SkipReason",
-            new { id }, cancellationToken: ct))).ToDictionary(x => x.Reason, x => x.N);
+            new { id }, cancellationToken: ct))).Select(x => new ReasonCount(x.Reason, x.N)).ToList();
         var unsubscribes = await c.ExecuteScalarAsync<int>(new CommandDefinition(@"
 SELECT COUNT(DISTINCT r.Id) FROM mkt.CampaignRecipients r
 JOIN mkt.UnsubscribeRecords u ON u.Recipient = r.Recipient AND u.Channel IN (@Channel, 'ALL') AND u.CreatedAt >= r.SentAt
@@ -594,7 +599,7 @@ WHERE l.CampaignId=@id GROUP BY l.LinkKey, l.Url ORDER BY l.LinkKey", new { id }
         {
             campaignId = id, r.Code, r.Status, r.Channel,
             audience = totals.Audience, queued = totals.Queued, sent = totals.Sent, skipped = totals.Skipped, skippedByReason, failed = totals.Failed,
-            excludedFromAudience = r.ExclusionsJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(r.ExclusionsJson),
+            excludedFromAudience = ReasonCount.From(r.ExclusionsJson is null ? null : JsonSerializer.Deserialize<Dictionary<string, int>>(r.ExclusionsJson)),
             uniqueOpens = totals.UniqueOpens, uniqueClicks = totals.UniqueClicks, totalOpens = totals.TotalOpens, totalClicks = totals.TotalClicks,
             openRate = Rate(totals.UniqueOpens, totals.Sent),
             ctr = Rate(totals.UniqueClicks, totals.Sent),
