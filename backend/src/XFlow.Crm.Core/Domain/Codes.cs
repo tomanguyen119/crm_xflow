@@ -85,7 +85,8 @@ public static class Permissions
     public const string LeadsView = "leads.view", LeadsCreate = "leads.create", LeadsUpdate = "leads.update", LeadsDelete = "leads.delete",
         LeadsAssign = "leads.assign", LeadsImport = "leads.import", LeadsConvert = "leads.convert";
     public const string CustomersView = "customers.view", CustomersCreate = "customers.create", CustomersUpdate = "customers.update", CustomersDelete = "customers.delete";
-    public const string OpportunitiesView = "opportunities.view", OpportunitiesCreate = "opportunities.create", OpportunitiesUpdate = "opportunities.update", OpportunitiesDelete = "opportunities.delete";
+    public const string OpportunitiesView = "opportunities.view", OpportunitiesCreate = "opportunities.create", OpportunitiesUpdate = "opportunities.update", OpportunitiesDelete = "opportunities.delete",
+        OpportunitiesReopen = "opportunities.reopen";
     public const string ActivitiesManage = "activities.manage", TasksView = "tasks.view", TasksManage = "tasks.manage";
     public const string ProductsView = "products.view", ProductsManage = "products.manage";
     public const string QuotationsView = "quotations.view", QuotationsCreate = "quotations.create", QuotationsUpdate = "quotations.update",

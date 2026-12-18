@@ -411,6 +411,15 @@ WHERE Id=@id AND RowVersion=@rv",
             .Required("signedByCustomer", r.SignedByCustomer, 200).Required("signedByCompany", r.SignedByCompany, 200).ThrowIfInvalid();
         return TransitionAsync(id, ContractStatuses.Signed, "CONTRACT_SIGNED", async (conn, tx, c) =>
         {
+            if (c.OpportunityId is not null)
+            {
+                // A deal marked LOST is not silently resurrected by signing: reopen it (manager decision) first.
+                var stage = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                    "SELECT Stage FROM crm.Opportunities WITH (UPDLOCK, ROWLOCK) WHERE Id=@oid AND IsDeleted=0", new { oid = c.OpportunityId }, tx, cancellationToken: ct));
+                if (stage == OpportunityStages.Lost)
+                    throw new BusinessRuleException("opportunity_lost",
+                        "The contract's opportunity is marked LOST; reopen the opportunity before signing the contract.");
+            }
             await SetStatusAsync(conn, tx, id, ContractStatuses.Signed, ", SignedAt=@signedAt, SignedByCustomer=@cust, SignedByCompany=@comp",
                 new { signedAt = r.SignedAt!.Value.ToUniversalTime(), cust = r.SignedByCustomer!.Trim(), comp = r.SignedByCompany!.Trim() }, ct);
             if (c.OpportunityId is not null)
