@@ -1,4 +1,6 @@
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using XFlow.Crm.Api.Security;
 using XFlow.Crm.Core.Ai;
 using XFlow.Crm.Core.Common;
@@ -59,9 +61,94 @@ public sealed class AiAgentsController : ControllerBase
     [HttpPost("conversations/{id:long}/messages"), HasPermission(AiPermissions.Use)]
     public Task<TurnResultDto> Send(long id, [FromBody] SendMessageInput input, CancellationToken ct) => _svc.SendAsync(id, input.Message, ct);
 
+    /// <summary>
+    /// Same turn as <see cref="Send"/>, reported as Server-Sent Events (text/event-stream): <c>status</c> {phase, tool?}, <c>tool_result</c>
+    /// {tool, isError, recordCount}, then <c>answer</c> (exactly the JSON body of <see cref="Send"/>) or <c>error</c> {code, title, status}.
+    /// Failures before the turn starts (validation, permission, budgets, provider not configured, 404/409) are ordinary problem+json responses.
+    /// The answer text is not streamed token by token: it must pass the grounding gate before anyone sees it.
+    /// </summary>
+    [HttpPost("conversations/{id:long}/messages/stream"), HasPermission(AiPermissions.Use)]
+    [Produces("text/event-stream")]
+    public async Task SendStream(long id, [FromBody] SendMessageInput input, [FromServices] IOptions<JsonOptions> json,
+        [FromServices] ILogger<AiAgentsController> log)
+    {
+        var ct = HttpContext.RequestAborted;
+        var sse = new SseTurnWriter(Response, json.Value.JsonSerializerOptions, log);
+        try
+        {
+            var result = await _svc.SendAsync(id, input.Message, ct, sse);
+            await sse.WriteAsync("answer", result, ct);
+        }
+        catch (Exception ex) when (sse.Started)
+        {
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                log.LogInformation("AI stream of conversation {ConversationId} closed by the client", id);
+                return;
+            }
+            var (status, code, title) = ex switch
+            {
+                NotFoundException e => (404, e.Code, e.Message),
+                ValidationException e => (400, e.Code, e.Message),
+                ConflictException e => (409, e.Code, e.Message),
+                ForbiddenException e => (403, e.Code, e.Message),
+                BusinessRuleException e => (422, e.Code, e.Message),
+                _ => (500, "internal_error", "An unexpected error occurred.")
+            };
+            if (status == 500) log.LogError(ex, "AI stream of conversation {ConversationId} failed {TraceId}", id, HttpContext.TraceIdentifier);
+            else log.LogInformation("AI stream of conversation {ConversationId} ended with {Code}: {Message}", id, code, ex.Message);
+            await sse.WriteAsync("error", new { code, title, status }, CancellationToken.None);
+        }
+    }
+
     /// <summary>ACTIVE / ARCHIVED.</summary>
     [HttpPost("conversations/{id:long}/status"), HasPermission(AiPermissions.Use)]
     public Task<ConversationDto> SetStatus(long id, [FromBody] ConversationStatusInput input, CancellationToken ct) => _svc.SetStatusAsync(id, input.Status, ct);
+}
+
+/// <summary>Writes a turn as Server-Sent Events. The response starts only when the turn has passed every pre-check.</summary>
+internal sealed class SseTurnWriter : IAgentTurnObserver
+{
+    private readonly HttpResponse _res;
+    private readonly System.Text.Json.JsonSerializerOptions _json;
+    private readonly ILogger _log;
+
+    public SseTurnWriter(HttpResponse res, System.Text.Json.JsonSerializerOptions json, ILogger log) { _res = res; _json = json; _log = log; }
+
+    public bool Started { get; private set; }
+
+    public async Task StartedAsync(CancellationToken ct)
+    {
+        _res.StatusCode = StatusCodes.Status200OK;
+        _res.ContentType = "text/event-stream; charset=utf-8";
+        _res.Headers.CacheControl = "no-cache, no-transform";
+        _res.Headers["X-Accel-Buffering"] = "no";
+        _res.HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+        Started = true;
+        await _res.StartAsync(ct);
+    }
+
+    public Task StatusAsync(string phase, string? tool, CancellationToken ct) =>
+        WriteAsync("status", tool is null ? new { phase } : (object)new { phase, tool }, ct);
+
+    public Task ToolResultAsync(string tool, bool isError, int recordCount, CancellationToken ct) =>
+        WriteAsync("tool_result", new { tool, isError, recordCount }, ct);
+
+    public async Task WriteAsync(string evt, object data, CancellationToken ct)
+    {
+        if (!Started) await StartedAsync(ct);
+        var payload = $"event: {evt}\ndata: {System.Text.Json.JsonSerializer.Serialize(data, data.GetType(), _json)}\n\n";
+        try
+        {
+            await _res.WriteAsync(payload, System.Text.Encoding.UTF8, ct);
+            await _res.Body.FlushAsync(ct);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            // the client is gone: the turn notices through the request-aborted token and stops cleanly
+            _log.LogDebug(ex, "SSE write of {Event} failed", evt);
+        }
+    }
 }
 
 /// <summary>Actions proposed by agents. Nothing executes until a user with the matching permissions confirms.</summary>

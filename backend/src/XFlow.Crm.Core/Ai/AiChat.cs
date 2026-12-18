@@ -41,6 +41,9 @@ public interface IAiChatClient
     /// <summary>Sends one Messages API request. Throws <see cref="AiProviderException"/> on transport/API errors and
     /// <see cref="Automation.AiNotConfiguredException"/> when no provider is configured.</summary>
     Task<AiChatResponse> CompleteAsync(AiChatRequest request, CancellationToken ct = default);
+
+    /// <summary>Whether a provider is configured, checked before a turn starts so that "not configured" is reported before any work.</summary>
+    Task<bool> IsConfiguredAsync(CancellationToken ct = default);
 }
 
 /// <summary>The model provider failed (HTTP error, timeout, malformed response).</summary>
