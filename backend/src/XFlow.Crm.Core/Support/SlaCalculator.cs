@@ -89,12 +89,59 @@ public static class TicketStatuses
 public static class SupportPermissions
 {
     public const string TicketsView = "tickets.view", TicketsManage = "tickets.manage", TicketsAssign = "tickets.assign", SlaManage = "sla.manage",
-        ChangeRequestsManage = "change_requests.manage", KbManage = "kb.manage";
+        ChangeRequestsManage = "change_requests.manage", KbManage = "kb.manage",
+        /// <summary>Manager-level: approves change requests and is the only one who may turn billable work into free work.</summary>
+        ChangeRequestsApprove = "change_requests.approve";
+}
+
+/// <summary>Change request statuses (CHECK constraint CK_ChangeRequests_Status of migration 0850).</summary>
+public static class ChangeRequestStatuses
+{
+    public const string Draft = "DRAFT", Estimated = "ESTIMATED", Quoted = "QUOTED", Approved = "APPROVED", Rejected = "REJECTED",
+        InProgress = "IN_PROGRESS", Done = "DONE", Cancelled = "CANCELLED";
+    public static readonly string[] All = { Draft, Estimated, Quoted, Approved, Rejected, InProgress, Done, Cancelled };
+}
+
+/// <summary>
+/// Change request state machine. DRAFT/ESTIMATED are the decision phase (estimate, scope); billable work is QUOTED with a
+/// quotation; APPROVED needs a change_requests.approve holder (billable: an approved/sent/accepted quotation; free: the ticket
+/// judged IN_SCOPE); work starts (IN_PROGRESS) only from APPROVED. REJECTED can be revised (→ DRAFT); DONE and CANCELLED are final.
+/// </summary>
+public static class ChangeRequestWorkflow
+{
+    private static readonly Dictionary<string, string[]> Allowed = new()
+    {
+        [ChangeRequestStatuses.Draft] = new[] { ChangeRequestStatuses.Estimated, ChangeRequestStatuses.Quoted, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Estimated] = new[] { ChangeRequestStatuses.Draft, ChangeRequestStatuses.Quoted, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Quoted] = new[] { ChangeRequestStatuses.Estimated, ChangeRequestStatuses.Approved, ChangeRequestStatuses.Rejected, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Approved] = new[] { ChangeRequestStatuses.InProgress, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.InProgress] = new[] { ChangeRequestStatuses.Done, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Rejected] = new[] { ChangeRequestStatuses.Draft, ChangeRequestStatuses.Cancelled },
+        [ChangeRequestStatuses.Done] = Array.Empty<string>(),
+        [ChangeRequestStatuses.Cancelled] = Array.Empty<string>(),
+    };
+
+    /// <summary>Quotation statuses that count as an approved price for billable work.</summary>
+    public static readonly string[] ApprovedQuotationStatuses = { "APPROVED", "SENT", "ACCEPTED" };
+
+    public static bool CanTransition(string from, string to) => Allowed.TryGetValue(from, out var next) && next.Contains(to);
+    public static IReadOnlyList<string> Next(string from) => Allowed.TryGetValue(from, out var next) ? next : Array.Empty<string>();
+
+    /// <summary>Billability (and the free-work decision) can only change before the CR is quoted or approved.</summary>
+    public static bool IsDecisionPhase(string status) => status is ChangeRequestStatuses.Draft or ChangeRequestStatuses.Estimated;
+
+    public static bool IsClosed(string status) => status is ChangeRequestStatuses.Done or ChangeRequestStatuses.Cancelled;
+
+    /// <summary>Once approved the commercial basis (billable flag, quotation) is frozen.</summary>
+    public static bool IsCommitted(string status) => status is ChangeRequestStatuses.Approved or ChangeRequestStatuses.InProgress;
+
+    public static bool RequiresReason(string to) => to is ChangeRequestStatuses.Rejected or ChangeRequestStatuses.Cancelled;
 }
 
 public static class SupportEvents
 {
     public const string TicketCreated = "ticket.created", TicketStatusChanged = "ticket.status_changed", TicketAssigned = "ticket.assigned",
         TicketSlaWarning = "ticket.sla_warning", TicketSlaBreached = "ticket.sla_breached", TicketCustomerReplied = "ticket.customer_replied",
-        TicketClosed = "ticket.closed", ChangeRequestCreated = "change_request.created";
+        TicketClosed = "ticket.closed", ChangeRequestCreated = "change_request.created",
+        ChangeRequestStatusChanged = "change_request.status_changed", ChangeRequestBillingChanged = "change_request.billing_changed";
 }

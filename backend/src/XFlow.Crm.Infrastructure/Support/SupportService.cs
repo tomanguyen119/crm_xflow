@@ -28,7 +28,9 @@ public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEff
 public sealed record ConvertToProjectTaskRequest(long ProjectId, long? PhaseId, long? AssigneeUserId, DateTime? DueDate);
 public sealed record SlaPolicyRequest(string Name, long? ContractId, string? ProductLine, string? TicketType, string Priority,
     int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive);
-public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status, long? QuotationId);
+/// <summary>Full update of a change request. <paramref name="Reason"/> is mandatory for REJECTED/CANCELLED and for turning billable work into free work.</summary>
+public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status,
+    long? QuotationId, string? Reason = null);
 public sealed record KnowledgeArticleRequest(string Title, string Body, string? ProductLine, string? Tags, bool IsPublic, string Status);
 
 /// <summary>
@@ -461,27 +463,93 @@ FROM sup.ChangeRequests cr JOIN crm.Customers cu ON cu.Id=cr.CustomerId LEFT JOI
 WHERE cr.IsDeleted=0 AND (@status IS NULL OR cr.Status=@status) AND (@customerId IS NULL OR cr.CustomerId=@customerId) ORDER BY cr.CreatedAt DESC", new { status, customerId });
     }
 
+    /// <summary>
+    /// Updates a change request and moves it through <see cref="ChangeRequestWorkflow"/>. Every rule is checked against the STORED
+    /// state (never the request body): billable → free only in the decision phase, by a change_requests.approve holder, with a reason
+    /// and a ticket judged IN_SCOPE; APPROVED only by a change_requests.approve holder (billable: approved quotation, free: IN_SCOPE);
+    /// work starts only from APPROVED. Status changes publish change_request.status_changed, billing changes
+    /// change_request.billing_changed; both are audited.
+    /// </summary>
     public async Task UpdateChangeRequestAsync(long id, ChangeRequestUpdate r, CancellationToken ct = default)
     {
         RequireStaff(SupportPermissions.ChangeRequestsManage);
-        var statuses = new[] { "DRAFT", "ESTIMATED", "QUOTED", "APPROVED", "REJECTED", "IN_PROGRESS", "DONE", "CANCELLED" };
-        Require(statuses.Contains(r.Status), "status", "Invalid status.");
-        Require(r.Status != "QUOTED" || r.QuotationId is not null, "quotationId", "Link the quotation when the change request is quoted.");
+        Require(ChangeRequestStatuses.All.Contains(r.Status), "status", "Invalid status.");
+        Require(!string.IsNullOrWhiteSpace(r.Title) && r.Title.Length <= 300, "title", "Title is required (max 300).");
+        Require(r.Status != ChangeRequestStatuses.Quoted || r.QuotationId is not null, "quotationId", "Link the quotation when the change request is quoted.");
+        Require(r.EstimatedEffortDays is null or >= 0 && r.EstimatedCost is null or >= 0, "estimatedCost", "Estimates cannot be negative.");
+        Require(r.Reason is null || r.Reason.Length <= 1000, "reason", "Reason is too long (max 1000).");
+        var reason = string.IsNullOrWhiteSpace(r.Reason) ? null : r.Reason.Trim();
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var cr = await c.QuerySingleOrDefaultAsync<(long Id, long CustomerId, string Status, bool IsBillable)>("SELECT Id, CustomerId, Status, IsBillable FROM sup.ChangeRequests WITH (UPDLOCK) WHERE Id=@id AND IsDeleted=0", new { id }, tx);
+        var cr = await c.QuerySingleOrDefaultAsync<(long Id, string Code, long CustomerId, long? TicketId, string Status, bool IsBillable, long? QuotationId)>(
+            "SELECT Id, Code, CustomerId, TicketId, Status, IsBillable, QuotationId FROM sup.ChangeRequests WITH (UPDLOCK, ROWLOCK) WHERE Id=@id AND IsDeleted=0", new { id }, tx);
         if (cr.Id == 0) throw new NotFoundException("Change request", id);
+        if (ChangeRequestWorkflow.IsClosed(cr.Status))
+            throw new BusinessRuleException("change_request_closed", $"Change request {cr.Code} is {cr.Status} and can no longer be changed.");
+        var statusChanged = r.Status != cr.Status;
+        var billingChanged = r.IsBillable != cr.IsBillable;
+        if (statusChanged && !ChangeRequestWorkflow.CanTransition(cr.Status, r.Status))
+            throw new BusinessRuleException("invalid_status_transition", $"A change request cannot move from {cr.Status} to {r.Status}.");
+        if (statusChanged && ChangeRequestWorkflow.RequiresReason(r.Status) && reason is null)
+            throw ValidationException.For("reason", $"A reason is required to set the change request to {r.Status}.");
+        if (ChangeRequestWorkflow.IsCommitted(cr.Status) && (billingChanged || r.QuotationId != cr.QuotationId))
+            throw new BusinessRuleException("change_request_committed", "The billing basis (billable flag, quotation) of an approved change request cannot change.");
         if (r.QuotationId is not null && await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sales.Quotations WHERE Id=@QuotationId AND CustomerId=@cust AND IsDeleted=0", new { r.QuotationId, cust = cr.CustomerId }, tx) == 0)
             throw ValidationException.For("quotationId", "Quotation not found for this customer.");
-        // billable work can only start after a quotation was accepted or an explicit approval
-        if (r.IsBillable && r.Status is "IN_PROGRESS" && cr.Status != "APPROVED")
-            throw new BusinessRuleException("not_approved", "Billable change requests must be APPROVED (quotation accepted) before work starts.");
+        var ticketScope = cr.TicketId is null ? null
+            : await c.ExecuteScalarAsync<string?>("SELECT ScopeDecision FROM sup.Tickets WHERE Id=@TicketId", new { cr.TicketId }, tx);
+
+        if (billingChanged)
+        {
+            if (!ChangeRequestWorkflow.IsDecisionPhase(cr.Status))
+                throw new BusinessRuleException("billing_locked", $"Billable/free can only be changed while the change request is DRAFT or ESTIMATED (current: {cr.Status}).");
+            if (!r.IsBillable)
+            {
+                // free work is a commercial commitment: explicit manager decision, justified, and only for work judged covered by the contract
+                if (!_user.Has(SupportPermissions.ChangeRequestsApprove))
+                    throw new ForbiddenException("Only a manager (change_requests.approve) can turn a billable change request into free work.");
+                if (reason is null) throw ValidationException.For("reason", "A reason is required to make a change request free of charge.");
+                if (cr.TicketId is not null && ticketScope != "IN_SCOPE")
+                    throw new BusinessRuleException("scope_not_confirmed", "Mark the ticket IN_SCOPE (covered by contract) before making the change request free.");
+            }
+        }
+
+        if (statusChanged && r.Status is ChangeRequestStatuses.Approved or ChangeRequestStatuses.InProgress)
+        {
+            if (r.Status == ChangeRequestStatuses.Approved && !_user.Has(SupportPermissions.ChangeRequestsApprove))
+                throw new ForbiddenException("Approving a change request requires change_requests.approve.");
+            if (r.IsBillable)
+            {
+                var qStatus = r.QuotationId is null ? null
+                    : await c.ExecuteScalarAsync<string?>("SELECT Status FROM sales.Quotations WHERE Id=@QuotationId", new { r.QuotationId }, tx);
+                if (qStatus is null || !ChangeRequestWorkflow.ApprovedQuotationStatuses.Contains(qStatus))
+                    throw new BusinessRuleException("quotation_not_approved", "Billable change requests need an approved quotation before they are approved or started.");
+            }
+            else if (cr.TicketId is not null && ticketScope != "IN_SCOPE")
+                throw new BusinessRuleException("scope_not_confirmed", "Free change requests can only be approved when the ticket is IN_SCOPE.");
+        }
+
         await c.ExecuteAsync(@"UPDATE sup.ChangeRequests SET Title=@Title, Description=@Description, EstimatedEffortDays=@EstimatedEffortDays, EstimatedCost=@EstimatedCost,
 IsBillable=@IsBillable, Status=@Status, QuotationId=@QuotationId,
-ApprovedBy=CASE WHEN @Status='APPROVED' AND ApprovedBy IS NULL THEN @uid ELSE ApprovedBy END,
-ApprovedAt=CASE WHEN @Status='APPROVED' AND ApprovedAt IS NULL THEN SYSUTCDATETIME() ELSE ApprovedAt END,
+ApprovedBy=CASE WHEN @Status='APPROVED' AND Status<>'APPROVED' THEN @uid ELSE ApprovedBy END,
+ApprovedAt=CASE WHEN @Status='APPROVED' AND Status<>'APPROVED' THEN SYSUTCDATETIME() ELSE ApprovedAt END,
 UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Title, r.Description, r.EstimatedEffortDays, r.EstimatedCost, r.IsBillable, r.Status, r.QuotationId, uid = _user.UserId }, tx);
-        await _audit.WriteAsync(c, tx, "UPDATE", "CHANGE_REQUEST", id, new { cr.Status }, r, ct);
+        await _audit.WriteAsync(c, tx, "UPDATE", "CHANGE_REQUEST", id, new { cr.Status, cr.IsBillable, cr.QuotationId }, r, ct);
+        var payload = new { changeRequestId = id, code = cr.Code, ticketId = cr.TicketId, customerId = cr.CustomerId, isBillable = r.IsBillable, quotationId = r.QuotationId, reason };
+        if (billingChanged)
+        {
+            await _audit.WriteAsync(c, tx, r.IsBillable ? "MADE_BILLABLE" : "MADE_FREE", "CHANGE_REQUEST", id, new { cr.IsBillable }, new { r.IsBillable, reason }, ct);
+            await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestBillingChanged, "CHANGE_REQUEST", id,
+                new { payload.changeRequestId, payload.code, payload.ticketId, payload.customerId, fromBillable = cr.IsBillable, toBillable = r.IsBillable, reason }), ct);
+        }
+        if (statusChanged)
+        {
+            await _audit.WriteAsync(c, tx, "STATUS", "CHANGE_REQUEST", id, new { cr.Status }, new { r.Status, reason }, ct);
+            await _events.PublishAsync(c, tx, new DomainEventMessage(SupportEvents.ChangeRequestStatusChanged, "CHANGE_REQUEST", id,
+                new { payload.changeRequestId, payload.code, payload.ticketId, payload.customerId, from = cr.Status, to = r.Status, payload.isBillable, payload.quotationId, reason }), ct);
+            if (cr.TicketId is not null)
+                await History(c, tx, cr.TicketId.Value, "ChangeRequest", $"{cr.Code}:{cr.Status}", $"{cr.Code}:{r.Status}", reason);
+        }
         await tx.CommitAsync(ct);
     }
 
