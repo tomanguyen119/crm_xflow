@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using XFlow.Crm.Tests.Infrastructure;
 
 namespace XFlow.Crm.Tests.Review;
@@ -161,5 +162,61 @@ OUTPUT INSERTED.Id VALUES (@customerId, 'CHANGE_REQUEST', N'Báo giá CR', 'DRAF
         var (_, cr2, _) = await BillableCrAsync(support, "Công ty CR Hủy");
         (await PutCr(support, cr2, true, "CANCELLED")).StatusCode.Should().Be(HttpStatusCode.BadRequest, "cancelling needs a reason");
         (await PutCr(support, cr2, true, "CANCELLED", reason: "Khách không tiếp tục")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+}
+
+/// <summary>P5: administrator-maintained public holidays drive the SLA clock and the project calendar. P6: zero-duration milestones.</summary>
+public class ReviewFixesHolidayTests : IClassFixture<CrmApiFactory>
+{
+    private readonly CrmApiFactory _f;
+    public ReviewFixesHolidayTests(CrmApiFactory f) => _f = f;
+
+    private static readonly DateTime TueBeforeHolidaysUtc = new(2030, 1, 1, 9, 30, 0, DateTimeKind.Utc); // Tue 01/01/2030 16:30 ICT
+
+    private XFlow.Crm.Core.Support.SlaCalculator Sla => _f.Services.GetRequiredService<XFlow.Crm.Core.Support.SlaCalculator>();
+
+    [Fact]
+    public async Task Holidays_are_managed_by_settings_admins_and_used_by_sla_and_project_calendar()
+    {
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        (await staff.PostAsJsonAsync("/api/v1/settings/holidays", new { date = "2030-01-02", name = "Nghỉ bù" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        // before: 60 min on Tue + 60 min on Wed 09:00 ICT
+        Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 2, 2, 0, 0, DateTimeKind.Utc));
+
+        var wed = await admin.PostAsJsonAsync("/api/v1/settings/holidays", new { date = "2030-01-02", name = "Nghỉ bù" });
+        wed.StatusCode.Should().Be(HttpStatusCode.Created, await wed.Content.ReadAsStringAsync());
+        var thu = await (await admin.PostAsJsonAsync("/api/v1/settings/holidays", new { date = "2030-01-03", name = "Nghỉ lễ" })).Content.ReadFromJsonAsync<JsonElement>();
+        (await admin.PostAsJsonAsync("/api/v1/settings/holidays", new { date = "2030-01-03", name = "Trùng" })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await admin.PostAsJsonAsync("/api/v1/settings/holidays", new { name = "Thiếu ngày" })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var list = await staff.GetFromJsonAsync<JsonElement>("/api/v1/settings/holidays?year=2030");
+        list.EnumerateArray().Select(h => h.GetProperty("name").GetString()).Should().Equal("Nghỉ bù", "Nghỉ lễ");
+
+        // SLA: Wed and Thu are skipped -> Fri 09:00 ICT
+        Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 4, 2, 0, 0, DateTimeKind.Utc));
+        Sla.ElapsedMinutes(TueBeforeHolidaysUtc, new DateTime(2030, 1, 4, 2, 0, 0, DateTimeKind.Utc), true).Should().Be(120);
+
+        // project calendar: a project planned to start on a holiday starts on the next working day
+        long customer;
+        await using (var c = await _f.OpenAsync())
+            customer = await c.ExecuteScalarAsync<long>("INSERT INTO crm.Customers (Name, NormalizedName) OUTPUT INSERTED.Id VALUES (N'Công ty Lịch Nghỉ', N'CONG TY LICH NGHI')");
+        var created = await admin.PostAsJsonAsync("/api/v1/projects", new { name = "Triển khai sau Tết", customerId = customer, startDate = "2030-01-02" });
+        created.StatusCode.Should().Be(HttpStatusCode.Created, await created.Content.ReadAsStringAsync());
+        await using (var c = await _f.OpenAsync())
+            (await c.ExecuteScalarAsync<DateTime>("SELECT StartDate FROM prj.Projects WHERE CustomerId=@customer", new { customer })).Should().Be(new DateTime(2030, 1, 4));
+
+        // rename + move Thu to Fri, then delete: the SLA clock follows immediately
+        var updated = await admin.PutAsJsonAsync($"/api/v1/settings/holidays/{thu.GetProperty("id").GetInt64()}",
+            new { date = "2030-01-04", name = "Nghỉ lễ (dời)", rowVersion = thu.GetProperty("rowVersion").GetString() });
+        updated.StatusCode.Should().Be(HttpStatusCode.OK, await updated.Content.ReadAsStringAsync());
+        Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 3, 2, 0, 0, DateTimeKind.Utc));
+        foreach (var h in (await staff.GetFromJsonAsync<JsonElement>("/api/v1/settings/holidays?year=2030")).EnumerateArray())
+            (await admin.DeleteAsync($"/api/v1/settings/holidays/{h.GetProperty("id").GetInt64()}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        Sla.AddMinutes(TueBeforeHolidaysUtc, 120, true).Should().Be(new DateTime(2030, 1, 2, 2, 0, 0, DateTimeKind.Utc));
+
+        await using (var c = await _f.OpenAsync())
+            (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.AuditLogs WHERE EntityType='HOLIDAY'")).Should().Be(5);
     }
 }

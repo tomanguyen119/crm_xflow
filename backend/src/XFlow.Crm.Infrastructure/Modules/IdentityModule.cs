@@ -1,3 +1,4 @@
+using XFlow.Crm.Core.Common;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
@@ -39,6 +40,9 @@ public static class IdentityModule
         services.AddScoped<UserService>();
         services.AddScoped<RoleService>();
         services.AddScoped<DepartmentService>();
+        services.AddSingleton<HolidayCalendar>();
+        services.AddSingleton<IHolidayCalendar>(sp => sp.GetRequiredService<HolidayCalendar>());
+        services.AddScoped<HolidayService>();
         services.AddScoped<INotificationWriter, NotificationWriter>();
         services.AddScoped<NotificationService>();
         services.AddScoped<AuditLogQueryService>();

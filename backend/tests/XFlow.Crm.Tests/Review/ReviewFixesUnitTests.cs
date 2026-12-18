@@ -2,6 +2,8 @@ using FluentAssertions;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Leads;
 using XFlow.Crm.Core.Messaging;
+using XFlow.Crm.Core.Projects;
+using XFlow.Crm.Core.Support;
 
 namespace XFlow.Crm.Tests.Review;
 
@@ -65,4 +67,46 @@ public class ReviewFixesUnitTests
     }
 
     private static int Reason(LeadScoringInput i, string criterion) => LeadScorer.Score(i).Reasons.Single(r => r.Criterion == criterion).Points;
+
+    private static DateOnly D(int month, int day) => new(2030, month, day);
+
+    [Fact]
+    public void Milestone_takes_no_working_day_and_its_successor_starts_the_same_day()
+    {
+        // Mon 07/01 - Wed 09/01 build (3 days) -> milestone "UAT sign-off" Thu 10/01 -> go-live Thu 10/01 - Fri 11/01
+        var tasks = new[]
+        {
+            new ScheduleTask(1, D(1, 7), D(1, 9)),
+            new ScheduleTask(2, D(1, 10), D(1, 10), IsMilestone: true),
+            new ScheduleTask(3, D(1, 10), D(1, 11)),
+        };
+        var links = new[] { new ScheduleLink(1, 2), new ScheduleLink(2, 3) };
+        var r = CriticalPath.Compute(tasks, links);
+        r.ProjectEnd.Should().Be(D(1, 11), "a one-day milestone would push go-live to Fri-Mon");
+        r.CriticalTaskIds.Should().BeEquivalentTo(new long[] { 1, 2, 3 });
+        r.TotalFloatDays.Values.Should().OnlyContain(f => f == 0);
+    }
+
+    [Fact]
+    public void Milestone_at_the_end_is_the_project_end_and_does_not_eat_float()
+    {
+        var tasks = new[] { new ScheduleTask(1, D(1, 7), D(1, 9)), new ScheduleTask(2, D(1, 11), D(1, 11), IsMilestone: true) };
+        var r = CriticalPath.Compute(tasks, Array.Empty<ScheduleLink>());
+        r.ProjectEnd.Should().Be(D(1, 11));
+        r.TotalFloatDays[1].Should().Be(1, "Thursday is free between the end of the work and the Friday milestone");
+        r.TotalFloatDays[2].Should().Be(0);
+        // only milestones (e.g. a kick-off) - the project end is the milestone date, not the day before
+        CriticalPath.Compute(new[] { new ScheduleTask(9, D(1, 8), D(1, 8), true) }, Array.Empty<ScheduleLink>()).ProjectEnd.Should().Be(D(1, 8));
+    }
+
+    [Fact]
+    public void Holiday_calendar_is_used_by_sla_clock_and_work_calendar()
+    {
+        var holidays = new FixedHolidayCalendar(new[] { D(1, 2), D(1, 3) });
+        var sla = new SlaCalculator(holidays);
+        sla.AddMinutes(new DateTime(2030, 1, 1, 9, 30, 0, DateTimeKind.Utc), 120, true).Should().Be(new DateTime(2030, 1, 4, 2, 0, 0, DateTimeKind.Utc));
+        var cal = new WorkCalendar(holidays);
+        cal.NextWorkingDay(D(1, 2)).Should().Be(D(1, 4));
+        cal.AddWorkingDays(D(1, 1), 2).Should().Be(D(1, 4));
+    }
 }

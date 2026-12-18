@@ -27,10 +27,11 @@ public sealed class ProjectService
     private readonly IServiceProvider _sp;
     private readonly IClock _clock;
     private readonly ILogger<ProjectService> _log;
-    private readonly WorkCalendar _calendar = WorkCalendar.Default;
+    private readonly WorkCalendar _calendar;
 
-    public ProjectService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IEventPublisher events, IServiceProvider sp, IClock clock, ILogger<ProjectService> log)
-    { _db = db; _user = user; _audit = audit; _events = events; _sp = sp; _clock = clock; _log = log; }
+    public ProjectService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IEventPublisher events, IServiceProvider sp, IClock clock,
+        IHolidayCalendar holidays, ILogger<ProjectService> log)
+    { _db = db; _user = user; _audit = audit; _events = events; _sp = sp; _clock = clock; _calendar = new WorkCalendar(holidays); _log = log; }
 
     private bool IsCustomer => _user.CustomerId is not null;
     private INotificationWriter? Notifier => _sp.GetService<INotificationWriter>();
@@ -618,8 +619,9 @@ JOIN prj.ProjectTasks t ON t.Id=d.SuccessorId WHERE t.ProjectId=@projectId AND t
             try
             {
                 cp = CriticalPath.Compute(
-                    scheduled.Select(t => new ScheduleTask(t.Id, DateOnly.FromDateTime(t.StartDate ?? t.DueDate!.Value), DateOnly.FromDateTime(t.DueDate ?? t.StartDate!.Value))).ToList(),
-                    links.Select(l => new ScheduleLink(l.PredecessorId, l.SuccessorId, l.Type, l.LagDays)).ToList());
+                    scheduled.Select(t => new ScheduleTask(t.Id, DateOnly.FromDateTime(t.StartDate ?? t.DueDate!.Value), DateOnly.FromDateTime(t.DueDate ?? t.StartDate!.Value),
+                        t.IsMilestone)).ToList(),
+                    links.Select(l => new ScheduleLink(l.PredecessorId, l.SuccessorId, l.Type, l.LagDays)).ToList(), _calendar);
             }
             catch (InvalidOperationException ex) { _log.LogWarning(ex, "Critical path not computed for project {ProjectId}", projectId); }
         }

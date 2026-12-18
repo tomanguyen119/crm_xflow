@@ -1,27 +1,32 @@
 namespace XFlow.Crm.Core.Support;
 
 /// <summary>
-/// Computes SLA deadlines. With business hours, time only counts Mon–Fri 08:00–17:30 local time (Asia/Ho_Chi_Minh by default).
+/// Computes SLA deadlines. With business hours, time only counts Mon–Fri 08:00–17:30 local time (Asia/Ho_Chi_Minh by default),
+/// skipping public holidays.
 /// All inputs/outputs are UTC.
 /// </summary>
 public sealed class SlaCalculator
 {
     private readonly TimeZoneInfo _tz;
     private readonly TimeSpan _open, _close;
-    private readonly HashSet<DateOnly> _holidays;
+    private readonly Common.IHolidayCalendar _holidays;
 
     public SlaCalculator(TimeZoneInfo? tz = null, TimeSpan? open = null, TimeSpan? close = null, IEnumerable<DateOnly>? holidays = null)
+        : this(new Common.FixedHolidayCalendar(holidays), tz, open, close) { }
+
+    /// <summary>Business-hours clock that skips the administrator-maintained public holidays (looked up on every use).</summary>
+    public SlaCalculator(Common.IHolidayCalendar holidays, TimeZoneInfo? tz = null, TimeSpan? open = null, TimeSpan? close = null)
     {
         _tz = tz ?? FindVietnam();
         _open = open ?? new TimeSpan(8, 0, 0);
         _close = close ?? new TimeSpan(17, 30, 0);
-        _holidays = new HashSet<DateOnly>(holidays ?? Array.Empty<DateOnly>());
+        _holidays = holidays;
     }
 
     public static TimeZoneInfo FindVietnam() => Common.VietnamTime.Zone;
 
     private bool IsBusinessDay(DateTime local) =>
-        local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.Contains(DateOnly.FromDateTime(local));
+        local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.IsHoliday(DateOnly.FromDateTime(local));
 
     public DateTime AddMinutes(DateTime startUtc, int minutes, bool businessHoursOnly)
     {
