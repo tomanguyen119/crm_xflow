@@ -109,6 +109,32 @@ scripts/          screenshot-login.mjs
 - Labels come from i18n (`enums.<group>.<CODE>`).
 - `en.ts` has the type `Dict<typeof vi>`, and translation keys are typed, so a missing key fails `tsc`.
 
+### Pickers
+
+No form asks for a typed numeric id.
+- `components/shared/EntityPicker.tsx` is the shared async picker:
+  - Debounced `?search=` over a paged list endpoint.
+  - Keyboard navigation: arrows, Enter, Escape and Tab, with combobox/listbox ARIA.
+  - An optional second line in each option.
+  - Label resolution for an existing id, in this order: the selected item, then `initialLabel`, then a lookup (default `GET {path}/{id}`). It shows "…" while the lookup runs, and `#id` only when the record cannot be resolved.
+- `RemoteSelect` is an alias kept for existing callers.
+- `components/shared/pickers.tsx` builds on it:
+  - `ContractPicker` shows code, title, customer and status.
+  - `QuotationPicker` can filter by customer and status.
+  - `ProjectPicker` resolves labels through `GET projects/{id}`.
+  - `UserPicker`.
+  - `RecordPicker` takes the entity type at runtime: lead, customer, contact, opportunity, quotation, contract, payment, task.
+- Where they are used:
+  - SLA policy contract.
+  - Change-request quotation, filtered by the CR's customer.
+  - Ticket contract/project.
+  - Ticket → project task: project picker, a phase select from the project's phases, and the user select for the assignee.
+  - Project contract.
+  - Payment contract.
+  - Contract wizard quotation.
+  - Workflow test-run record.
+  - Audit log record filter. This falls back to a number input for entity types without a list endpoint.
+
 ### Formatting
 
 - Money: `Intl.NumberFormat('vi-VN')`, VND with 0 decimals.
@@ -201,7 +227,7 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - Each turn has a collapsible tool-call trace: tool name, duration, error flag, result summary, arguments and records.
 - Proposed actions are shown inline under the answer of their turn, and also in the inbox.
   - Actions carry no turn id, so they are matched to a turn by time.
-  - The inbox filters by status, action type and "mine only". The API has no agent filter, so the agent filter applies to the loaded page only.
+  - The inbox filters by status, action type, agent (`agentType`, filtered on the server) and "mine only".
 - Each action shows a preview of what it will do: current → proposed for a status, owner or quotation-notes change, and the message preview for SEND_MESSAGE.
 - Confirm and reject need `ai.actions.confirm`, and confirm also needs `canConfirm`; the missing `requiredPermissions` are listed. Errors 403, 404 and 409 get specific messages. The reject note is optional, as in the API.
 - "Run digest now" and the settings page require `ai.settings.manage`, because that is what the API checks.
@@ -251,5 +277,6 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `workflow.test.ts`: the workflow builder's validator mirror.
 - `delivery.test.ts`: Gantt layout, SLA states, the ticket transition table.
 - `segments.test.ts`: the segment rule editor logic (value editor by kind/op, field/op changes, entity filtering, validation against meta limits, normalisation).
+- `EntityPicker.test.tsx`: label resolution (selected, then given, then looked up, never a bare number while loading), custom lookup, debounced search (intermediate keystrokes do not hit the API), and keyboard selection.
 - `ai.test.ts`: citation parsing and linking (verified vs unverified, edge cases, routes), turn grouping, action previews, budget fraction.
 - `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing.

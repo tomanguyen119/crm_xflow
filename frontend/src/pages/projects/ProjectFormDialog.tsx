@@ -7,12 +7,10 @@ import { HealthStatuses, ProductLines } from '@/lib/codes';
 import { toDateInput } from '@/lib/format';
 import { useApiMutation } from '@/lib/hooks';
 import type { Project } from '@/types/delivery';
-import type { Contract } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
-import { RemoteSelect } from '@/components/shared/RemoteSelect';
-import { CustomerSelect, ProductSelect, UserSelect } from '@/components/shared/pickers';
+import { ContractPicker, CustomerSelect, ProductSelect, UserSelect } from '@/components/shared/pickers';
 
 interface Template { code: string; name: string; productLine?: string | null }
 
@@ -51,8 +49,7 @@ export function ProjectFormDialog({ open, onClose, project }: { open: boolean; o
           <>
             <Field label={t('projects.customer')} required error={touched && !v.customerId ? t('validation.required') : undefined}><CustomerSelect value={v.customerId} onChange={(id) => setV({ ...v, customerId: id, contractId: null })} /></Field>
             <Field label={t('projects.contract')}>
-              <RemoteSelect<Contract> path="contracts" value={v.contractId} onChange={(id) => setV({ ...v, contractId: id })} extraQuery={v.customerId ? { customerId: v.customerId } : undefined}
-                getLabel={(c) => `${c.code} — ${c.title}`} disabled={!v.customerId} />
+              <ContractPicker value={v.contractId} onChange={(id) => setV({ ...v, contractId: id })} customerId={v.customerId} disabled={!v.customerId} />
             </Field>
             <Field label={t('projects.product')}><ProductSelect value={v.productId} onChange={(id) => setV({ ...v, productId: id })} /></Field>
             <Field label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>

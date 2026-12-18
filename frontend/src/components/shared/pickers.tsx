@@ -5,7 +5,10 @@ import { useAuth } from '@/lib/auth';
 import { normalizePaged } from '@/lib/hooks';
 import { P } from '@/lib/permissions';
 import { Select } from '@/components/ui/form';
-import type { Customer, Opportunity, Product, ProductModule, UserLite, Contact } from '@/types/models';
+import { formatMoney } from '@/lib/format';
+import type { Customer, Opportunity, Product, ProductModule, UserLite, Contact, Contract, Quotation, Lead, Payment, Task } from '@/types/models';
+import type { ProjectDetail, ProjectListItem } from '@/types/delivery';
+import { EntityPicker } from './EntityPicker';
 import { RemoteSelect } from './RemoteSelect';
 
 /** Active staff users (needs users.view). Users without that permission can only pick themselves. */
@@ -103,4 +106,57 @@ export function ModuleSelect({ productId, value, onChange, disabled }: { product
       ))}
     </Select>
   );
+}
+
+interface PickerBase { value: number | null | undefined; initialLabel?: string | null; disabled?: boolean; invalid?: boolean; id?: string; placeholder?: string }
+
+const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+
+export const contractLabel = (c: Pick<Contract, 'code' | 'contractNumber' | 'title'>) => join(c.code ?? c.contractNumber, c.title);
+export const quotationLabel = (q: Pick<Quotation, 'code' | 'versionNo' | 'title'>) => join(q.code ? `${q.code} v${q.versionNo}` : null, q.title);
+export const projectLabel = (p: Pick<ProjectListItem, 'code' | 'name'>) => join(p.code, p.name);
+
+/** Contract search (code, title, customer). */
+export function ContractPicker({ onChange, customerId, ...rest }: PickerBase & { onChange: (id: number | null, c: Contract | null) => void; customerId?: number | null }) {
+  return <EntityPicker<Contract> path="contracts" onChange={onChange} extraQuery={customerId ? { customerId } : undefined} getLabel={contractLabel}
+    getDescription={(c) => join(c.customerName, c.status)} {...rest} />;
+}
+
+/** Quotation search, optionally limited to one customer and/or status. */
+export function QuotationPicker({ onChange, customerId, status, ...rest }: PickerBase & { onChange: (id: number | null, q: Quotation | null) => void; customerId?: number | null; status?: string }) {
+  const extra = { ...(customerId ? { customerId } : {}), ...(status ? { status } : {}) };
+  return <EntityPicker<Quotation> path="quotations" onChange={onChange} extraQuery={Object.keys(extra).length ? extra : undefined} getLabel={quotationLabel}
+    getDescription={(q) => join(q.customerName, formatMoney(q.totalAmount, q.currency), q.status)} {...rest} />;
+}
+
+/** Project search; an existing id is resolved through GET projects/{id} (which returns the project detail envelope). */
+export function ProjectPicker({ onChange, customerId, ...rest }: PickerBase & { onChange: (id: number | null, p: ProjectListItem | null) => void; customerId?: number | null }) {
+  return <EntityPicker<ProjectListItem> path="projects" onChange={onChange} extraQuery={customerId ? { customerId } : undefined} getLabel={projectLabel}
+    getDescription={(p) => p.customerName} lookup={(id) => api.get<ProjectDetail>(`projects/${id}`).then((d) => projectLabel(d.project))} {...rest} />;
+}
+
+/** Async user search (needs users.view). */
+export function UserPicker({ onChange, ...rest }: PickerBase & { onChange: (id: number | null, u: UserLite | null) => void }) {
+  return <EntityPicker<UserLite> path="users" onChange={onChange} extraQuery={{ isActive: true }} getLabel={(u) => u.fullName} getDescription={(u) => u.email} {...rest} />;
+}
+
+type AnyRecord = Lead & Customer & Contact & Opportunity & Quotation & Contract & Payment & Task;
+const RECORDS: Record<string, { path: string; label: (x: AnyRecord) => string; desc?: (x: AnyRecord) => string }> = {
+  LEAD: { path: 'leads', label: (x) => join(x.code, x.fullName || x.companyName), desc: (x) => join(x.companyName, x.email ?? x.phone) },
+  CUSTOMER: { path: 'customers', label: (x) => join(x.code, x.name) },
+  CONTACT: { path: 'contacts', label: (x) => x.fullName, desc: (x) => join(x.customerName, x.email ?? x.phone) },
+  OPPORTUNITY: { path: 'opportunities', label: (x) => join(x.code, x.name), desc: (x) => x.customerName ?? '' },
+  QUOTATION: { path: 'quotations', label: (x) => quotationLabel(x), desc: (x) => x.customerName ?? '' },
+  CONTRACT: { path: 'contracts', label: (x) => contractLabel(x), desc: (x) => x.customerName ?? '' },
+  PAYMENT: { path: 'payments', label: (x) => join(x.code, formatMoney(x.amount, x.currency)), desc: (x) => join(x.contractCode, x.customerName) },
+  TASK: { path: 'tasks', label: (x) => x.title },
+};
+
+export const hasRecordPicker = (entityType: string | null | undefined) => !!entityType && entityType in RECORDS;
+
+/** Picker for a record of a CRM entity type chosen at runtime (LEAD, CUSTOMER, CONTACT, OPPORTUNITY, QUOTATION, CONTRACT, PAYMENT, TASK). */
+export function RecordPicker({ entityType, onChange, ...rest }: PickerBase & { entityType: string; onChange: (id: number | null) => void }) {
+  const r = RECORDS[entityType];
+  if (!r) return null;
+  return <EntityPicker<AnyRecord> key={entityType} path={r.path} onChange={(id) => onChange(id)} getLabel={r.label} getDescription={r.desc} {...rest} />;
 }

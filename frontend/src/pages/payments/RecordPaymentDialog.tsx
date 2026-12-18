@@ -9,7 +9,7 @@ import type { Contract } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
-import { RemoteSelect } from '@/components/shared/RemoteSelect';
+import { ContractPicker } from '@/components/shared/pickers';
 
 export function RecordPaymentDialog({ open, onClose, contractId }: { open: boolean; onClose: () => void; contractId?: number }) {
   const { t } = useTranslation();
@@ -38,7 +38,7 @@ export function RecordPaymentDialog({ open, onClose, contractId }: { open: boole
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {!contractId && (
           <Field label={t('payments.contract')} required className="sm:col-span-2" error={touched && !cid ? t('validation.required') : undefined}>
-            <RemoteSelect<Contract> path="contracts" value={cid} onChange={(id) => setCid(id)} getLabel={(c) => `${c.code ?? ''} · ${c.title}${c.customerName ? ` (${c.customerName})` : ''}`} />
+            <ContractPicker value={cid} onChange={(id) => setCid(id)} />
           </Field>
         )}
         <Field label={t('payments.installment')} className="sm:col-span-2">

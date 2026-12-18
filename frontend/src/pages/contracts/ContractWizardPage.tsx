@@ -9,7 +9,7 @@ import type { Contract, Quotation } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { Field, Input } from '@/components/ui/form';
-import { RemoteSelect } from '@/components/shared/RemoteSelect';
+import { QuotationPicker } from '@/components/shared/pickers';
 import { InstallmentEditor, installmentsValid, newInstallment, type Installment } from './InstallmentEditor';
 
 export default function ContractWizardPage() {
@@ -54,8 +54,7 @@ export default function ContractWizardPage() {
       {step === 1 && (
         <Card>
           <Field label={t('contracts.acceptedQuotations')} required>
-            <RemoteSelect<Quotation> path="quotations" extraQuery={{ status: 'ACCEPTED' }} value={quotationId} onChange={(id) => setQuotationId(id)}
-              getLabel={(x) => `${x.code ?? ''} v${x.versionNo} · ${x.title} · ${x.customerName ?? ''} · ${formatMoney(x.totalAmount, x.currency)}`} />
+            <QuotationPicker status="ACCEPTED" value={quotationId} onChange={(id) => setQuotationId(id)} />
           </Field>
           <div className="mt-4 flex justify-end"><Button disabled={!quotationId} onClick={() => setStep(2)}>{t('contracts.next')}</Button></div>
         </Card>

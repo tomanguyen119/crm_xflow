@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Lightbulb, Play, Save } from 'lucide-react';
@@ -22,11 +22,9 @@ export function AiActionsPage() {
   const { t } = useTranslation();
   const lp = useListParams({ filters: { status: 'PROPOSED' } });
   const f = lp.params.filters;
-  // The API has no agent filter: the agent is applied to the loaded page.
-  const { agentType, ...serverFilters } = f;
-  const query = { ...lp.query, agentType: undefined, ...serverFilters, mineOnly: f.mineOnly === 'true' ? true : undefined };
+  const query = { ...lp.query, mineOnly: f.mineOnly === 'true' ? true : undefined };
   const list = usePaged<AgentAction>('ai/actions', query);
-  const items = useMemo(() => (list.data?.items ?? []).filter((a) => !agentType || a.agentType === agentType), [list.data, agentType]);
+  const items = list.data?.items ?? [];
   return (
     <div>
       <PageHeader title={t('ai.actionsTitle')} />
@@ -34,7 +32,7 @@ export function AiActionsPage() {
         <FilterBar onReset={lp.reset}>
           <FilterItem label={t('common.status')}><EnumSelect group="aiActionStatus" codes={AI_ACTION_STATUSES} placeholder={t('common.all')} value={f.status ?? ''} onChange={(e) => lp.setFilter('status', e.target.value)} /></FilterItem>
           <FilterItem label={t('common.type')} className="w-48"><EnumSelect group="aiActionType" codes={AI_ACTION_TYPES} placeholder={t('common.all')} value={f.actionType ?? ''} onChange={(e) => lp.setFilter('actionType', e.target.value)} /></FilterItem>
-          <FilterItem label={t('nav.groups.ai')} className="w-44"><EnumSelect group="aiAgent" codes={AGENT_TYPES} placeholder={t('common.all')} value={agentType ?? ''} onChange={(e) => lp.setFilter('agentType', e.target.value)} /></FilterItem>
+          <FilterItem label={t('nav.groups.ai')} className="w-44"><EnumSelect group="aiAgent" codes={AGENT_TYPES} placeholder={t('common.all')} value={f.agentType ?? ''} onChange={(e) => lp.setFilter('agentType', e.target.value)} /></FilterItem>
           <FilterItem label={'\u00a0'} className="w-48"><Checkbox label={t('ai.mineOnly')} checked={f.mineOnly === 'true'} onChange={(e) => lp.setFilter('mineOnly', e.target.checked ? 'true' : '')} /></FilterItem>
         </FilterBar>
       </Card>
