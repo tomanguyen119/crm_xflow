@@ -13,7 +13,9 @@ public static class JsonDefaults
 {
     public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
-        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        // keep Vietnamese text readable in stored JSON (payloads are stored/compared as data, never embedded in HTML)
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
     };
     public static string Serialize(object? o) => o is null ? "null" : JsonSerializer.Serialize(o, Options);
 }

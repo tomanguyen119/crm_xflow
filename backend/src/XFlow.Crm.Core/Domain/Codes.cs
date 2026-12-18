@@ -68,7 +68,12 @@ public static class EventTypes
         LeadCreated, LeadStatusChanged, LeadAssigned, LeadConverted, CustomerCreated, OpportunityCreated, OpportunityStageChanged,
         OpportunityWon, OpportunityLost, OpportunityStale, QuotationSubmitted, QuotationApproved, QuotationRejected, QuotationSent,
         QuotationExpired, ContractCreated, ContractSigned, ContractStatusChanged, PaymentRecorded, PaymentConfirmed, PaymentOverdue,
-        ContractDeploymentReady, MaintenanceExpiring, WarrantyExpiring, TaskOverdue, WebsiteEventReceived
+        ContractDeploymentReady, MaintenanceExpiring, WarrantyExpiring, TaskOverdue, WebsiteEventReceived,
+        "quotation.accepted", "quotation.declined", "quotation.version_created", "payment.rejected", "payment.bank_unmatched",
+        "project.created", "project.status_changed", "project.approval_requested", "project.approval_responded", "project.accepted",
+        "project.customer_commented", "project.data_submitted",
+        "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
+        "ticket.customer_replied", "ticket.closed", "change_request.created"
     };
 }
 
