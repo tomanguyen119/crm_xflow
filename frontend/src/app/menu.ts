@@ -113,5 +113,15 @@ export const menu: MenuGroup[] = [
   },
 ];
 
+/**
+ * Menu groups the user can see: items filtered by permission; a group is shown only when it still has items and
+ * either one of them is a real (routed) entry or all of them are "coming soon" placeholders.
+ */
+export function visibleMenuGroups(groups: MenuGroup[], can: (perm: MenuItem['perm']) => boolean): MenuGroup[] {
+  return groups
+    .map((g) => ({ ...g, items: g.items.filter((i) => i.comingSoon || can(i.perm)) }))
+    .filter((g) => g.items.length > 0 && (g.items.some((i) => !i.comingSoon) || g.items.every((i) => i.comingSoon)));
+}
+
 // re-exported to keep icon imports tree-shaken in one place
 export const icons = { Search, Settings2, UserCog, Megaphone };
