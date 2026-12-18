@@ -279,6 +279,7 @@ const vi = {
   },
   leads: {
     title: 'Lead', create: 'Tạo lead', edit: 'Sửa lead', import: 'Nhập lead', code: 'Mã lead', fullName: 'Họ tên', jobTitle: 'Chức danh',
+    criteria: { industry_fit: 'Phù hợp ngành nghề', company_size: 'Quy mô doanh nghiệp', software_need: 'Nhu cầu phần mềm', engagement: 'Mức độ tương tác', request_intent: 'Mức độ quan tâm của yêu cầu', budget: 'Ngân sách', decision_maker: 'Người ra quyết định', deployment_readiness: 'Sẵn sàng triển khai', campaign_industry: 'Ngành mục tiêu của chiến dịch', campaign_province: 'Khu vực mục tiêu của chiến dịch', website_check: 'Kiểm tra website' },
     notConvertible: 'Lead đang ở trạng thái "{{status}}" nên không thể chuyển đổi.',
     companyName: 'Công ty', taxCode: 'Mã số thuế', industry: 'Ngành nghề', companySize: 'Quy mô', employeeCount: 'Số nhân viên', province: 'Tỉnh/thành',
     website: 'Website', productLine: 'Dòng sản phẩm', product: 'Sản phẩm', needs: 'Nhu cầu', message: 'Lời nhắn', budget: 'Ngân sách',

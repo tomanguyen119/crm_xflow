@@ -11,7 +11,7 @@ import { linkClicks, parseTrackingWarning, pct, type TrackingWarning } from '@/l
 import { CampaignChannels, CampaignStatuses, RecipientStatuses } from '@/lib/codes';
 import { formatDateTime, formatMoney, formatNumber, fromDateTimeInput } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
-import { useEnumLabel } from '@/lib/i18n-helpers';
+import { enumLabel, useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
 import type { AudienceBuildResult, Campaign, CampaignListItem, CampaignRecipient, CampaignStats, ReasonCount } from '@/types/marketing';
 import { Button } from '@/components/ui/Button';
@@ -391,9 +391,9 @@ export function CampaignDetailPage() {
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <Card title={t('marketing.tabOverview')} className="xl:col-span-2">
               <InfoGrid items={[
-                { label: t('marketing.template'), value: `${c.template.name} (${c.template.code} · ${c.template.language})` },
+                { label: t('marketing.template'), value: `${c.template.name} (${c.template.code} · ${enumLabel('language', c.template.language)})` },
                 { label: t('marketing.segment'), value: c.segment ? <a className="text-brand-700 hover:underline" href={`/marketing/segments/${c.segment.id}`} onClick={(e) => { e.preventDefault(); navigate(`/marketing/segments/${c.segment!.id}`); }}>{c.segment.name}</a> : '—' },
-                { label: t('marketing.language'), value: c.language },
+                { label: t('marketing.language'), value: enumLabel('language', c.language) },
                 { label: t('marketing.throttle'), value: formatNumber(c.throttlePerMinute) },
                 ...(c.channel === 'EMAIL' ? [{ label: t('marketing.autoTracking'), value: c.autoTracking ? t('common.enabled') : t('common.disabled') }] : []),
                 { label: t('marketing.budget'), value: c.budget != null ? formatMoney(c.budget, c.currency ?? 'VND') : '—' },

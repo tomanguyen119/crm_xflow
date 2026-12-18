@@ -7,7 +7,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
-import { useEnumLabel } from '@/lib/i18n-helpers';
+import { tx, useEnumLabel } from '@/lib/i18n-helpers';
 import { canConvertLead } from '@/lib/leads';
 import { P } from '@/lib/permissions';
 import type { Lead, ScoreReason } from '@/types/models';
@@ -57,7 +57,7 @@ function ScoreCard({ lead }: { lead: Lead }) {
               <ul className="space-y-2">
                 {reasons.map((r, i) => (
                   <li key={i} className="text-sm">
-                    <div className="flex justify-between gap-2"><span className="font-medium text-slate-700">{r.criterion}</span><span className="tabular-nums text-slate-600">{r.points}/{r.maxPoints}</span></div>
+                    <div className="flex justify-between gap-2"><span className="font-medium text-slate-700">{tx(`leads.criteria.${r.criterion}`, { defaultValue: r.criterion })}</span><span className="tabular-nums text-slate-600">{r.points}/{r.maxPoints}</span></div>
                     <div className="mt-0.5 h-1 rounded bg-slate-100"><div className="h-1 rounded bg-accent-500" style={{ width: `${r.maxPoints ? (100 * r.points) / r.maxPoints : 0}%` }} /></div>
                     <div className="text-xs text-slate-500">{r.explanation}</div>
                   </li>

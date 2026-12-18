@@ -181,7 +181,7 @@ export default function ContractDetailPage() {
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },
               { key: 'payments', label: t('contracts.payments'), count: c.payments?.length },
-              { key: 'activities', label: t('customers.activities') },
+              ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
             {tab === 'items' && (

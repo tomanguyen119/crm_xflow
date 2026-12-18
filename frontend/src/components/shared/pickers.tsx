@@ -6,6 +6,7 @@ import { normalizePaged } from '@/lib/hooks';
 import { P } from '@/lib/permissions';
 import { Select } from '@/components/ui/form';
 import { formatMoney } from '@/lib/format';
+import { enumLabel } from '@/lib/i18n-helpers';
 import type { Customer, Opportunity, Product, ProductModule, UserLite, Contact, Contract, Quotation, Lead, Payment, Task } from '@/types/models';
 import type { ProjectDetail, ProjectListItem } from '@/types/delivery';
 import { EntityPicker } from './EntityPicker';
@@ -120,7 +121,7 @@ export const projectLabel = (p: Pick<ProjectListItem, 'code' | 'name'>) => join(
 /** Contract search (code, title, customer). */
 export function ContractPicker({ onChange, customerId, ...rest }: PickerBase & { onChange: (id: number | null, c: Contract | null) => void; customerId?: number | null }) {
   return <EntityPicker<Contract> path="contracts" onChange={onChange} extraQuery={customerId ? { customerId } : undefined} getLabel={contractLabel}
-    getDescription={(c) => join(c.customerName, c.status)} {...rest} />;
+    getDescription={(c) => join(c.customerName, c.status ? enumLabel('contractStatus', c.status) : null)} {...rest} />;
 }
 
 /** Quotation search, optionally limited to one customer and/or status. */

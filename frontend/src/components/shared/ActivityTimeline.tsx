@@ -33,7 +33,14 @@ type FormValues = z.infer<typeof schema>;
 
 interface Props { entityType: string; entityId: number; customerId?: number | null; title?: string; byCustomer?: boolean }
 
-export function ActivityTimeline({ entityType, entityId, customerId, title, byCustomer }: Props) {
+/** Activities of a record. GET activities needs activities.manage, so nothing renders without it. */
+export function ActivityTimeline(props: Props) {
+  const { can } = useAuth();
+  if (!can(P.ActivitiesManage)) return null;
+  return <ActivityTimelineInner {...props} />;
+}
+
+function ActivityTimelineInner({ entityType, entityId, customerId, title, byCustomer }: Props) {
   const { t } = useTranslation();
   const label = useEnumLabel();
   const { can } = useAuth();

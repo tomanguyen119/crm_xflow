@@ -6,7 +6,7 @@ import { api, ApiError } from '@/lib/api';
 import { CAMPAIGN_CODE_RE, evenSplit, nextVariantKey, splitTotal, validateLinks, validateVariants } from '@/lib/campaigns';
 import { CampaignChannels, Languages } from '@/lib/codes';
 import { useApiMutation } from '@/lib/hooks';
-import { tx } from '@/lib/i18n-helpers';
+import { enumLabel, tx } from '@/lib/i18n-helpers';
 import type { Campaign, CampaignLink, CampaignVariant, SegmentItem } from '@/types/marketing';
 import { Button } from '@/components/ui/Button';
 import { Checkbox, EnumSelect, Field, Input, Textarea, Toggle } from '@/components/ui/form';
@@ -88,7 +88,7 @@ export function CampaignFormDialog({ open, onClose, campaign }: { open: boolean;
         </Field>
         <Field label={t('marketing.template')} required className="md:col-span-2" error={show(errs.templateId) ?? se('templateId')}>
           <RemoteSelect<Template> key={v.channel} path="message-templates" value={v.templateId} extraQuery={{ channel: v.channel }} onChange={(id) => setV({ ...v, templateId: id })}
-            getLabel={(x) => `${x.name} (${x.code} · ${x.language})`} initialLabel={campaign && campaign.templateId === v.templateId ? campaign.template.name : undefined} />
+            getLabel={(x) => `${x.name} (${x.code} · ${enumLabel('language', x.language)})`} initialLabel={campaign && campaign.templateId === v.templateId ? campaign.template.name : undefined} />
         </Field>
         <Field label={t('marketing.segment')} className="md:col-span-2" error={se('segmentId')}>
           <RemoteSelect<SegmentItem> path="marketing/segments" value={v.segmentId} onChange={(id) => setV({ ...v, segmentId: id })} getLabel={(s) => s.name}

@@ -283,6 +283,7 @@ const en: Dict<typeof vi> = {
   },
   leads: {
     title: 'Leads', create: 'New lead', edit: 'Edit lead', import: 'Import leads', code: 'Lead code', fullName: 'Full name', jobTitle: 'Job title',
+    criteria: { industry_fit: 'Industry fit', company_size: 'Company size', software_need: 'Software need', engagement: 'Engagement', request_intent: 'Request intent', budget: 'Budget', decision_maker: 'Decision maker', deployment_readiness: 'Deployment readiness', campaign_industry: 'Campaign target industry', campaign_province: 'Campaign target region', website_check: 'Website check' },
     notConvertible: 'This lead is "{{status}}" and can no longer be converted.',
     companyName: 'Company', taxCode: 'Tax code', industry: 'Industry', companySize: 'Company size', employeeCount: 'Employees', province: 'Province',
     website: 'Website', productLine: 'Product line', product: 'Product', needs: 'Needs', message: 'Message', budget: 'Budget',
