@@ -504,6 +504,7 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
             ["next_action_context"] = new { entityType = "OPPORTUNITY", entityId = w.OpportunityId },
             ["get_opportunity"] = new { opportunityId = w.OpportunityId },
             ["get_customer"] = new { customerId = w.CustomerId },
+            ["customer_health"] = new { customerId = w.CustomerId },
             ["project_health"] = new { projectId = w.ProjectId },
             ["delayed_tasks"] = new { projectId = w.ProjectId },
             ["critical_path"] = new { projectId = w.ProjectId },
@@ -537,6 +538,7 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         if (tools.Contains("get_lead")) Result("get_lead").Should().Contain(lead.Str("code"));
         if (tools.Contains("find_stale_opportunities")) Result("find_stale_opportunities").Should().Contain(w.OpportunityCode);
         if (tools.Contains("get_customer")) Result("get_customer").Should().Contain(w.CustomerName);
+        if (tools.Contains("customer_health")) Result("customer_health").Should().Contain(w.CustomerName).And.Contain("\"factors\"");
         if (tools.Contains("project_health")) Result("project_health").Should().Contain($"\"id\":{w.ProjectId}");
         if (tools.Contains("get_ticket")) Result("get_ticket").Should().Contain("Không tính được lương");
         if (tools.Contains("similar_resolved_tickets")) Result("similar_resolved_tickets").Should().Contain(w.ResolvedTicketId.ToString());

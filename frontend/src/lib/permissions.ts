@@ -19,6 +19,7 @@ export const P = {
   ProjectsView: 'projects.view', ProjectsManage: 'projects.manage', ProjectsTasksUpdate: 'projects.tasks.update', ProjectsTemplatesManage: 'projects.templates.manage',
   TicketsView: 'tickets.view', TicketsManage: 'tickets.manage', TicketsAssign: 'tickets.assign', ChangeRequestsManage: 'change_requests.manage', ChangeRequestsApprove: 'change_requests.approve',
   SlaManage: 'sla.manage', KbManage: 'kb.manage',
+  CustomerSuccessView: 'customer_success.view', CustomerSuccessManage: 'customer_success.manage',
   PortalAccess: 'portal.access', PortalApprove: 'portal.approve', PortalTickets: 'portal.tickets',
   CampaignsView: 'campaigns.view', CampaignsManage: 'campaigns.manage', CampaignsApprove: 'campaigns.approve', SegmentsManage: 'segments.manage',
   AiUse: 'ai.use', AiActionsConfirm: 'ai.actions.confirm', AiSettingsManage: 'ai.settings.manage', AiAgentsManagement: 'ai.agents.management',
