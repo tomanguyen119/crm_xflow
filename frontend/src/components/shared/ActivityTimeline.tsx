@@ -33,7 +33,14 @@ type FormValues = z.infer<typeof schema>;
 
 interface Props { entityType: string; entityId: number; customerId?: number | null; title?: string; byCustomer?: boolean }
 
-export function ActivityTimeline({ entityType, entityId, customerId, title, byCustomer }: Props) {
+/** Activities of a record. GET activities needs activities.manage, so nothing renders without it. */
+export function ActivityTimeline(props: Props) {
+  const { can } = useAuth();
+  if (!can(P.ActivitiesManage)) return null;
+  return <ActivityTimelineInner {...props} />;
+}
+
+function ActivityTimelineInner({ entityType, entityId, customerId, title, byCustomer }: Props) {
   const { t } = useTranslation();
   const label = useEnumLabel();
   const { can } = useAuth();
@@ -54,7 +61,7 @@ export function ActivityTimeline({ entityType, entityId, customerId, title, byCu
       setOpen(false);
       form.reset({ activityType: 'CALL', subject: '', activityAt: toDateTimeInput(new Date()) });
     },
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const remove = useApiMutation({ fn: (id: number) => api.del(`activities/${id}`), invalidate: [['activities']], success: t('common.deleted'), onSuccess: () => setToDelete(null) });
 
@@ -102,8 +109,8 @@ export function ActivityTimeline({ entityType, entityId, customerId, title, byCu
           <Field label={t('activities.subject')} required className="sm:col-span-2" error={form.formState.errors.subject?.message}>
             <Input {...form.register('subject')} invalid={!!form.formState.errors.subject} />
           </Field>
-          <Field label={t('activities.content')} className="sm:col-span-2"><Textarea rows={4} {...form.register('content')} /></Field>
-          <Field label={t('activities.outcome')}><Input {...form.register('outcome')} /></Field>
+          <Field label={t('activities.content')} className="sm:col-span-2" error={form.formState.errors.content?.message}><Textarea rows={4} {...form.register('content')} /></Field>
+          <Field label={t('activities.outcome')} error={form.formState.errors.outcome?.message}><Input {...form.register('outcome')} /></Field>
           <Field label={t('activities.duration')} error={form.formState.errors.durationMinutes?.message}><Input type="number" min={0} {...form.register('durationMinutes')} /></Field>
         </form>
       </Modal>

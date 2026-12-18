@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
-import { LeadStatuses } from '@/lib/codes';
+import { canConvertLead, nextLeadStatuses } from '@/lib/leads';
 import { formatDate } from '@/lib/format';
+import { enumLabel } from '@/lib/i18n-helpers';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
 import type { Lead } from '@/types/models';
 import { Button } from '@/components/ui/Button';
@@ -38,7 +39,7 @@ export function StatusDialog({ lead, open, onClose }: { lead: Lead; open: boolea
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={status === lead.status || (needReason && !reason.trim())} loading={m.isPending} onClick={() => m.mutate()}>{t('common.save')}</Button></>}>
       <div className="space-y-3">
         <Field label={t('leads.newStatus')} required>
-          <EnumSelect group="leadStatus" codes={LeadStatuses.filter((s) => s !== 'CONVERTED')} placeholder={false} value={status} onChange={(e) => setStatus(e.target.value)} />
+          <EnumSelect group="leadStatus" codes={[lead.status, ...nextLeadStatuses(lead.status)]} placeholder={false} value={status} onChange={(e) => setStatus(e.target.value)} />
         </Field>
         <Field label={needReason ? t('leads.unqualifiedReason') : t('common.reason')} required={needReason}><Textarea value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
       </div>
@@ -57,8 +58,12 @@ export function ConvertDialog({ lead, open, onClose }: { lead: Lead; open: boole
   const [value, setValue] = useState('');
   const [productId, setProductId] = useState<number | null>(null);
   const [result, setResult] = useState<ConvertResult | null>(null);
+  // Reset only when the dialog opens: the lead is refetched after a successful convert and must not wipe the result view.
+  const leadRef = useRef(lead);
+  leadRef.current = lead;
   useEffect(() => {
     if (open) {
+      const lead = leadRef.current;
       setCustomerId(lead.customerId ?? null);
       setCreateOpp(true);
       setOppName([lead.companyName || lead.fullName, lead.productName].filter(Boolean).join(' - '));
@@ -66,7 +71,8 @@ export function ConvertDialog({ lead, open, onClose }: { lead: Lead; open: boole
       setProductId(lead.productId ?? null);
       setResult(null);
     }
-  }, [open, lead]);
+  }, [open]);
+  const convertible = canConvertLead(lead.status);
   const m = useApiMutation({
     fn: () => api.post<ConvertResult>(`leads/${lead.id}/convert`, {
       customerId, createOpportunity: createOpp, opportunityName: createOpp ? oppName || null : null,
@@ -78,7 +84,7 @@ export function ConvertDialog({ lead, open, onClose }: { lead: Lead; open: boole
   });
   return (
     <Modal open={open} onClose={onClose} title={t('leads.convertTitle')}
-      footer={result ? <Button onClick={onClose}>{t('common.close')}</Button> : <><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={createOpp && !oppName.trim()} loading={m.isPending} onClick={() => m.mutate()}>{t('leads.convert')}</Button></>}>
+      footer={result ? <Button onClick={onClose}>{t('common.close')}</Button> : <><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!convertible || (createOpp && !oppName.trim())} loading={m.isPending} onClick={() => m.mutate()}>{t('leads.convert')}</Button></>}>
       {result ? (
         <div className="space-y-3 text-sm">
           <p className="text-accent-700">{t('leads.converted')}</p>
@@ -87,6 +93,8 @@ export function ConvertDialog({ lead, open, onClose }: { lead: Lead; open: boole
             {result.opportunityId && <Button variant="secondary" onClick={() => nav(`/opportunities/${result.opportunityId}`)}>{t('leads.openOpportunity')}</Button>}
           </div>
         </div>
+      ) : !convertible ? (
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-800" role="status">{t('leads.notConvertible', { status: enumLabel('leadStatus', lead.status) })}</p>
       ) : (
         <div className="space-y-3">
           <Field label={t('leads.existingCustomer')}><CustomerSelect value={customerId} onChange={(id) => setCustomerId(id)} /></Field>

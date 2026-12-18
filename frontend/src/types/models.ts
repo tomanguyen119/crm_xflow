@@ -99,6 +99,8 @@ export interface Payment extends Audited {
   code?: string; contractId: number; contractCode?: string | null; paymentScheduleId?: number | null; customerId?: number; customerName?: string | null;
   amount: number; currency?: string; paidAt: string; method: string; referenceNo?: string | null; source?: string; status: string;
   confirmedAt?: string | null; rejectReason?: string | null; note?: string | null;
+  /** Recorder: may not confirm their own payment (separation of duties). */
+  createdBy?: number | null; createdByName?: string | null; confirmedByName?: string | null;
 }
 
 export interface Contract extends Audited {

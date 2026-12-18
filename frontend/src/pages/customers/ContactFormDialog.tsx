@@ -44,7 +44,7 @@ export function ContactFormDialog({ open, onClose, contact, customerId }: { open
     },
     invalidate: [['contacts'], ['customers']],
     onSuccess: onClose,
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const err = form.formState.errors;
   const submit = form.handleSubmit((v) => save.mutate(v));
@@ -53,20 +53,20 @@ export function ContactFormDialog({ open, onClose, contact, customerId }: { open
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={submit}>{t('common.save')}</Button></>}>
       <form onSubmit={submit} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {!customerId && (
-          <Field label={t('contacts.customer')} className="sm:col-span-2">
+          <Field label={t('contacts.customer')} className="sm:col-span-2" error={err.customerId?.message}>
             <Controller control={form.control} name="customerId" render={({ field }) => <CustomerSelect value={field.value} onChange={(id) => field.onChange(id)} initialLabel={contact?.customerName} />} />
           </Field>
         )}
         <Field label={t('contacts.fullName')} required error={err.fullName?.message}><Input {...form.register('fullName')} invalid={!!err.fullName} /></Field>
-        <Field label={t('contacts.titleField')}><Input {...form.register('title')} /></Field>
-        <Field label={t('contacts.role')}><EnumSelect group="contactRole" codes={ContactRoles} placeholder={false} {...form.register('contactRole')} /></Field>
-        <Field label={t('common.phone')}><Input {...form.register('phone')} /></Field>
+        <Field label={t('contacts.titleField')} error={err.title?.message}><Input {...form.register('title')} /></Field>
+        <Field label={t('contacts.role')} error={err.contactRole?.message}><EnumSelect group="contactRole" codes={ContactRoles} placeholder={false} {...form.register('contactRole')} /></Field>
+        <Field label={t('common.phone')} error={err.phone?.message}><Input {...form.register('phone')} /></Field>
         <Field label={t('common.email')} className="sm:col-span-2" error={err.email?.message}><Input {...form.register('email')} /></Field>
         <div className="flex gap-4 sm:col-span-2">
           <Checkbox label={t('contacts.isPrimary')} {...form.register('isPrimary')} />
           <Checkbox label={t('contacts.marketingConsent')} {...form.register('marketingConsent')} />
         </div>
-        <Field label={t('contacts.notes')} className="sm:col-span-2"><Textarea {...form.register('notes')} /></Field>
+        <Field label={t('contacts.notes')} className="sm:col-span-2" error={err.notes?.message}><Textarea {...form.register('notes')} /></Field>
       </form>
     </Modal>
   );

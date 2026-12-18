@@ -13,7 +13,11 @@ import { useAuth } from '@/lib/auth';
 import { normalizePaged, useApiMutation, useApiQuery } from '@/lib/hooks';
 import { enumLabel, tx } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
-import { autoLayout, FALLBACK_SCHEMAS, KNOWN_NODE_TYPES, parseConfigSchema, parseDefinition, validateWorkflow, type ConfigField, type ValidationIssue, type WfDefinition } from '@/lib/workflow';
+import {
+  autoLayout, FALLBACK_SCHEMAS, KNOWN_NODE_TYPES, normalizeTriggerEvents, parseConfigSchema, parseDefinition, placeholderRoots, triggerLabel, triggerOptions, validateWorkflow,
+  type ConfigField, type ValidationIssue, type WfDefinition,
+} from '@/lib/workflow';
+import { useToast } from '@/lib/toast';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/Badge';
@@ -21,7 +25,30 @@ import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 import { TestRunDialog, type Workflow } from './WorkflowsPage';
 
-interface Meta { triggerEvents: string[]; nodeTypes: { type: string; configSchema?: unknown }[] }
+/** `automation/meta`: triggerEvents are objects {code,label,entityType,contextRoots} (see normalizeTriggerEvents). */
+interface Meta { triggerEvents?: unknown; nodeTypes?: { type: string; configSchema?: unknown }[] }
+
+
+function VariablePicker({ roots }: { roots: string[] }) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  if (!roots.length) return <p className="text-[11px] text-slate-500">{t('automation.variablesNone')}</p>;
+  return (
+    <div data-testid="wf-variables">
+      <div className="mb-1 text-xs font-medium text-slate-600">{t('automation.variables')}</div>
+      <div className="flex flex-wrap gap-1">
+        {roots.map((r) => (
+          <button key={r} type="button" title={tx(`automation.contextRoot.${r}`, { defaultValue: r })}
+            onClick={() => void navigator.clipboard?.writeText(`{{${r}.}}`).then(() => toast.success(t('common.copied')))}
+            className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] text-slate-700 hover:border-brand-400 hover:bg-brand-50">
+            {`{{${r}.…}}`} <span className="font-sans text-slate-500">{tx(`automation.contextRoot.${r}`, { defaultValue: r })}</span>
+          </button>
+        ))}
+      </div>
+      <p className="mt-1 text-[11px] text-slate-500">{t('automation.variablesHint', { example: `{{${roots[0]}.name}}` })}</p>
+    </div>
+  );
+}
 type NodeData = { type: string; config: Record<string, unknown>; isStart: boolean; hasError: boolean };
 type FlowNode = Node<NodeData, 'wf'>;
 
@@ -121,6 +148,8 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
 
   const templates = useQuery({ queryKey: ['message-templates', 'codes'], queryFn: () => api.get<Paged<{ code: string }> | { code: string }[]>('message-templates', { pageSize: 200 }).then((d) => [...new Set(normalizePaged(d).items.map((x) => x.code))]), enabled: can(P.MessagingManage) });
 
+  const triggerEvents = useMemo(() => normalizeTriggerEvents(meta?.triggerEvents), [meta]);
+  const selectedTrigger = triggerEvents.find((e) => e.code === head.triggerEvent);
   const paletteTypes = (meta?.nodeTypes?.map((n) => n.type) ?? KNOWN_NODE_TYPES).filter(Boolean);
   const fieldsFor = useCallback((type: string): ConfigField[] => parseConfigSchema(meta?.nodeTypes?.find((n) => n.type === type)?.configSchema) ?? FALLBACK_SCHEMAS[type] ?? [], [meta]);
 
@@ -206,8 +235,9 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
           <Field label={t('automation.triggerEvent')} required>
             <Select value={head.triggerEvent} disabled={!manage} onChange={(e) => setHead({ ...head, triggerEvent: e.target.value })}>
               <option value="">{t('common.select')}</option>
-              {[...new Set([...(meta?.triggerEvents ?? []), head.triggerEvent].filter(Boolean))].map((ev) => <option key={ev} value={ev}>{ev}</option>)}
+              {triggerOptions(triggerEvents, head.triggerEvent).map((ev) => <option key={ev.code} value={ev.code}>{triggerLabel(ev)}</option>)}
             </Select>
+            {selectedTrigger?.entityType && <p className="mt-1 text-[11px] text-slate-500">{t('automation.triggerEntity', { entity: enumLabel('entityType', selectedTrigger.entityType) })} · <code>{selectedTrigger.code}</code></p>}
           </Field>
           <Field label={t('automation.maxRuns')}><Input type="number" min={1} value={head.maxRunsPerEntityPerDay} disabled={!manage} onChange={(e) => setHead({ ...head, maxRunsPerEntityPerDay: Number(e.target.value) })} /></Field>
           <Field label={t('common.description')} className="md:col-span-5"><Input value={head.description} disabled={!manage} onChange={(e) => setHead({ ...head, description: e.target.value })} /></Field>
@@ -260,6 +290,7 @@ function Builder({ workflow, meta }: { workflow: Workflow | null; meta: Meta | u
                 </Field>
               </fieldset>
               <p className="text-[11px] text-slate-500">{t('automation.placeholdersHint', { example: '{{lead.fullName}}' })}</p>
+              <VariablePicker roots={placeholderRoots(triggerEvents, head.triggerEvent)} />
             </div>
           )}
         </Card>

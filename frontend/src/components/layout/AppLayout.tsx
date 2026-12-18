@@ -1,5 +1,5 @@
 import { Suspense, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { LoadingState } from '@/components/ui/states';
@@ -8,11 +8,13 @@ import { GlobalSearch } from './GlobalSearch';
 import { NotificationsBell } from './NotificationsBell';
 import { LanguageSwitch } from './LanguageSwitch';
 import { UserMenu } from './UserMenu';
+import { ErrorBoundary } from './ErrorBoundary';
 
 const COLLAPSE_KEY = 'xflow.sidebarCollapsed';
 
 export function AppLayout() {
   const { t } = useTranslation();
+  const { pathname } = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(COLLAPSE_KEY) === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   return (
@@ -37,9 +39,11 @@ export function AppLayout() {
           </div>
         </header>
         <main className="flex-1 overflow-y-auto p-3 sm:p-5">
-          <Suspense fallback={<LoadingState />}>
-            <Outlet />
-          </Suspense>
+          <ErrorBoundary resetKey={pathname}>
+            <Suspense fallback={<LoadingState />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
     </div>

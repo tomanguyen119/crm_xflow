@@ -47,7 +47,7 @@ export function TaskFormDialog({ open, onClose, task, entityType, entityId }: { 
     },
     invalidate: [['tasks']],
     onSuccess: onClose,
-    onError: (e) => applyFieldErrors(e, form.setError),
+    onError: (e) => applyFieldErrors(e, form.setError, Object.keys(form.getValues())),
   });
   const submit = form.handleSubmit((v) => save.mutate(v));
   const err = form.formState.errors;
@@ -56,14 +56,14 @@ export function TaskFormDialog({ open, onClose, task, entityType, entityId }: { 
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={submit}>{t('common.save')}</Button></>}>
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={submit}>
         <Field label={t('tasks.taskTitle')} required className="sm:col-span-2" error={err.title?.message}><Input {...form.register('title')} invalid={!!err.title} /></Field>
-        <Field label={t('tasks.assignee')}>
+        <Field label={t('tasks.assignee')} error={err.assigneeUserId?.message}>
           <Controller control={form.control} name="assigneeUserId" render={({ field }) => <UserSelect value={field.value} onChange={field.onChange} />} />
         </Field>
-        <Field label={t('tasks.dueAt')}><Input type="datetime-local" {...form.register('dueAt')} /></Field>
-        <Field label={t('tasks.priority')}><EnumSelect group="priority" codes={Priorities} placeholder={false} {...form.register('priority')} /></Field>
-        <Field label={t('tasks.status')}><EnumSelect group="taskStatus" codes={TaskStatuses} placeholder={false} {...form.register('status')} /></Field>
+        <Field label={t('tasks.dueAt')} error={err.dueAt?.message}><Input type="datetime-local" {...form.register('dueAt')} /></Field>
+        <Field label={t('tasks.priority')} error={err.priority?.message}><EnumSelect group="priority" codes={Priorities} placeholder={false} {...form.register('priority')} /></Field>
+        <Field label={t('tasks.status')} error={err.status?.message}><EnumSelect group="taskStatus" codes={TaskStatuses} placeholder={false} {...form.register('status')} /></Field>
         <Field label={t('tasks.taskType')} error={err.taskType?.message}><Input {...form.register('taskType')} /></Field>
-        <Field label={t('tasks.description')} className="sm:col-span-2"><Textarea {...form.register('description')} /></Field>
+        <Field label={t('tasks.description')} className="sm:col-span-2" error={err.description?.message}><Textarea {...form.register('description')} /></Field>
       </form>
     </Modal>
   );

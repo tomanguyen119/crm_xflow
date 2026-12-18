@@ -9,6 +9,7 @@ import type { Contract, Quotation } from '@/types/models';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { Field, Input } from '@/components/ui/form';
+import { StatusBadge } from '@/components/ui/Badge';
 import { QuotationPicker } from '@/components/shared/pickers';
 import { InstallmentEditor, installmentsValid, newInstallment, type Installment } from './InstallmentEditor';
 
@@ -64,7 +65,7 @@ export default function ContractWizardPage() {
           <InfoGrid cols={3} items={[
             { label: t('quotations.customer'), value: q.data.customerName ?? `#${q.data.customerId}` },
             { label: t('quotations.totalAmount'), value: formatMoney(q.data.totalAmount, q.data.currency) },
-            { label: t('common.status'), value: q.data.status },
+            { label: t('common.status'), value: <StatusBadge group="quotationStatus" code={q.data.status} /> },
           ]} />
         </Card>
       )}

@@ -7,7 +7,8 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
-import { useEnumLabel } from '@/lib/i18n-helpers';
+import { tx, useEnumLabel } from '@/lib/i18n-helpers';
+import { canConvertLead } from '@/lib/leads';
 import { P } from '@/lib/permissions';
 import type { Lead, ScoreReason } from '@/types/models';
 import { Button } from '@/components/ui/Button';
@@ -56,7 +57,7 @@ function ScoreCard({ lead }: { lead: Lead }) {
               <ul className="space-y-2">
                 {reasons.map((r, i) => (
                   <li key={i} className="text-sm">
-                    <div className="flex justify-between gap-2"><span className="font-medium text-slate-700">{r.criterion}</span><span className="tabular-nums text-slate-600">{r.points}/{r.maxPoints}</span></div>
+                    <div className="flex justify-between gap-2"><span className="font-medium text-slate-700">{tx(`leads.criteria.${r.criterion}`, { defaultValue: r.criterion })}</span><span className="tabular-nums text-slate-600">{r.points}/{r.maxPoints}</span></div>
                     <div className="mt-0.5 h-1 rounded bg-slate-100"><div className="h-1 rounded bg-accent-500" style={{ width: `${r.maxPoints ? (100 * r.points) / r.maxPoints : 0}%` }} /></div>
                     <div className="text-xs text-slate-500">{r.explanation}</div>
                   </li>
@@ -98,7 +99,7 @@ export default function LeadDetailPage() {
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<Workflow className="h-4 w-4" />} onClick={() => setDialog('status')} disabled={lead.status === 'CONVERTED'}>{t('leads.changeStatus')}</Button>}
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" />} loading={rescore.isPending} onClick={() => rescore.mutate()}>{t('leads.rescore')}</Button>}
               <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setDialog('dups')}>{t('leads.duplicates')}</Button>
-              {can(P.LeadsConvert) && lead.status !== 'CONVERTED' && <Button icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setDialog('convert')}>{t('leads.convert')}</Button>}
+              {can(P.LeadsConvert) && canConvertLead(lead.status) && <Button icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setDialog('convert')}>{t('leads.convert')}</Button>}
               {can(P.LeadsDelete) && <Button variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => setDialog('delete')} aria-label={t('common.delete')} />}
             </>}
           />

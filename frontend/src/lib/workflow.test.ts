@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseConfigSchema, validateWorkflow, type WfDefinition } from './workflow';
+import { normalizeTriggerEvents, parseConfigSchema, placeholderRoots, triggerLabel, triggerOptions, validateWorkflow, type WfDefinition } from './workflow';
 
 describe('workflow validator (mirror of backend)', () => {
   it('accepts the seeded website intake workflow', () => {
@@ -35,5 +35,42 @@ describe('workflow validator (mirror of backend)', () => {
     ]);
     expect(parseConfigSchema([{ name: 'title', type: 'string', required: true }])?.[0]).toMatchObject({ key: 'title', required: true });
     expect(parseConfigSchema({ minutes: 'number' })).toEqual([{ key: 'minutes', type: 'number', required: false }]);
+  });
+});
+
+describe('trigger events from automation/meta', () => {
+  const meta = [
+    { code: 'lead.created', label: 'Lead mới được tạo', entityType: 'LEAD', contextRoots: ['lead', 'owner', 'customer', 'event'] },
+    { code: 'ticket.closed', label: 'Ticket đã đóng', entityType: 'TICKET', contextRoots: ['ticket', 'customer', 'contact', 'owner', 'event'] },
+  ];
+  it('accepts the object shape the API sends (never renders objects as text)', () => {
+    const ev = normalizeTriggerEvents(meta);
+    expect(ev.map((e) => e.code)).toEqual(['lead.created', 'ticket.closed']);
+    expect(ev.every((e) => typeof e.label === 'string')).toBe(true);
+    expect(ev[1].contextRoots).toContain('ticket');
+  });
+  it('accepts bare strings and drops junk', () => {
+    expect(normalizeTriggerEvents(['lead.created', '', null, 5, { label: 'x' }])).toEqual([{ code: 'lead.created', label: 'lead.created', entityType: '', contextRoots: [] }]);
+    expect(normalizeTriggerEvents(undefined)).toEqual([]);
+    expect(normalizeTriggerEvents({ code: 'a' })).toEqual([]);
+  });
+  it('keeps the current trigger as an option when it is no longer listed', () => {
+    const ev = normalizeTriggerEvents(meta);
+    expect(triggerOptions(ev, 'lead.created')).toHaveLength(2);
+    expect(triggerOptions(ev, 'old.event').map((e) => e.code)).toEqual(['lead.created', 'ticket.closed', 'old.event']);
+    expect(triggerOptions(ev, '')).toHaveLength(2);
+  });
+  it('offers the context roots of the selected trigger as placeholders', () => {
+    const ev = normalizeTriggerEvents(meta);
+    expect(placeholderRoots(ev, 'lead.created')).toEqual(['lead', 'owner', 'customer', 'event']);
+    expect(placeholderRoots(ev, 'nope')).toEqual([]);
+  });
+});
+
+describe('triggerLabel', () => {
+  it('uses the translated label, else the server label, else the code', () => {
+    expect(triggerLabel({ code: 'lead.created', label: 'x' })).toBe('Lead mới được tạo');
+    expect(triggerLabel({ code: 'unknown.event', label: 'Server label' })).toBe('Server label');
+    expect(triggerLabel({ code: 'unknown.event', label: '' })).toBe('unknown.event');
   });
 });

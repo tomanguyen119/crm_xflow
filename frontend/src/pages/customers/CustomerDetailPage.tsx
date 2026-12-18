@@ -64,7 +64,7 @@ export default function CustomerDetailPage() {
               { key: 'opportunities', label: t('customers.opportunities'), count: c.opportunities?.length, hidden: !can(P.OpportunitiesView) },
               { key: 'quotations', label: t('customers.quotations'), hidden: !can(P.QuotationsView) },
               { key: 'contracts', label: t('customers.contracts'), count: c.contracts?.length, hidden: !can(P.ContractsView) },
-              { key: 'activities', label: t('customers.activities') },
+              ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
             {tab === 'overview' && (

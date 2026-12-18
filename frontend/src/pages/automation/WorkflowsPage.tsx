@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FlaskConical, Pause, Play, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { triggerLabel } from '@/lib/workflow';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { ActivityEntityTypes, WorkflowStatuses } from '@/lib/codes';
@@ -63,7 +64,7 @@ export default function WorkflowsPage() {
         <DataTable<Workflow> rows={list.data?.items} loading={list.isLoading} error={list.error} onRetry={() => void list.refetch()} onRowClick={(w) => nav(`/automation/workflows/${w.id}`)} columns={[
           { key: 'code', header: t('common.code'), render: (w) => <span className="font-mono text-xs">{w.code}</span> },
           { key: 'name', header: t('common.name'), render: (w) => <span className="font-medium">{w.name} {w.isSystem && <Badge tone="info" className="ml-1">{t('automation.system')}</Badge>}</span> },
-          { key: 'triggerEvent', header: t('automation.triggerEvent'), render: (w) => <code className="text-xs">{w.triggerEvent}</code> },
+          { key: 'triggerEvent', header: t('automation.triggerEvent'), render: (w) => <span title={w.triggerEvent} className="text-xs">{triggerLabel({ code: w.triggerEvent, label: w.triggerEvent })}</span> },
           { key: 'versionNo', header: t('automation.version'), align: 'center' },
           { key: 'status', header: t('common.status'), render: (w) => <StatusBadge group="workflowStatus" code={w.status} /> },
           { key: 'updatedAt', header: t('common.updatedAt'), render: (w) => formatDateTime(w.updatedAt ?? w.createdAt) },

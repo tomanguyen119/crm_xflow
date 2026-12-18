@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Check, FilePlus2, PenLine, Save, Upload, Wallet, Workflow } from 'lucide-react';
+import { Check, FilePlus2, FolderKanban, PenLine, Save, Upload, Wallet, Workflow } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -134,6 +134,13 @@ export default function ContractDetailPage() {
   const [dialog, setDialog] = useState<null | 'submit' | 'approve' | 'sign' | 'status' | 'renewal' | 'payment'>(null);
   const q = useApiQuery<Contract>(['contracts', cid], `contracts/${cid}`);
   const act = useApiMutation({ fn: (a: 'submit' | 'approve') => api.post(`contracts/${cid}/${a}`), invalidate: [['contracts']], success: t('contracts.actionDone'), onSuccess: () => setDialog(null) });
+  const nav = useNavigate();
+  // idempotent: returns the existing project; 422 deployment_not_ready (unsigned or deployment installments unpaid) shows the translated reason
+  const toProject = useApiMutation({
+    fn: () => api.post<{ id?: number; project?: { id: number } }>(`projects/from-contract/${cid}`),
+    invalidate: [['projects'], ['contracts']],
+    onSuccess: (r) => { const pid = r?.id ?? r?.project?.id; if (pid) nav(`/projects/${pid}`); },
+  });
   const close = () => setDialog(null);
   return (
     <QueryView query={q}>
@@ -150,6 +157,7 @@ export default function ContractDetailPage() {
                 {s === 'PENDING_SIGNATURE' && can(P.ContractsSign) && <Button variant="accent" icon={<PenLine className="h-4 w-4" />} onClick={() => setDialog('sign')}>{t('contracts.sign')}</Button>}
                 {active && can(P.PaymentsRecord) && <Button variant="secondary" icon={<Wallet className="h-4 w-4" />} onClick={() => setDialog('payment')}>{t('contracts.recordPayment')}</Button>}
                 {(nextStatuses[s]?.length ?? 0) > 0 && can(P.ContractsUpdate) && <Button variant="secondary" icon={<Workflow className="h-4 w-4" />} onClick={() => setDialog('status')}>{t('contracts.changeStatus')}</Button>}
+                {(s === 'SIGNED' || s === 'IN_PROGRESS') && can(P.ProjectsManage) && <Button variant="secondary" icon={<FolderKanban className="h-4 w-4" />} loading={toProject.isPending} title={t('contracts.openProjectHint')} onClick={() => toProject.mutate()}>{t('contracts.openProject')}</Button>}
                 {active && can(P.QuotationsCreate) && <Button variant="secondary" icon={<FilePlus2 className="h-4 w-4" />} onClick={() => setDialog('renewal')}>{t('contracts.renewal')}</Button>}
               </>} />
             <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -181,7 +189,7 @@ export default function ContractDetailPage() {
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },
               { key: 'payments', label: t('contracts.payments'), count: c.payments?.length },
-              { key: 'activities', label: t('customers.activities') },
+              ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
             {tab === 'items' && (

@@ -1,7 +1,8 @@
 import { Suspense } from 'react';
 import { BookOpen, FolderKanban, LayoutDashboard, LifeBuoy } from 'lucide-react';
 import clsx from 'clsx';
-import { Link, NavLink, Outlet } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import { P } from '@/lib/permissions';
@@ -15,6 +16,7 @@ import { LoadingState } from '@/components/ui/states';
 export function PortalLayout() {
   const { t } = useTranslation();
   const { user, can } = useAuth();
+  const { pathname } = useLocation();
   if (user && user.userType !== 'CUSTOMER') {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
@@ -53,7 +55,7 @@ export function PortalLayout() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl p-4 sm:p-6">
-        <Suspense fallback={<LoadingState />}><Outlet /></Suspense>
+        <ErrorBoundary resetKey={pathname}><Suspense fallback={<LoadingState />}><Outlet /></Suspense></ErrorBoundary>
       </main>
     </div>
   );

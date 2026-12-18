@@ -2,16 +2,14 @@ import { NavLink } from 'react-router-dom';
 import clsx from 'clsx';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { menu } from '@/app/menu';
+import { menu, visibleMenuGroups } from '@/app/menu';
 import { useAuth } from '@/lib/auth';
 import { tx } from '@/lib/i18n-helpers';
 
 export function Sidebar({ collapsed, onToggle, mobileOpen, onNavigate }: { collapsed: boolean; onToggle: () => void; mobileOpen: boolean; onNavigate: () => void }) {
   const { t } = useTranslation();
   const { can } = useAuth();
-  const groups = menu
-    .map((g) => ({ ...g, items: g.items.filter((i) => i.comingSoon || can(i.perm)) }))
-    .filter((g) => g.items.some((i) => !i.comingSoon) || g.items.every((i) => i.comingSoon));
+  const groups = visibleMenuGroups(menu, can);
   return (
     <aside
       className={clsx(

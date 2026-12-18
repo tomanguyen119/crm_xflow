@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { api, type Paged, type QueryParams } from './api';
-import { errorMessage } from './errors';
+import { errorLink, errorMessage } from './errors';
 import { useToast } from './toast';
 
 export interface ListParams {
@@ -80,7 +80,7 @@ export function useApiMutation<TVars = void, TResult = unknown>(opts: MutationOp
     },
     onError: (err) => {
       if (opts.onError?.(err) === true) return;
-      toast.error(errorMessage(err));
+      toast.error(errorMessage(err), errorLink(err));
     },
   });
 }
