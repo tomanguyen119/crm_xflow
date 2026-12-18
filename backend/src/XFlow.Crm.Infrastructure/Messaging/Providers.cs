@@ -5,21 +5,23 @@ using MailKit.Security;
 using Microsoft.Extensions.Logging;
 using MimeKit;
 using XFlow.Crm.Core.Messaging;
+using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Messaging;
 
 /// <summary>SMTP via MailKit. Settings: core.Settings key messaging.email (password encrypted).
-/// The host must resolve to a public address (checked when connecting) unless Messaging:AllowPrivateSmtpHosts is true
-/// (on-premise relay). Error messages never contain the server's response text; details go to the server log.</summary>
+/// The host must resolve to a public address (checked when connecting) or to a private address allowlisted for SMTP in
+/// Network:PrivateAllowlist (on-premise relay). The legacy switch Messaging:AllowPrivateSmtpHosts=true still lets SMTP connect to any host. Error messages never contain the server's response text; details go to the server log.</summary>
 public sealed class SmtpEmailProvider : IEmailProvider
 {
     private readonly IProviderSettingsStore _settings;
     private readonly MessagingOptions _options;
     private readonly ILogger<SmtpEmailProvider> _log;
-    public SmtpEmailProvider(IProviderSettingsStore settings, MessagingOptions options, ILogger<SmtpEmailProvider> log)
+    private readonly PrivateNetworkAllowlist _allowlist;
+    public SmtpEmailProvider(IProviderSettingsStore settings, MessagingOptions options, ILogger<SmtpEmailProvider> log, PrivateNetworkAllowlist? allowlist = null)
     {
-        _settings = settings; _options = options; _log = log;
+        _settings = settings; _options = options; _log = log; _allowlist = allowlist ?? PrivateNetworkAllowlist.Empty;
     }
 
     public async Task<ProviderSendResult> SendAsync(EmailEnvelope email, CancellationToken ct = default)
@@ -48,12 +50,12 @@ public sealed class SmtpEmailProvider : IEmailProvider
             if (_options.AllowPrivateSmtpHosts) await client.ConnectAsync(host, port, security, ct);
             else
             {
-                var addresses = await PublicNetworkGuard.ResolvePublicAsync(host, ct);
+                var addresses = await PublicNetworkGuard.ResolveAllowedAsync(host, NetworkPurposes.Smtp, _allowlist, ct);
                 if (addresses is null)
                 {
-                    _log.LogWarning("SMTP host {Host} does not resolve to a public address; connection refused", host);
+                    _log.LogWarning("SMTP host {Host} does not resolve to a public address or a private address allowlisted for SMTP; connection refused", host);
                     throw new ProviderNotConfiguredException(
-                        "SMTP host does not resolve to a public address (set Messaging:AllowPrivateSmtpHosts=true for an on-premise relay)");
+                        "SMTP host does not resolve to a public address (allowlist an on-premise relay in Network:PrivateAllowlist with purpose SMTP)");
                 }
                 var socket = await PublicNetworkGuard.ConnectAsync(addresses, port, ct);
                 await client.ConnectAsync(socket, host, port, security, ct);

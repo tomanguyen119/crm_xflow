@@ -29,6 +29,7 @@ builder.Services.AddScoped<IAuditWriter, AuditWriter>();
 builder.Services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(cfg["Security:DataEncryptionKey"] ?? ""));
 builder.Services.AddSingleton(jwt);
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
+builder.Services.AddPrivateNetworkAllowlist(cfg); // Network:PrivateAllowlist (validated at startup)
 builder.Services.AddExceptionHandler<AppExceptionHandler>();
 builder.Services.AddProblemDetails();
 
