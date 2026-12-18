@@ -72,6 +72,7 @@ FROM sup.ChangeRequests WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw No
                 ctx["changeRequestCode"] = cr["code"];
                 await AddCustomerAsync(conn, ctx, cr["customerId"], null, ct);
                 break;
+            case EntityTypes.Campaign: await LoadCampaignAsync(conn, entityId, evt, ctx, ct); break;
         }
         if (evt is not null) AddEvent(ctx, evt);
         if (ctx.TryGetValue("customer", out var cust) && cust is Dictionary<string, object?> cd) ctx.TryAdd("customerName", cd["name"]);
@@ -118,6 +119,42 @@ FROM crm.Leads l LEFT JOIN crm.Products p ON p.Id = l.ProductId WHERE l.Id=@id A
         ctx["marketingConsent"] = l["marketingConsent"];
         if (l["customerId"] is long cid && await Customer(conn, cid, ct) is { } c) ctx["customer"] = c;
         await AddOwnerAsync(conn, ctx, l["ownerUserId"], ct);
+    }
+
+    /// <summary>
+    /// CAMPAIGN events (campaign.sent, campaign.link_clicked) concern one recipient: the campaign is the entity, and the recipient's
+    /// lead (payload leadId) or contact/customer (payload contactId/customerId) is loaded so workflows can score the lead, assign tasks
+    /// to its owner or message the person.
+    /// </summary>
+    private async Task LoadCampaignAsync(IDbConnection conn, long id, DomainEventEnvelope? evt, Dictionary<string, object?> ctx, CancellationToken ct)
+    {
+        var cp = await Row(conn, @"SELECT Id, Code, Name, Objective, Channel, Status, OwnerUserId, StartedAt, CompletedAt FROM mkt.Campaigns WHERE Id=@id AND IsDeleted=0",
+            id, ct) ?? throw NotFound(EntityTypes.Campaign, id);
+        ctx["campaign"] = cp;
+        ctx["campaignName"] = cp["name"];
+        ctx["campaignCode"] = cp["code"];
+        long? P(string name)
+        {
+            if (string.IsNullOrWhiteSpace(evt?.PayloadJson)) return null;
+            using var doc = JsonDocument.Parse(evt.PayloadJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number
+                ? v.GetInt64() : null;
+        }
+        if (P("leadId") is { } leadId)
+        {
+            await LoadLeadAsync(conn, leadId, ctx, ct);
+            return;
+        }
+        if (P("customerId") is { } customerId) await AddCustomerAsync(conn, ctx, customerId, P("contactId"), ct);
+        else if (P("contactId") is { } contactId && await Row(conn, @"SELECT Id, CustomerId, FullName, Title, ContactRole, Phone, Email, IsPrimary, MarketingConsent
+FROM crm.Contacts WHERE Id=@id AND IsDeleted=0", contactId, ct) is { } contact)
+        {
+            ctx["contact"] = contact;
+            ctx["marketingConsent"] = contact["marketingConsent"];
+        }
+        if (ctx.TryGetValue("contact", out var cObj) && cObj is Dictionary<string, object?> cd) ctx.TryAdd("fullName", cd["fullName"]);
+        var ownerId = ctx.TryGetValue("customer", out var cuObj) && cuObj is Dictionary<string, object?> cud ? cud["ownerUserId"] : cp["ownerUserId"];
+        await AddOwnerAsync(conn, ctx, ownerId ?? cp["ownerUserId"], ct);
     }
 
     private async Task LoadOpportunityAsync(IDbConnection conn, long id, Dictionary<string, object?> ctx, CancellationToken ct)

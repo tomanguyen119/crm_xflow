@@ -122,3 +122,18 @@ Automation trigger events: project.created, project.status_changed, project.appr
 
 ### Delivery dashboard
 `GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.
+
+## Marketing campaigns
+Details: `docs/modules/marketing.md`. Permissions: campaigns.view / campaigns.manage / campaigns.approve / segments.manage.
+- `marketing/segments` GET(search, entityType) / GET {id} / POST / PUT {id} (rowVersion) / DELETE {id} · `GET marketing/segments/meta` (fields, ops, options)
+  — body `{name, description?, entityType: LEAD|CONTACT|CUSTOMER, match: ALL|ANY, rules:[{field, op, value}]}`
+- `POST marketing/segments/preview {entityType, match, rules, channel?, sampleSize?}` → `{count, sample[], channel, eligible, excluded:[{reason,count}], eligibilityTruncated}` · `POST marketing/segments/{id}/preview?channel=&sampleSize=`
+- `marketing/tags` GET(entityType, search) → `[{tag, entityType, count}]` · `GET marketing/tags/{entityType}/{entityId}` · `POST marketing/tags {entityType, entityIds[], tags[]}` → `{added}` · `POST marketing/tags/remove {…}` → `{removed}`
+- `marketing/campaigns` GET(status, channel, ownerUserId, segmentId, search) / GET {id} (template, segment, variants, links, audience, approval, allowedActions, trackingWarnings, rowVersion) / POST / PUT {id} (DRAFT, rowVersion) / DELETE {id}
+  — body `{name, code?, objective?, channel: EMAIL|SMS, templateId, language?, segmentId?, throttlePerMinute?, budget?, actualCost?, currency?, ownerUserId?, variants?:[{key, subject, splitPercent}], links?:[{key, url, appendUtm}]}`
+- `POST marketing/campaigns/{id}/audience` → `{campaignId, matched, audienceCount, excluded:[{reason,count}], approvalRequired, approvalThreshold, variants:[{key,count}]}`
+- `GET marketing/campaigns/{id}/recipients?status=&variant=&search=` (paged)
+- `POST marketing/campaigns/{id}/approve {note?}` (campaigns.approve) · `POST …/{id}/schedule {sendAt?}` · `POST …/{id}/unschedule` · `POST …/{id}/pause {reason?}` · `POST …/{id}/resume` · `POST …/{id}/cancel {reason}` · `PUT …/{id}/cost {actualCost}`
+- `GET marketing/campaigns/{id}/stats` → `{audience, queued, sent, skipped, skippedByReason[], failed, excludedFromAudience[], uniqueOpens, uniqueClicks, totalOpens, totalClicks, openRate, ctr, clickToOpenRate, unsubscribes, unsubscribeRate, leadsCreated, leadsConverted, returningLeads, conversionRate, budget, actualCost, messageCost, totalCost, currency, costPerLead, budgetUsedPercent, variants[], links[]}`
+- Public (no auth): `GET /api/public/m/o/{token}` (1×1 GIF) · `GET /api/public/m/c/{token}` (302 to the stored campaign link, 404 otherwise)
+- Automation trigger events: `campaign.sent`, `campaign.link_clicked` (entity type CAMPAIGN; payload has leadId/contactId/customerId, context loads lead/contact).

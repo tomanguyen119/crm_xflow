@@ -14,9 +14,9 @@ public static class EntityTypes
 {
     public const string Lead = "LEAD", Customer = "CUSTOMER", Contact = "CONTACT", Opportunity = "OPPORTUNITY", Quotation = "QUOTATION",
         Contract = "CONTRACT", Payment = "PAYMENT", PaymentSchedule = "PAYMENT_SCHEDULE", Task = "TASK", WebsiteEvent = "WEBSITE_EVENT",
-        Project = "PROJECT", Ticket = "TICKET", ChangeRequest = "CHANGE_REQUEST";
+        Project = "PROJECT", Ticket = "TICKET", ChangeRequest = "CHANGE_REQUEST", Campaign = "CAMPAIGN";
     public static readonly string[] All = { Lead, Customer, Contact, Opportunity, Quotation, Contract, Payment, PaymentSchedule, Task, WebsiteEvent,
-        Project, Ticket, ChangeRequest };
+        Project, Ticket, ChangeRequest, Campaign };
 }
 
 /// <summary>Static metadata for the visual workflow builder and the semantic workflow validator.</summary>
@@ -50,6 +50,7 @@ public static class AutomationCatalog
         _ when eventType.StartsWith("project.") => EntityTypes.Project,
         _ when eventType.StartsWith("ticket.") => EntityTypes.Ticket,
         _ when eventType.StartsWith("change_request.") => EntityTypes.ChangeRequest,
+        _ when eventType.StartsWith("campaign.") => EntityTypes.Campaign,
         _ => EntityTypes.WebsiteEvent
     };
 
@@ -66,6 +67,7 @@ public static class AutomationCatalog
         EntityTypes.Project => new[] { "project", "customer", "contact", "owner", "event" },
         EntityTypes.Ticket => new[] { "ticket", "customer", "contact", "owner", "event" },
         EntityTypes.ChangeRequest => new[] { "changeRequest", "customer", "contact", "event" },
+        EntityTypes.Campaign => new[] { "campaign", "lead", "contact", "customer", "owner", "event" },
         _ => new[] { "event" }
     };
 
@@ -93,6 +95,7 @@ public static class AutomationCatalog
         ["project.data_submitted"] = "Khách gửi dữ liệu", ["ticket.created"] = "Ticket mới", ["ticket.status_changed"] = "Ticket đổi trạng thái",
         ["ticket.assigned"] = "Ticket được phân công", ["ticket.sla_warning"] = "Ticket sắp vi phạm SLA", ["ticket.sla_breached"] = "Ticket vi phạm SLA",
         ["ticket.customer_replied"] = "Khách phản hồi ticket", ["ticket.closed"] = "Ticket đã đóng", ["change_request.created"] = "Yêu cầu thay đổi mới",
+        [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",
     };
 
     public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = EventTypes.Triggerable
