@@ -32,8 +32,19 @@ public class MessagingTests : IClassFixture<AutomationApiFactory>
         return code;
     }
 
+    /// <summary>Consent is read from the lead holding the address (not from the message context): record it there.</summary>
+    private async Task SetConsentAsync(string email, bool consent)
+    {
+        await using var c = await _f.OpenAsync();
+        await c.ExecuteAsync(@"
+IF EXISTS (SELECT 1 FROM crm.Leads WHERE NormalizedEmail=@email) UPDATE crm.Leads SET MarketingConsent=@consent WHERE NormalizedEmail=@email
+ELSE INSERT INTO crm.Leads (FullName, Email, NormalizedEmail, MarketingConsent) VALUES (N'Phạm Minh', @email, @email, @consent)",
+            new { email = email.ToLowerInvariant(), consent });
+    }
+
     private async Task<SendResult> SendAsync(string template, string to, bool consent, string purpose = "MARKETING", string? dedupe = null)
     {
+        if (purpose == "MARKETING") await SetConsentAsync(to, consent);
         await using var scope = _f.AutomationScope();
         var svc = scope.ServiceProvider.GetRequiredService<IMessageService>();
         return await svc.SendAsync(new OutboundMessage("EMAIL", purpose, to, template, "vi",

@@ -140,8 +140,12 @@ public sealed class MessageService : IMessageDispatcher
         long logId;
         await using (var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct))
         {
-            await conn.ExecuteAsync(new CommandDefinition("EXEC sp_getapplock @Resource=@r, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000",
-                new { r = "msg:" + recipient }, tx, cancellationToken: ct));
+            // the person behind the address: consent is the consent recorded for THIS address (not a flag passed by the caller),
+            // and the weekly cap counts marketing sent to any of the person's addresses on any channel
+            var audience = await ResolveAudienceAsync(conn, tx, m.Channel, recipient, ct);
+            foreach (var address in audience.Addresses) // sorted: one lock order for every sender
+                await conn.ExecuteAsync(new CommandDefinition("EXEC sp_getapplock @Resource=@r, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=10000",
+                    new { r = "msg:" + address }, tx, cancellationToken: ct));
             if (m.DedupeKey is not null && await FindByDedupeAsync(conn, tx, m.DedupeKey, ct) is { } dup) { await tx.RollbackAsync(ct); return dup; }
 
             var unsub = (await conn.QueryAsync<string>(new CommandDefinition(
@@ -150,10 +154,10 @@ public sealed class MessageService : IMessageDispatcher
             var sinceWeek = _clock.UtcNow.AddDays(-7);
             var marketingCount = purpose == MessagePurposes.Marketing
                 ? await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"SELECT COUNT(*) FROM mkt.MessageDeliveryLogs
-WHERE Recipient=@recipient AND Purpose='MARKETING' AND CreatedAt >= @sinceWeek AND Status IN @statuses",
-                    new { recipient, sinceWeek, statuses = DeliveryStatuses.CountedForCap }, tx, cancellationToken: ct))
+WHERE Recipient IN @addresses AND Purpose='MARKETING' AND CreatedAt >= @sinceWeek AND Status IN @statuses",
+                    new { addresses = audience.Addresses, sinceWeek, statuses = DeliveryStatuses.CountedForCap }, tx, cancellationToken: ct))
                 : 0;
-            blockReason = MessagePolicy.Evaluate(new MessagePolicyInput(purpose, HasConsent(m.Context), unsub.Contains(m.Channel),
+            blockReason = MessagePolicy.Evaluate(new MessagePolicyInput(purpose, audience.HasConsent, unsub.Contains(m.Channel),
                 unsub.Contains(Channels.All), marketingCount, _opt.MarketingCapPerWeek));
 
             if (blockReason is null && m.Channel == Channels.Zalo && (purpose != MessagePurposes.Transactional || string.IsNullOrWhiteSpace(template.ProviderTemplateId)))
@@ -240,10 +244,31 @@ WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','D
         return string.IsNullOrWhiteSpace(s["publicBaseUrl"]) ? null : s["publicBaseUrl"];
     }
 
-    private static bool HasConsent(IReadOnlyDictionary<string, object?> ctx)
+    private sealed record Audience(bool HasConsent, IReadOnlyList<string> Addresses);
+    private sealed class PersonAddressRow { public bool MarketingConsent { get; set; } public string? NormalizedEmail { get; set; } public string? NormalizedPhone { get; set; } }
+
+    /// <summary>
+    /// Finds the leads / contacts that hold the recipient address. Marketing consent is true when one of them recorded consent
+    /// (the caller's context is not trusted: a workflow may send to an address other than the record it was triggered for).
+    /// Addresses = the recipient plus every email / mobile of those records in recipient form, sorted, so the weekly marketing cap
+    /// is per person across channels. Unsubscribe stays per address and channel (or ALL).
+    /// </summary>
+    private static async Task<Audience> ResolveAudienceAsync(SqlConnection conn, SqlTransaction tx, string channel, string recipient, CancellationToken ct)
     {
-        var v = ConditionEvaluator.Normalize(TemplateRenderer.Resolve(ctx, "marketingConsent"));
-        return v switch { bool b => b, decimal d => d != 0, string s => s.Equals("true", StringComparison.OrdinalIgnoreCase) || s == "1", _ => false };
+        var email = channel == Channels.Email ? recipient : null;
+        var phone = channel == Channels.Email ? null : "0" + recipient[2..]; // 84912345678 -> 0912345678 (CRM form)
+        var rows = (await conn.QueryAsync<PersonAddressRow>(new CommandDefinition(@"
+SELECT MarketingConsent, NormalizedEmail, NormalizedPhone FROM crm.Leads WHERE IsDeleted=0 AND (NormalizedEmail=@email OR NormalizedPhone=@phone)
+UNION ALL
+SELECT MarketingConsent, NormalizedEmail, NormalizedPhone FROM crm.Contacts WHERE IsDeleted=0 AND (NormalizedEmail=@email OR NormalizedPhone=@phone)",
+            new { email, phone }, tx, cancellationToken: ct))).ToList();
+        var addresses = new SortedSet<string>(StringComparer.Ordinal) { recipient };
+        foreach (var r in rows)
+        {
+            if (r.NormalizedEmail is not null && RecipientNormalizer.NormalizeEmail(r.NormalizedEmail) is { } e) addresses.Add(e);
+            if (r.NormalizedPhone is not null && RecipientNormalizer.NormalizeVnPhone(r.NormalizedPhone) is { } p) addresses.Add(p);
+        }
+        return new Audience(rows.Any(r => r.MarketingConsent), addresses.ToList());
     }
 
     public static async Task<MessageTemplateRow?> LoadTemplateAsync(SqlConnection conn, string code, string channel, string language, CancellationToken ct) =>

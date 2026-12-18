@@ -82,7 +82,7 @@ VALUES (N'Review LOW BUG', 'BUG', 'LOW', 120, 2880, 0, 80, 1)");
         _f.Clock.UtcNow = T0.AddHours(3);
         string rv;
         await using (var c = await _f.OpenAsync())
-            rv = Convert.ToBase64String(await c.ExecuteScalarAsync<byte[]>("SELECT RowVersion FROM sup.Tickets WHERE Id=@id", new { id }));
+            rv = Convert.ToBase64String((await c.ExecuteScalarAsync<byte[]>("SELECT RowVersion FROM sup.Tickets WHERE Id=@id", new { id }))!);
         await using (var scope = ActorScope.Create(_f.Services, new StaffActor()))
             await scope.ServiceProvider.GetRequiredService<SupportService>().UpdateAsync(id,
                 new UpdateTicketRequest("Lỗi", "...", "BUG", "LOW", "LOW", null, null, null, null, rv));
