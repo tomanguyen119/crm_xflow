@@ -64,7 +64,7 @@ builder.Services.AddCors(o => o.AddPolicy("web", p => p
     .WithOrigins(cfg.GetSection("Cors:Origins").Get<string[]>() ?? Array.Empty<string>())
     .AllowAnyHeader().AllowAnyMethod()));
 
-builder.Services.AddControllers().AddJsonOptions(o =>
+builder.Services.AddControllers(o => o.Conventions.Add(new XFlow.Crm.Api.Infrastructure.PageRequestBindingConvention())).AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.Never;
     // Dapper rows (IDictionary) must follow the same camelCase contract as typed DTOs

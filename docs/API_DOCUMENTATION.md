@@ -8,7 +8,7 @@
 - Base URL: `/api/v1`. JSON camelCase (kể cả dữ liệu dạng dictionary); tiếng Việt không bị escape.
 - Xác thực: `Authorization: Bearer <JWT>` từ `POST /api/v1/auth/login` (2FA TOTP nếu bật), làm mới bằng `POST /api/v1/auth/refresh` (refresh token xoay vòng).
 - Phân quyền: mỗi endpoint yêu cầu một permission (`[HasPermission]`); dữ liệu lọc theo phạm vi ALL / DEPARTMENT / OWN / CUSTOMER của vai trò.
-- Phân trang: `page`, `pageSize`, `search`, `sortBy`, `sortDesc` → `{ items, page, pageSize, totalCount }`.
+- Phân trang: `page`, `pageSize`, `search`, `sortBy`, `sortDesc` → `{ items, total, page, pageSize }`.
 - Đồng thời: bản ghi có `rowVersion` (base64) — gửi lại khi cập nhật; lệch phiên bản → 409.
 - Lỗi: `application/problem+json` `{ title, status, code, errors? }` — 400 validation, 401, 403, 404 (kể cả dữ liệu ngoài phạm vi), 409, 422 vi phạm quy tắc nghiệp vụ, 429 giới hạn tần suất.
 - Endpoint công khai: `/api/public/*` (huỷ đăng ký, tracking), endpoint tích hợp website (API key + chữ ký HMAC), webhook ngân hàng (HMAC), `/health`.

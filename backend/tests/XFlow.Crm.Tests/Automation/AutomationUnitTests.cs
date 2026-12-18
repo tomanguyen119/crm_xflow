@@ -199,3 +199,24 @@ public class WorkflowConfigValidatorTests
              {"id":"b","type":"notify","config":{"user":"lead.ownerUserId","title":"y"},"next":"a"}]}
             """)).Should().Contain(e => e.Contains("loop"));
 }
+
+public class WorkflowRunLimitKeyTests
+{
+    [Fact]
+    public void Campaign_events_are_limited_per_lead_then_contact_then_recipient()
+    {
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, """{"campaignId":7,"recipientId":90,"leadId":12,"contactId":5}""").Should().Be("LEAD:12");
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, """{"campaignId":7,"recipientId":90,"leadId":null,"contactId":5}""").Should().Be("CONTACT:5");
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, """{"campaignId":7,"recipientId":90}""").Should().Be("CAMPAIGN_RECIPIENT:90");
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, """{"campaignId":7}""").Should().Be("CAMPAIGN:7");
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, "not json").Should().Be("CAMPAIGN:7");
+        WorkflowRunLimitKey.For("CAMPAIGN", 7, null).Should().Be("CAMPAIGN:7");
+    }
+
+    [Fact]
+    public void Other_events_keep_the_per_entity_limit()
+    {
+        WorkflowRunLimitKey.For("LEAD", 12, """{"leadId":99,"contactId":5}""").Should().Be("LEAD:12");
+        WorkflowRunLimitKey.For("CONTRACT", 3, null).Should().Be("CONTRACT:3");
+    }
+}

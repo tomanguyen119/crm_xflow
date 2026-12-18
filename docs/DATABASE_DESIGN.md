@@ -814,6 +814,7 @@ Index: `IX_CampaignEvents_Campaign` (CampaignId, EventType, RecipientId); `IX_Ca
 | Url | nvarchar(2000) | NOT NULL |  |  |  |
 | TargetUrl | nvarchar(2400) | NOT NULL |  |  |  |
 | AppendUtm | bit | NOT NULL |  |  |  |
+| IsAuto | bit | NOT NULL |  |  |  |
 
 Index: `UQ_CampaignLinks` (CampaignId, LinkKey) UNIQUE
 
@@ -888,6 +889,7 @@ Index: `IX_CampaignRecipients_Contact` (ContactId) WHERE ([ContactId] IS NOT NUL
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| AutoTracking | bit | NOT NULL |  |  |  |
 
 Index: `IX_Campaigns_Owner` (OwnerUserId) WHERE ([IsDeleted]=(0)); `IX_Campaigns_Status` (Status, ScheduledAt) WHERE ([IsDeleted]=(0)); `UX_Campaigns_Code` (Code) UNIQUE
 
@@ -1786,8 +1788,9 @@ Index: `IX_WfExecutionLogs_Exec` (ExecutionId, Id)
 | Error | nvarchar(2000) | NULL |  |  |  |
 | StartedAt | datetime2 | NOT NULL |  |  |  |
 | FinishedAt | datetime2 | NULL |  |  |  |
+| RateLimitKey | varchar(80) | NULL |  |  |  |
 
-Index: `IX_WfExecutions_Entity` (WorkflowId, EntityType, EntityId, StartedAt); `IX_WfExecutions_Waiting` (Status, ResumeAt) WHERE ([Status] IN ('WAITING', 'RUNNING')); `UX_WfExecutions_Event` (WorkflowId, DomainEventId) UNIQUE WHERE ([DomainEventId] IS NOT NULL)
+Index: `IX_WfExecutions_Entity` (WorkflowId, EntityType, EntityId, StartedAt); `IX_WfExecutions_RateLimit` (WorkflowId, RateLimitKey, StartedAt) WHERE ([RateLimitKey] IS NOT NULL); `IX_WfExecutions_Waiting` (Status, ResumeAt) WHERE ([Status] IN ('WAITING', 'RUNNING')); `UX_WfExecutions_Event` (WorkflowId, DomainEventId) UNIQUE WHERE ([DomainEventId] IS NOT NULL)
 
 ### wf.Workflows
 

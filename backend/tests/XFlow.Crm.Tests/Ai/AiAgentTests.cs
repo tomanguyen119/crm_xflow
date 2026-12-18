@@ -231,6 +231,48 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
     }
 
     [Fact]
+    public async Task Action_list_filters_by_agent_and_conversation_on_the_server_with_paging_and_scope()
+    {
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var lead = await CreateLeadAsync(admin, "Phan Hà " + U());
+        var leadId = lead.Id("id");
+        async Task<long> ProposeAsync(string agentType, int tasks)
+        {
+            _f.Ai.Enqueue(ToolUse(Enumerable.Range(1, tasks)
+                .Select(i => (Name: "propose_create_task", Input: (object)new { title = $"{agentType} việc {i}", taskType = "CALL", entityType = "LEAD", entityId = leadId, reason = "Theo dõi" }))
+                .ToArray()));
+            _f.Ai.Enqueue(Answer("Đã đề xuất."));
+            var conv = await StartAsync(admin, agentType);
+            (await SendAsync(admin, conv, "Đề xuất việc cần làm")).GetProperty("proposedActions").GetArrayLength().Should().Be(tasks);
+            return conv;
+        }
+        var sales1 = await ProposeAsync(AgentTypes.Sales, 2);
+        var sales2 = await ProposeAsync(AgentTypes.Sales, 1);
+        var marketing = await ProposeAsync(AgentTypes.Marketing, 2);
+
+        var salesPage1 = await admin.GetJson("/api/v1/ai/actions?mineOnly=true&agentType=sales&pageSize=2&page=1");
+        salesPage1.GetProperty("total").GetInt32().Should().Be(3);
+        salesPage1.GetProperty("items").EnumerateArray().Should().HaveCount(2).And.OnlyContain(a => a.Str("agentType") == "SALES");
+        var salesPage2 = await admin.GetJson("/api/v1/ai/actions?mineOnly=true&agentType=SALES&pageSize=2&page=2");
+        salesPage2.GetProperty("items").EnumerateArray().Should().ContainSingle().Which.Id("conversationId").Should().Be(sales1, "newest first: the oldest is last");
+        var ids = salesPage1.GetProperty("items").EnumerateArray().Concat(salesPage2.GetProperty("items").EnumerateArray()).Select(a => a.Id("id")).ToList();
+        ids.Should().OnlyHaveUniqueItems().And.BeInDescendingOrder();
+
+        var mkt = await admin.GetJson("/api/v1/ai/actions?mineOnly=true&agentType=MARKETING");
+        mkt.GetProperty("total").GetInt32().Should().Be(2);
+        mkt.GetProperty("items").EnumerateArray().Should().OnlyContain(a => a.Id("conversationId") == marketing);
+
+        var byConversation = await admin.GetJson($"/api/v1/ai/actions?agentType=SALES&conversationId={sales2}");
+        byConversation.GetProperty("items").EnumerateArray().Should().ContainSingle().Which.Str("title").Should().Be("Tạo công việc: SALES việc 1");
+        (await admin.GetJson($"/api/v1/ai/actions?agentType=MARKETING&conversationId={sales2}")).GetProperty("total").GetInt32().Should().Be(0);
+
+        // unknown agent → 400; scope unchanged: a sales rep does not see the admin's proposals
+        (await admin.GetAsync("/api/v1/ai/actions?agentType=FINANCE")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var (_, rep) = await _f.LoginAsAsync("SALES_STAFF");
+        (await rep.GetJson($"/api/v1/ai/actions?agentType=SALES&conversationId={sales1}")).GetProperty("total").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
     public async Task Rejected_proposal_is_recorded_and_never_executes()
     {
         var (_, s) = await _f.LoginAsAsync("SALES_STAFF");

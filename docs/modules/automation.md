@@ -24,7 +24,10 @@ The shared automation engine of xFlow AI CRM. **Every reminder, customer message
 ## Execution guard rails
 - `CausationDepth >= 5` → execution recorded as `CANCELLED` (infinite loop protection). Events published by actions carry `depth + 1` and the original `CorrelationId`.
 - Unique `(WorkflowId, DomainEventId)` → an event re-delivered never starts a second execution.
-- `MaxRunsPerEntityPerDay` per workflow+entity (rolling 24h, serialized with `sp_getapplock`) → excess recorded as `CANCELLED`.
+- `MaxRunsPerEntityPerDay` per workflow + rate-limit key (rolling 24h, serialized with `sp_getapplock`) → excess recorded as `CANCELLED`.
+  The key is stored in `wf.WorkflowExecutions.RateLimitKey` (migration `0510_Workflow_Run_Limit_Key.sql`, index `IX_WfExecutions_RateLimit`):
+  `<EntityType>:<EntityId>` for every event except CAMPAIGN events, which are limited per recipient — payload `leadId` (`LEAD:n`), else
+  `contactId` (`CONTACT:n`), else `recipientId` (`CAMPAIGN_RECIPIENT:n`), else the campaign. Logic: `WorkflowRunLimitKey` (Core, unit-tested).
 - `StepCount` cap 200; unknown node / exception → `FAILED` with message; each node logged in `wf.WorkflowExecutionLogs` (`OK`, `SKIPPED`, `BLOCKED`, `FAILED`, `WAITING`, `RETRY`, `CANCELLED`).
 - Each step (DB side effect + log + state) is one transaction guarded by `Status='RUNNING'`, so a cancel between steps rolls the pending step back.
 - Executions run the definition of their own `VersionNo` (from `wf.WorkflowVersions`); entity data is reloaded on every resume, `vars`/event/retry counters persist in `ContextJson`.

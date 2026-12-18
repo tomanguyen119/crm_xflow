@@ -63,8 +63,8 @@ UPDATE mkt.CampaignRecipients SET OpenCount=OpenCount+1, FirstOpenedAt=COALESCE(
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         var r = await c.QuerySingleOrDefaultAsync<RecipientRow>(new CommandDefinition(RecipientSql, new { rid = t.RecipientId }, tx, cancellationToken: ct));
-        var link = r is null ? default : await c.QuerySingleOrDefaultAsync<(long Id, string LinkKey, string TargetUrl)>(new CommandDefinition(
-            "SELECT Id, LinkKey, TargetUrl FROM mkt.CampaignLinks WHERE Id=@linkId AND CampaignId=@cid", new { linkId, cid = r.CampaignId }, tx, cancellationToken: ct));
+        var link = r is null ? default : await c.QuerySingleOrDefaultAsync<(long Id, string LinkKey, string TargetUrl, string Url, bool IsAuto)>(new CommandDefinition(
+            "SELECT Id, LinkKey, TargetUrl, Url, IsAuto FROM mkt.CampaignLinks WHERE Id=@linkId AND CampaignId=@cid", new { linkId, cid = r.CampaignId }, tx, cancellationToken: ct));
         if (r is null || link.Id == 0 || CampaignLinkBuilder.ParseDestination(link.TargetUrl) is null)
         {
             await tx.RollbackAsync(ct);
@@ -83,7 +83,7 @@ INSERT INTO mkt.CampaignEvents (CampaignId, RecipientId, EventType, LinkId, IpAd
 UPDATE mkt.CampaignRecipients SET ClickCount=ClickCount+1, FirstClickedAt=COALESCE(FirstClickedAt, @now), FirstOpenedAt=COALESCE(FirstOpenedAt, @now) WHERE Id=@Id;",
             new { r.CampaignId, r.Id, linkId, ip = Clip(ip, 64), ua = Clip(userAgent, 500), now }, tx, cancellationToken: ct));
         await TouchPersonAsync(c, tx, r, now, ct);
-        if (previous.Any == 0) await AddActivityAsync(c, tx, r, link.LinkKey, now, ct);
+        if (previous.Any == 0) await AddActivityAsync(c, tx, r, link.IsAuto ? link.Url : link.LinkKey, now, ct);
         if (previous.ForLink == 0)
         {
             var ownerUserId = await OwnerAsync(c, tx, r, ct);
@@ -91,7 +91,7 @@ UPDATE mkt.CampaignRecipients SET ClickCount=ClickCount+1, FirstClickedAt=COALES
             {
                 campaignId = r.CampaignId, campaignCode = r.CampaignCode, campaignName = r.CampaignName, channel = r.Channel, recipientId = r.Id,
                 recipient = r.Recipient, recipientEntityType = r.EntityType, recipientEntityId = r.EntityId, leadId = r.LeadId, contactId = r.ContactId,
-                customerId = r.CustomerId, variant = r.VariantKey, linkKey = link.LinkKey, url = link.TargetUrl, firstClick = previous.Any == 0, ownerUserId
+                customerId = r.CustomerId, variant = r.VariantKey, linkKey = link.LinkKey, url = link.TargetUrl, autoTracked = link.IsAuto, firstClick = previous.Any == 0, ownerUserId
             }), ct);
         }
         await tx.CommitAsync(ct);
@@ -111,11 +111,11 @@ UPDATE mkt.CampaignRecipients SET ClickCount=ClickCount+1, FirstClickedAt=COALES
     }
 
     /// <summary>First click of a recipient is written to the CRM timeline of the lead (or contact) as a SYSTEM activity.</summary>
-    private static Task AddActivityAsync(SqlConnection c, SqlTransaction tx, RecipientRow r, string linkKey, DateTime now, CancellationToken ct)
+    private static Task AddActivityAsync(SqlConnection c, SqlTransaction tx, RecipientRow r, string linkLabel, DateTime now, CancellationToken ct)
     {
         var (entityType, entityId) = r.LeadId is { } lid ? ("LEAD", lid) : r.ContactId is { } cid ? ("CONTACT", cid) : (null, 0L);
         if (entityType is null) return Task.CompletedTask;
-        var subject = $"Nhấp liên kết '{linkKey}' trong chiến dịch {r.CampaignCode} - {r.CampaignName}";
+        var subject = $"Nhấp liên kết '{linkLabel}' trong chiến dịch {r.CampaignCode} - {r.CampaignName}";
         return c.ExecuteAsync(new CommandDefinition(@"
 INSERT INTO crm.Activities (EntityType, EntityId, CustomerId, ActivityType, Subject, Content, ActivityAt)
 VALUES (@entityType, @entityId, @CustomerId, 'SYSTEM', @subject, @content, @now)",

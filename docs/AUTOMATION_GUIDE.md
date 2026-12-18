@@ -59,7 +59,9 @@ Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` 
 
 ## 6. Chống vòng lặp và giới hạn
 - Sự kiện do automation sinh ra có độ sâu +1; từ độ sâu 5 workflow không chạy nữa (ghi CANCELLED).
-- `maxRunsPerEntityPerDay` (mặc định 5) giới hạn số lần một workflow chạy cho cùng một đối tượng trong 24 giờ.
+- `maxRunsPerEntityPerDay` (mặc định 5) giới hạn số lần một workflow chạy cho cùng một đối tượng trong 24 giờ. Với sự kiện chiến dịch
+  (`campaign.sent`, `campaign.link_clicked`) giới hạn tính theo **người nhận** (lead, nếu không có thì liên hệ, sau cùng là người nhận của chiến dịch),
+  không tính chung cho cả chiến dịch.
 - Hủy lượt chạy: `POST /api/v1/workflow-executions/{id}/cancel`.
 
 ## 7. Tin nhắn, đồng ý nhận tin và hủy đăng ký

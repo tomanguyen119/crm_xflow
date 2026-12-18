@@ -172,3 +172,33 @@ internal static class SqlErrors
 {
     public static bool IsUniqueViolation(SqlException ex) => ex.Number is 2601 or 2627;
 }
+
+/// <summary>Storage of automatically tracked campaign links (mkt.CampaignLinks with IsAuto = 1).</summary>
+public static class CampaignLinkStore
+{
+    /// <summary>
+    /// Returns the id of the campaign link for an href found in the campaign e-mail, registering it (key "auto:…", UTM appended like
+    /// marketer-defined links) when it is not stored yet. Only these stored targets are ever used by the click redirect.
+    /// </summary>
+    public static async Task<long> EnsureAutoLinkAsync(SqlConnection c, IDbTransaction? tx, long campaignId, string campaignCode, string channel, string url,
+        CancellationToken ct)
+    {
+        var uri = CampaignLinkBuilder.ParseDestination(url) ?? throw new ArgumentException("Not a trackable absolute http(s) URL", nameof(url));
+        var key = CampaignAutoTracking.KeyFor(url);
+        const string select = "SELECT Id FROM mkt.CampaignLinks WHERE CampaignId=@campaignId AND LinkKey=@key";
+        var existing = await c.ExecuteScalarAsync<long?>(new CommandDefinition(select, new { campaignId, key }, tx, cancellationToken: ct));
+        if (existing is { } id) return id;
+        try
+        {
+            return await c.ExecuteScalarAsync<long>(new CommandDefinition(@"
+INSERT INTO mkt.CampaignLinks (CampaignId, LinkKey, Url, TargetUrl, AppendUtm, IsAuto) OUTPUT INSERTED.Id
+VALUES (@campaignId, @key, @url, @target, 1, 1)",
+                new { campaignId, key, url, target = CampaignLinkBuilder.WithUtm(uri, campaignCode, channel) }, tx, cancellationToken: ct));
+        }
+        catch (SqlException ex) when (ex.Number is 2601 or 2627)
+        {
+            // registered concurrently by another sender pass
+            return await c.ExecuteScalarAsync<long>(new CommandDefinition(select, new { campaignId, key }, tx, cancellationToken: ct));
+        }
+    }
+}

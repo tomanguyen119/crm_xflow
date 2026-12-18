@@ -31,6 +31,11 @@ public sealed class CampaignInput
     public long? OwnerUserId { get; set; }
     public List<CampaignVariantInput>? Variants { get; set; }
     public List<CampaignLinkInput>? Links { get; set; }
+    /// <summary>
+    /// EMAIL only: rewrite every absolute http(s) link of the rendered e-mail to a click-tracking URL and inject the open pixel when the
+    /// template has none. Default true on create; null on update keeps the stored value.
+    /// </summary>
+    public bool? AutoTracking { get; set; }
     public string? RowVersion { get; set; }
 }
 
@@ -74,7 +79,8 @@ public sealed record CampaignListItem(long Id, string Code, string Name, string 
 
 public sealed record CampaignVariantDto(string Key, string Subject, int SplitPercent);
 
-public sealed record CampaignLinkDto(long Id, string Key, string Url, string TargetUrl, bool AppendUtm);
+/// <summary>A tracked link; IsAuto = registered automatically from an href of the e-mail (key "auto:…"), not defined by the marketer.</summary>
+public sealed record CampaignLinkDto(long Id, string Key, string Url, string TargetUrl, bool AppendUtm, bool IsAuto);
 
 public sealed record AudienceBuildResult(long CampaignId, int Matched, int AudienceCount, IReadOnlyList<ReasonCount> Excluded,
     bool ApprovalRequired, int ApprovalThreshold, IReadOnlyList<VariantCount> Variants);

@@ -39,16 +39,18 @@ public sealed partial class CampaignService
     [GeneratedRegex(@"^[a-z]{2}$")] private static partial Regex LanguageRegex();
     [GeneratedRegex(@"\{\{\s*link\.([A-Za-z0-9_]+)\s*\}\}")] private static partial Regex LinkPlaceholderRegex();
     [GeneratedRegex(@"\{\{\s*openPixelUrl\s*\}\}")] private static partial Regex PixelPlaceholderRegex();
+    [GeneratedRegex(@"\{\{[^}]*\}\}")] private static partial Regex PlaceholderRegex();
+    [GeneratedRegex(@"https?://\S", RegexOptions.IgnoreCase)] private static partial Regex BareUrlRegex();
 
     private sealed record CampaignRow(long Id, string Code, string Name, string? Objective, string Channel, long TemplateId, string Language, long? SegmentId,
         DateTime? ScheduledAt, int ThrottlePerMinute, decimal? Budget, decimal? ActualCost, string Currency, long? OwnerUserId, string Status,
         int AudienceCount, DateTime? AudienceBuiltAt, int? AudienceMatched, string? ExclusionsJson, bool ApprovalRequired, long? ApprovedBy,
         DateTime? ApprovedAt, string? ApprovalNote, DateTime? StartedAt, DateTime? CompletedAt, DateTime? PausedAt, string? PauseReason,
-        DateTime? CancelledAt, string? CancelReason, DateTime CreatedAt, long? CreatedBy, DateTime? UpdatedAt, byte[] RowVersion);
+        DateTime? CancelledAt, string? CancelReason, DateTime CreatedAt, long? CreatedBy, DateTime? UpdatedAt, byte[] RowVersion, bool AutoTracking);
 
     private const string CampaignColumns = @"Id, Code, Name, Objective, Channel, TemplateId, Language, SegmentId, ScheduledAt, ThrottlePerMinute, Budget, ActualCost,
     Currency, OwnerUserId, Status, AudienceCount, AudienceBuiltAt, AudienceMatched, ExclusionsJson, ApprovalRequired, ApprovedBy, ApprovedAt, ApprovalNote,
-    StartedAt, CompletedAt, PausedAt, PauseReason, CancelledAt, CancelReason, CreatedAt, CreatedBy, UpdatedAt, RowVersion";
+    StartedAt, CompletedAt, PausedAt, PauseReason, CancelledAt, CancelReason, CreatedAt, CreatedBy, UpdatedAt, RowVersion, AutoTracking";
 
     /// <summary>Loads a campaign the caller may see (data scope on OwnerUserId; out of scope → 404).</summary>
     private async Task<CampaignRow> LoadAsync(SqlConnection c, IDbTransaction? tx, long id, CancellationToken ct, bool forUpdate = false)
@@ -103,7 +105,8 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
         var segment = r.SegmentId is null ? null : await c.QuerySingleOrDefaultAsync(new CommandDefinition(
             "SELECT Id, Name, EntityType, LastCount FROM mkt.Segments WHERE Id=@SegmentId", new { r.SegmentId }, cancellationToken: ct));
         var variants = await VariantsAsync(c, null, id, ct);
-        var links = await LinksAsync(c, null, id, ct);
+        var allLinks = await LinksAsync(c, null, id, ct);
+        var links = allLinks.Where(l => !l.IsAuto).ToList();
         var counts = (await c.QueryAsync<(string Status, int N)>(new CommandDefinition(
             "SELECT Status, COUNT(*) FROM mkt.CampaignRecipients WHERE CampaignId=@id GROUP BY Status", new { id }, cancellationToken: ct)))
             .ToDictionary(x => x.Status, x => x.N);
@@ -116,11 +119,12 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
         {
             r.Id, r.Code, r.Name, r.Objective, r.Channel, r.TemplateId, r.Language, r.SegmentId, r.ScheduledAt, r.ThrottlePerMinute, r.Budget,
             r.ActualCost, r.Currency, r.OwnerUserId, ownerName = owner, r.Status, r.StartedAt, r.CompletedAt, r.PausedAt, r.PauseReason, r.CancelledAt,
-            r.CancelReason, r.CreatedAt, r.UpdatedAt, rowVersion = RowVersions.ToBase64(r.RowVersion),
+            r.CancelReason, r.CreatedAt, r.UpdatedAt, rowVersion = RowVersions.ToBase64(r.RowVersion), r.AutoTracking,
             template = new { template.Id, template.Code, template.Name, template.Channel, template.Purpose, template.Language, template.Subject,
                              isUsable = template.IsActive && !template.IsDeleted },
             segment,
             variants, links,
+            autoLinks = allLinks.Where(l => l.IsAuto).ToList(),
             audience = new
             {
                 count = r.AudienceCount, builtAt = r.AudienceBuiltAt, matched = r.AudienceMatched,
@@ -137,7 +141,7 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
                 note = r.ApprovalNote
             },
             allowedActions = AllowedActions(r, requiresApproval),
-            trackingWarnings = TrackingWarnings(r.Channel, template.Subject, template.Body, links.Select(l => l.Key).ToList())
+            trackingWarnings = TrackingWarnings(r.Channel, template.Subject, template.Body, links.Select(l => l.Key).ToList(), r.AutoTracking)
         };
     }
 
@@ -163,8 +167,12 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
         return a;
     }
 
-    /// <summary>Template / link mismatches that make tracking or rendering incomplete.</summary>
-    public static IReadOnlyList<string> TrackingWarnings(string channel, string? subject, string body, IReadOnlyCollection<string> linkKeys)
+    /// <summary>
+    /// Template / link mismatches that make tracking or rendering incomplete. With <paramref name="autoTracking"/> (EMAIL) every absolute
+    /// http(s) href is tracked and the open pixel is injected, so only what really cannot be tracked is reported: undefined or unused
+    /// campaign links and relative/malformed hrefs. Without it (and for SMS) links must use {{link.key}} and e-mails need the pixel placeholder.
+    /// </summary>
+    public static IReadOnlyList<string> TrackingWarnings(string channel, string? subject, string body, IReadOnlyCollection<string> linkKeys, bool autoTracking = false)
     {
         var w = new List<string>();
         var text = (subject ?? "") + "\n" + body;
@@ -173,8 +181,21 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
             w.Add($"Template uses {{{{link.{u}}}}} but the campaign has no link '{u}' (it would render empty).");
         foreach (var k in linkKeys.Where(k => !used.Contains(k)))
             w.Add($"Link '{k}' is not used by the template (add {{{{link.{k}}}}} to track clicks on it).");
-        if (channel == Channels.Email && !PixelPlaceholderRegex().IsMatch(body))
-            w.Add("Template has no <img src=\"{{openPixelUrl}}\"> – opens cannot be tracked.");
+        if (channel == Channels.Email && autoTracking)
+        {
+            foreach (var h in CampaignAutoTracking.UntrackableHrefs(body))
+                w.Add($"Link '{(h.Length > 100 ? h[..100] + "…" : h)}' is not an absolute http(s) URL – clicks on it cannot be tracked.");
+        }
+        else if (channel == Channels.Email)
+        {
+            if (!PixelPlaceholderRegex().IsMatch(body))
+                w.Add("Template has no <img src=\"{{openPixelUrl}}\"> and automatic tracking is off – opens cannot be tracked.");
+            var untracked = HtmlLinkRewriter.FindHrefs(body).Count(h => CampaignLinkBuilder.ParseDestination(h.Url) is not null);
+            if (untracked > 0)
+                w.Add($"{untracked} link(s) of the template point directly to a URL and automatic tracking is off – clicks on them are not tracked.");
+        }
+        else if (BareUrlRegex().IsMatch(PlaceholderRegex().Replace(body, "")))
+            w.Add("The SMS text contains a URL that is not a campaign link – use {{link.<key>}} to track clicks on it.");
         return w;
     }
 
@@ -188,7 +209,7 @@ WHERE {w} ORDER BY {order}, c.Id DESC OFFSET @offset ROWS FETCH NEXT @take ROWS 
 
     internal static async Task<List<CampaignLinkDto>> LinksAsync(SqlConnection c, IDbTransaction? tx, long id, CancellationToken ct) =>
         (await c.QueryAsync<CampaignLinkDto>(new CommandDefinition(
-            "SELECT Id, LinkKey AS [Key], Url, TargetUrl, AppendUtm FROM mkt.CampaignLinks WHERE CampaignId=@id ORDER BY LinkKey", new { id }, tx, cancellationToken: ct))).ToList();
+            "SELECT Id, LinkKey AS [Key], Url, TargetUrl, AppendUtm, IsAuto FROM mkt.CampaignLinks WHERE CampaignId=@id ORDER BY IsAuto, LinkKey", new { id }, tx, cancellationToken: ct))).ToList();
 
     public async Task<PagedResult<CampaignRecipientItem>> RecipientsAsync(long id, PageRequest page, string? status, string? variant, CancellationToken ct)
     {
@@ -298,18 +319,19 @@ FROM mkt.CampaignRecipients WHERE {w} ORDER BY Id OFFSET @offset ROWS FETCH NEXT
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
         var v = await ValidateAsync(c, tx, input, null, ct);
         var id = await c.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO mkt.Campaigns (Code, Name, Objective, Channel, TemplateId, Language, SegmentId, ThrottlePerMinute, Budget, ActualCost, Currency, OwnerUserId, CreatedBy)
+INSERT INTO mkt.Campaigns (Code, Name, Objective, Channel, TemplateId, Language, SegmentId, ThrottlePerMinute, Budget, ActualCost, Currency, OwnerUserId, AutoTracking, CreatedBy)
 OUTPUT INSERTED.Id
-VALUES (@code, @Name, @Objective, @Channel, @TemplateId, @Language, @SegmentId, @Throttle, @Budget, @ActualCost, @Currency, @OwnerUserId, @uid)",
+VALUES (@code, @Name, @Objective, @Channel, @TemplateId, @Language, @SegmentId, @Throttle, @Budget, @ActualCost, @Currency, @OwnerUserId, @autoTracking, @uid)",
             new { code = v.Code ?? "tmp-" + Guid.NewGuid().ToString("N"), v.Name, v.Objective, v.Channel, v.TemplateId, v.Language, v.SegmentId, v.Throttle,
-                  v.Budget, v.ActualCost, v.Currency, v.OwnerUserId, uid = _user.UserId }, tx, cancellationToken: ct));
+                  v.Budget, v.ActualCost, v.Currency, v.OwnerUserId, autoTracking = input.AutoTracking ?? true, uid = _user.UserId }, tx, cancellationToken: ct));
         if (v.Code is null)
             await c.ExecuteAsync(new CommandDefinition("UPDATE mkt.Campaigns SET Code = CONCAT('CMP', RIGHT(CONCAT('000000', Id), 6)) WHERE Id=@id",
                 new { id }, tx, cancellationToken: ct));
         var code = await c.ExecuteScalarAsync<string>(new CommandDefinition("SELECT Code FROM mkt.Campaigns WHERE Id=@id", new { id }, tx, cancellationToken: ct)) ?? "";
         await WriteChildrenAsync(c, tx, id, code, v, ct);
         await _audit.WriteAsync(c, tx, "campaign.created", CampaignEventTypes.EntityType, id, null,
-            new { code, v.Name, v.Channel, v.TemplateId, v.SegmentId, v.Throttle, v.Budget, variants = v.Variants.Count, links = v.Links.Count }, ct);
+            new { code, v.Name, v.Channel, v.TemplateId, v.SegmentId, v.Throttle, v.Budget, variants = v.Variants.Count, links = v.Links.Count,
+                  autoTracking = input.AutoTracking ?? true }, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Campaign {CampaignId} {Code} created by {UserId}", id, code, _user.UserId);
         return id;
@@ -331,10 +353,10 @@ VALUES (@code, @Name, @Objective, @Channel, @TemplateId, @Language, @SegmentId, 
         var n = await c.ExecuteAsync(new CommandDefinition(@"
 UPDATE mkt.Campaigns SET Code=COALESCE(@code, Code), Name=@Name, Objective=@Objective, Channel=@Channel, TemplateId=@TemplateId, Language=@Language,
     SegmentId=@SegmentId, ThrottlePerMinute=@Throttle, Budget=@Budget, ActualCost=@ActualCost, Currency=@Currency, OwnerUserId=@OwnerUserId,
-    ApprovedBy=NULL, ApprovedAt=NULL, ApprovalNote=NULL, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
+    AutoTracking=@autoTracking, ApprovedBy=NULL, ApprovedAt=NULL, ApprovalNote=NULL, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
 WHERE Id=@id AND RowVersion=@rv",
             new { id, rv, code = v.Code, v.Name, v.Objective, v.Channel, v.TemplateId, v.Language, v.SegmentId, v.Throttle, v.Budget, v.ActualCost,
-                  v.Currency, v.OwnerUserId, uid = _user.UserId }, tx, cancellationToken: ct));
+                  v.Currency, v.OwnerUserId, autoTracking = input.AutoTracking ?? before.AutoTracking, uid = _user.UserId }, tx, cancellationToken: ct));
         if (n == 0) throw new ConflictException("The campaign was changed by someone else. Reload and try again.");
         var code = await c.ExecuteScalarAsync<string>(new CommandDefinition("SELECT Code FROM mkt.Campaigns WHERE Id=@id", new { id }, tx, cancellationToken: ct)) ?? "";
         await c.ExecuteAsync(new CommandDefinition("DELETE FROM mkt.CampaignVariants WHERE CampaignId=@id; DELETE FROM mkt.CampaignLinks WHERE CampaignId=@id",
@@ -342,8 +364,8 @@ WHERE Id=@id AND RowVersion=@rv",
         await WriteChildrenAsync(c, tx, id, code, v, ct);
         if (audienceInvalid) await ClearAudienceAsync(c, tx, id, ct);
         await _audit.WriteAsync(c, tx, "campaign.updated", CampaignEventTypes.EntityType, id,
-            new { before.Code, before.Name, before.Channel, before.TemplateId, before.SegmentId, before.ThrottlePerMinute, before.Budget },
-            new { code, v.Name, v.Channel, v.TemplateId, v.SegmentId, v.Throttle, v.Budget, audienceCleared = audienceInvalid, approvalReset = before.ApprovedAt is not null }, ct);
+            new { before.Code, before.Name, before.Channel, before.TemplateId, before.SegmentId, before.ThrottlePerMinute, before.Budget, before.AutoTracking },
+            new { code, v.Name, v.Channel, v.TemplateId, v.SegmentId, v.Throttle, v.Budget, autoTracking = input.AutoTracking ?? before.AutoTracking, audienceCleared = audienceInvalid, approvalReset = before.ApprovedAt is not null }, ct);
         await tx.CommitAsync(ct);
     }
 
@@ -491,19 +513,28 @@ WHERE Id=@id", new { id, uid = _user.UserId, now = _clock.UtcNow, note }, tx, ca
         var t = await c.QuerySingleAsync<(string Channel, bool IsActive, bool IsDeleted, string? Subject, string Body)>(new CommandDefinition(
             "SELECT Channel, IsActive, IsDeleted, Subject, Body FROM mkt.MessageTemplates WHERE Id=@TemplateId", new { r.TemplateId }, tx, cancellationToken: ct));
         if (!t.IsActive || t.IsDeleted || t.Channel != r.Channel) throw new BusinessRuleException("template_unusable", "The campaign template is inactive, deleted or of another channel.");
-        var links = await LinksAsync(c, tx, id, ct);
+        var links = (await LinksAsync(c, tx, id, ct)).Where(l => !l.IsAuto).ToList();
         var undefined = UndefinedLinkPlaceholders(t.Subject, t.Body, links.Select(l => l.Key).ToList())
             .Concat((await VariantsAsync(c, tx, id, ct)).SelectMany(v => UndefinedLinkPlaceholders(v.Subject, "", links.Select(l => l.Key).ToList()))).Distinct().ToList();
         if (undefined.Count > 0)
             throw new BusinessRuleException("undefined_link_placeholder", $"The template uses links that the campaign does not define: {string.Join(", ", undefined)}.");
-        if ((r.Channel == Channels.Email || links.Count > 0) && await _urls.GetAsync(ct) is null)
+        var baseUrl = await _urls.GetAsync(ct);
+        if ((r.Channel == Channels.Email || links.Count > 0) && baseUrl is null)
             throw new BusinessRuleException("public_base_url_required",
                 "Tracked links, the open pixel and the unsubscribe link need a public base URL (Messaging:PublicBaseUrl or messaging.email.publicBaseUrl).");
+        // automatic tracking: register the template's static links now; links built from placeholders are registered when rendered
+        var autoLinks = 0;
+        if (r.Channel == Channels.Email && r.AutoTracking && baseUrl is not null)
+            foreach (var url in CampaignAutoTracking.StaticTrackableUrls(t.Body, baseUrl))
+            {
+                await CampaignLinkStore.EnsureAutoLinkAsync(c, tx, id, r.Code, r.Channel, url, ct);
+                autoLinks++;
+            }
         var sendAt = input.SendAt?.ToUniversalTime();
         await c.ExecuteAsync(new CommandDefinition(@"UPDATE mkt.Campaigns SET Status='SCHEDULED', ScheduledAt=@sendAt, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id",
             new { id, sendAt, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(c, tx, "campaign.scheduled", CampaignEventTypes.EntityType, id, new { r.Status },
-            new { status = CampaignStatuses.Scheduled, sendAt, recipients = queued }, ct);
+            new { status = CampaignStatuses.Scheduled, sendAt, recipients = queued, autoTracking = r.Channel == Channels.Email && r.AutoTracking, autoLinks }, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Campaign {CampaignId} scheduled for {SendAt} with {Recipients} recipients", id, sendAt?.ToString("O") ?? "now", queued);
     }
@@ -589,9 +620,9 @@ SELECT v.VariantKey AS [Key], v.Subject, v.SplitPercent, COUNT(r.Id) AS Audience
 FROM mkt.CampaignVariants v LEFT JOIN mkt.CampaignRecipients r ON r.CampaignId = v.CampaignId AND r.VariantKey = v.VariantKey
 WHERE v.CampaignId=@id GROUP BY v.VariantKey, v.Subject, v.SplitPercent ORDER BY v.VariantKey", new { id }, cancellationToken: ct));
         var links = await c.QueryAsync(new CommandDefinition(@"
-SELECT l.LinkKey AS [Key], l.Url, COUNT(e.Id) AS TotalClicks, COUNT(DISTINCT e.RecipientId) AS UniqueClicks
+SELECT l.LinkKey AS [Key], l.Url, l.IsAuto, COUNT(e.Id) AS TotalClicks, COUNT(DISTINCT e.RecipientId) AS UniqueClicks
 FROM mkt.CampaignLinks l LEFT JOIN mkt.CampaignEvents e ON e.LinkId = l.Id AND e.EventType='CLICK'
-WHERE l.CampaignId=@id GROUP BY l.LinkKey, l.Url ORDER BY l.LinkKey", new { id }, cancellationToken: ct));
+WHERE l.CampaignId=@id GROUP BY l.LinkKey, l.Url, l.IsAuto ORDER BY l.IsAuto, l.LinkKey", new { id }, cancellationToken: ct));
 
         static decimal? Rate(int num, int den) => den == 0 ? null : Math.Round((decimal)num / den, 4);
         var totalCost = (r.ActualCost ?? 0m) + messageCost;

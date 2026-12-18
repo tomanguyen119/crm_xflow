@@ -97,6 +97,9 @@ and stores a row with status `PROPOSED`, payload, reason and entity reference. *
 | QUOTATION_NOTES | ai.actions.confirm + quotations.update | `QuotationService.UpdateAsync` — only DRAFT/REJECTED quotations; items and amounts are sent back unchanged, and the RowVersion captured at proposal time makes a concurrent edit fail (409) instead of overwriting it |
 | SEND_MESSAGE (email / Zalo draft) | ai.actions.confirm + activities.manage | On confirm the action becomes `CONFIRMED` and an `ai.action_confirmed` outbox event is written in the same transaction; the `ai-action-message` handler sends through `IMessageService` (template, consent, unsubscribe and frequency rules, dedupe key `ai-action:{id}` so it is sent at most once) and marks the action `EXECUTED` or `FAILED`. |
 
+* List: `GET /api/v1/ai/actions?status=&agentType=&conversationId=&actionType=&mineOnly=&page=&pageSize=` — all filters and paging run in
+  SQL (newest first) on top of the visibility rule below; `agentType` is the agent that proposed the action (SALES, MARKETING, PROJECT,
+  SUPPORT, MANAGEMENT; anything else → 400). The paging parameter is bound without prefix so `page` and `pageSize` are both honoured.
 * Confirm/reject: `POST /api/v1/ai/actions/{id}/confirm|reject {note}`. The confirming user must hold every permission listed in
   `requiredPermissions` (403 otherwise) and must be able to see the proposal (own proposals, or proposals of users inside their
   data scope). A decided action returns 409. Every proposal, confirmation, execution, failure and rejection is audited
@@ -169,7 +172,7 @@ content JSON, display text, in-context flag, stop reason, outcome, refusal categ
 `tests/XFlow.Crm.Tests/Ai/` with `ScriptedAiChatClient` (queued responses, records every request): tool loop with real tools,
 SALES_STAFF cannot read another owner's leads (get/search/propose), per-agent permissions and customer refusal, proposals not
 executed until confirmed and confirm permission/visibility, rejection, message proposal sent once only after confirm + outbox
-dispatch, token budget, max iterations (and valid history afterwards), refusal, truncated tool call, archived conversation,
+dispatch, action list filtered by agent / conversation with server-side paging and unchanged scope, token budget, max iterations (and valid history afterwards), refusal, truncated tool call, archived conversation,
 provider not configured, digest, every read tool of each agent executed on seeded data, plus unit tests of response parsing,
 citations, number checks and cost.
 

@@ -50,7 +50,8 @@ public sealed class AgentActionDto
     public bool CanConfirm { get; set; }
 }
 
-public sealed record AgentActionQuery(string? Status, long? ConversationId, string? ActionType, bool? MineOnly);
+/// <summary>Filters of the AI action list; AgentType = SALES/MARKETING/PROJECT/SUPPORT/MANAGEMENT (the agent that proposed the action).</summary>
+public sealed record AgentActionQuery(string? Status, long? ConversationId, string? ActionType, bool? MineOnly, string? AgentType = null);
 
 /// <summary>A proposal built by an action tool. Payload is stored as JSON and shown to the human who decides.</summary>
 public sealed record ProposalDraft(string ActionType, string EntityType, long EntityId, string? EntityCode, string Title, string? Reason, object Payload);
@@ -201,6 +202,12 @@ FROM ai.AgentActions a JOIN sec.Users pu ON pu.Id = a.ProposedBy LEFT JOIN sec.U
         if (!string.IsNullOrWhiteSpace(q.Status)) { where.Add("a.Status = @status"); p.Add("status", q.Status.Trim().ToUpperInvariant()); }
         if (!string.IsNullOrWhiteSpace(q.ActionType)) { where.Add("a.ActionType = @type"); p.Add("type", q.ActionType.Trim().ToUpperInvariant()); }
         if (q.ConversationId is not null) { where.Add("a.ConversationId = @conv"); p.Add("conv", q.ConversationId); }
+        if (!string.IsNullOrWhiteSpace(q.AgentType))
+        {
+            var agent = q.AgentType.Trim().ToUpperInvariant();
+            if (!AgentTypes.IsValid(agent)) throw ValidationException.For("agentType", $"agentType must be one of {string.Join(", ", AgentTypes.All)}");
+            where.Add("a.AgentType = @agent"); p.Add("agent", agent);
+        }
         if (q.MineOnly == true) where.Add("a.ProposedBy = @__me");
         p.Add("offset", page.Offset); p.Add("size", page.SafePageSize);
         var w = string.Join(" AND ", where);

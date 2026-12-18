@@ -4,7 +4,7 @@ Saved, rule-based audiences over leads, contacts and customers; email/SMS campai
 open/click tracking; per-campaign statistics with UTM lead attribution.
 
 Code: `Core/Marketing/*` (rule compiler, tokens, codes), `Infrastructure/Marketing/*`, `Infrastructure/Modules/MarketingModule.cs`,
-`Api/Controllers/Marketing/*`, migration `0600_Marketing_Campaigns.sql`, tests `tests/XFlow.Crm.Tests/Marketing/*`.
+`Api/Controllers/Marketing/*`, migrations `0600_Marketing_Campaigns.sql` and `0610_Campaign_Auto_Tracking.sql`, tests `tests/XFlow.Crm.Tests/Marketing/*`.
 
 ## Components
 | Component | File | Purpose |
@@ -15,6 +15,8 @@ Code: `Core/Marketing/*` (rule compiler, tokens, codes), `Infrastructure/Marketi
 | `CampaignService` | `Infrastructure/Marketing/CampaignService.cs` | Campaign CRUD, audience snapshot, approval, status flow, recipients, stats |
 | `CampaignSender` / `CampaignSendWorker` | `Infrastructure/Marketing/CampaignSender.cs` | Throttled, resumable, idempotent sending through `IMessageDispatcher` |
 | `CampaignTrackingService` | `Infrastructure/Marketing/CampaignTrackingService.cs` | Open pixel / click redirect, events, last activity, `campaign.link_clicked` |
+| `HtmlLinkRewriter`, `CampaignAutoTracking` | `Core/Marketing/EmailTracking.cs` | Href tokenizer/rewriter, open-pixel injection, auto-tracking rules (pure, unit-tested) |
+| `CampaignLinkStore` | `Infrastructure/Marketing/MarketingInfrastructure.cs` | Registers automatically tracked links (`IsAuto`) |
 
 ## Segments
 A segment is `{ entityType: LEAD|CONTACT|CUSTOMER, match: ALL|ANY, rules: [{ field, op, value }] }`. Every row is one person:
@@ -51,7 +53,7 @@ MessageService), `NO_CONSENT`, `DUPLICATE` (same normalised recipient; first row
 Fields: name, code (3–50 `[A-Za-z0-9_-]`, generated `CMP000123` if empty; it is the `utm_campaign` value), objective, channel, template
 (an active `mkt.MessageTemplates` row of the same channel), language, segment, throttle per minute (1–10000, default 60), budget,
 actual cost, currency, owner (default: creator), A/B subject variants (EMAIL only, 2–5 variants, splits 1–99 summing to 100), links
-(`[{key, url, appendUtm}]`, absolute http(s) only).
+(`[{key, url, appendUtm}]`, absolute http(s) only), `autoTracking` (EMAIL, default `true`; omitted on update = unchanged).
 
 Channels: **EMAIL** and **SMS**. **ZALO is refused** (`400`): MessageService only sends TRANSACTIONAL ZNS templates, so every marketing
 Zalo message would be blocked with `ZALO_TEMPLATE_REQUIRED`.
@@ -59,9 +61,29 @@ Zalo message would be blocked with `ZALO_TEMPLATE_REQUIRED`.
 ### Template placeholders added per recipient
 `{{fullName}}`, `{{email}}`, `{{phone}}`, `{{companyName}}`, `{{customerName}}`, `{{leadCode}}`, `{{productName}}`, `{{campaignName}}`,
 `{{campaignCode}}`, `{{link.<key>}}` (signed click-tracking URL of the campaign link), `{{openPixelUrl}}` (use as
-`<img src="{{openPixelUrl}}" width="1" height="1" alt="">`), plus MessageService's `{{unsubscribeUrl}}`. Campaign detail returns
-`trackingWarnings` (unused links, links used by the template but not defined, missing pixel); scheduling is refused when the template uses
+`<img src="{{openPixelUrl}}" width="1" height="1" alt="">`), plus MessageService's `{{unsubscribeUrl}}`. With automatic tracking (below) the
+`link.*` and `openPixelUrl` placeholders are optional. Campaign detail returns `trackingWarnings`; scheduling is refused when the template uses
 an undefined link (`422 undefined_link_placeholder`).
+
+### Automatic tracking (EMAIL, `autoTracking = true`, the default)
+After MessageService has rendered the template for a recipient (hook `SendOptions.EmailBodyTransformer`, EMAIL only, before the automatic
+unsubscribe footer is appended), `CampaignSender` rewrites the HTML:
+- **Links.** Every `href` of an `<a>`/`<area>` tag is found by a small tokenizer (double-, single- or unquoted values, `>` inside quoted
+  values, comments, `<script>`/`<style>` contents skipped); only the value span is replaced, the rest of the HTML is kept byte for byte.
+  An href is rewritten to `{publicBaseUrl}/api/public/m/c/{token}` when it is an absolute http(s) URL (≤ 2000 chars, no user-info) and is not
+  the unsubscribe link or any other CRM public URL (`{publicBaseUrl}/api/public/…`, i.e. already tracked `{{link.*}}` URLs). `mailto:`, `tel:`,
+  `#anchors`, relative links and hrefs inside comments (e.g. Outlook `<!--[if mso]>` buttons) are left as they are. A second pass changes nothing.
+- **Stored targets (no open redirect).** Each rewritten URL is a row of `mkt.CampaignLinks` with `IsAuto = 1`, key `auto:` + 40 hex chars of
+  SHA-256(url), `Url` = the href (HTML-decoded) and `TargetUrl` = the href with UTM parameters added before the fragment. Static hrefs of the
+  template are registered when the campaign is scheduled; hrefs built from placeholders (e.g. `?email={{email}}`) are registered the first
+  time they are rendered, so a personalised link is one row per distinct URL. The click endpoint is unchanged: it only redirects to a link id
+  stored for the recipient's campaign. Campaign detail lists them as `autoLinks` (marketer-defined `links` stay separate); stats `links[]`
+  carry `isAuto`. The click activity on the lead shows the URL instead of the key; `campaign.link_clicked` carries `autoTracked`.
+- **Open pixel.** When the rendered body does not contain the recipient's pixel URL, `<img … width="1" height="1">` is inserted before the last
+  `</body>` (appended when there is none). The plain-text part produced by the SMTP provider strips tags, so it has no pixel and no tracked hrefs.
+- **Warnings.** With auto-tracking `trackingWarnings` only reports what cannot be tracked: `{{link.x}}` without a campaign link `x`, campaign
+  links the template does not use, and hrefs that are not absolute http(s) URLs (relative/malformed). Without it (or for SMS): missing pixel,
+  plain hrefs that are not tracked, and URLs in SMS text that are not `{{link.*}}`.
 
 ### Status flow
 | From | Action | To |
@@ -127,7 +149,9 @@ budgetUsedPercent, per-variant and per-link breakdowns. Rates are fractions (0.5
 
 For CAMPAIGN events the automation context loads `campaign.*` and the recipient's `lead.*` (payload `leadId`, with its customer and owner)
 or `contact.*`/`customer.*`, so workflows can e.g. `update_field lead.priority`, `create_task` for `lead.ownerUserId` or send a follow-up.
-Note: the workflow per-entity limit `maxRunsPerEntityPerDay` counts per campaign for these events – raise it (≤ 1000) for click workflows.
+The workflow limit `maxRunsPerEntityPerDay` counts these events **per recipient**, not per campaign: the rate-limit key is the payload
+`leadId`, else `contactId`, else `recipientId` (`wf.WorkflowExecutions.RateLimitKey`, migration `0510`). Ten leads clicking the same campaign
+run a click workflow ten times; one lead's sixth run in 24 h is cancelled with the default limit of 5.
 
 ## API (`/api/v1`) and permissions
 | Endpoint | Permission |
@@ -158,19 +182,24 @@ scheduled|unscheduled|paused|resumed|cancelled|sending_started|completed`.
 `Marketing:LeaseMinutes` (5), `Marketing:TrackingSecret` (optional), `Workers:Enabled`. Uses `Messaging:PublicBaseUrl` /
 `messaging.email.publicBaseUrl` for tracked links.
 
-## Database (migration `0600_Marketing_Campaigns.sql`)
+## Database (migrations `0600_Marketing_Campaigns.sql`, `0610_Campaign_Auto_Tracking.sql`)
 `mkt.Segments`, `mkt.EntityTags`, `mkt.Campaigns`, `mkt.CampaignVariants`, `mkt.CampaignLinks`, `mkt.CampaignRecipients`
 (unique `(CampaignId, Recipient)`), `mkt.CampaignEvents`; adds `crm.Contacts.LastActivityAt` and index `IX_Leads_UtmCampaign`;
-permissions and role mapping.
+permissions and role mapping. 0610 adds `mkt.Campaigns.AutoTracking` (default 1) and `mkt.CampaignLinks.IsAuto` (default 0).
 
 ## Shared changes
 - `OutboundMessage` gained an optional trailing `SubjectOverride` (EMAIL only), honoured by `MessageService` (A/B subjects).
+- `SendOptions` gained an optional `IEmailBodyTransformer` (EMAIL only, applied after rendering), used for automatic tracking.
 - `EventTypes.CampaignSent|CampaignLinkClicked` (triggerable), `EntityTypes.Campaign`, automation catalog labels/context roots,
   `EntityContextLoader` CAMPAIGN context.
 
 ## Tests (`tests/XFlow.Crm.Tests/Marketing`)
 Unit: compiler (parameters only, LIKE escaping, unknown fields/ops, enum whitelist, ranges, entity applicability, ALL/ANY, tags, consent
-channel, every catalog field compiles with all its parameters bound), tracking tokens, variant split, UTM link builder, status flow, tracking warnings.
+channel, every catalog field compiles with all its parameters bound), tracking tokens, variant split, UTM link builder, status flow, tracking warnings,
+href rewriter (double/single/unquoted, entities, query strings and fragments, unsubscribe/mailto/tel/relative/own links untouched, comments and
+`<style>` skipped, pixel injection, idempotent second pass, auto link keys).
 Integration (`MarketingApiFactory`: stub providers, threshold 3): preview counts/samples/eligibility, contact & customer segments with
 contract expiry, injection attempts, approval threshold, sending with consent/unsubscribe skips and A/B subjects, throttle + pause/resume +
-idempotent resume after a simulated crash, click redirect refusing foreign links and forged tokens + automation task, stats numbers, validation.
+idempotent resume after a simulated crash, click redirect refusing foreign links and forged tokens + automation task, stats numbers, validation,
+auto-tracking of a plain template (links rewritten, pixel injected, redirects to the stored UTM targets incl. a personalised link, unknown link id
+refused) and with auto-tracking off, click workflows limited per lead (10 leads → 10 runs; one lead's 6th run cancelled).

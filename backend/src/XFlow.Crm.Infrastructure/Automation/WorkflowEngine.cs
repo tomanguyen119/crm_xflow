@@ -82,6 +82,8 @@ public sealed class WorkflowEngine : IWorkflowEngine
             "SELECT Id, VersionNo, MaxRunsPerEntityPerDay FROM wf.Workflows WHERE TriggerEvent=@t AND Status='ACTIVE' AND IsDeleted=0 ORDER BY Id",
             new { t = evt.EventType }, cancellationToken: ct))).ToList();
         var started = new List<long>();
+        // campaign events are limited per recipient (lead / contact), every other event per entity
+        var limitKey = WorkflowRunLimitKey.For(evt.EntityType, evt.EntityId, evt.PayloadJson);
         foreach (var wf in workflows)
         {
             var now = _clock.UtcNow;
@@ -91,7 +93,7 @@ public sealed class WorkflowEngine : IWorkflowEngine
             await using (var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct))
             {
                 await conn.ExecuteAsync(new CommandDefinition("EXEC sp_getapplock @Resource=@r, @LockMode='Exclusive', @LockOwner='Transaction', @LockTimeout=15000",
-                    new { r = $"wfrun:{wf.Id}:{evt.EntityType}:{evt.EntityId}" }, tx, cancellationToken: ct));
+                    new { r = $"wfrun:{wf.Id}:{limitKey}" }, tx, cancellationToken: ct));
                 var exists = await conn.ExecuteScalarAsync<long?>(new CommandDefinition(
                     "SELECT Id FROM wf.WorkflowExecutions WHERE WorkflowId=@wf AND DomainEventId=@ev", new { wf = wf.Id, ev = evt.Id }, tx, cancellationToken: ct));
                 if (exists is not null) { await tx.RollbackAsync(ct); continue; }
@@ -104,22 +106,24 @@ public sealed class WorkflowEngine : IWorkflowEngine
                 else
                 {
                     var runs = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"SELECT COUNT(*) FROM wf.WorkflowExecutions
-WHERE WorkflowId=@wf AND EntityType=@et AND EntityId=@eid AND IsTestRun=0 AND Status<>'CANCELLED' AND StartedAt >= @since",
-                        new { wf = wf.Id, et = evt.EntityType, eid = evt.EntityId, since = now.AddDays(-1) }, tx, cancellationToken: ct));
+WHERE WorkflowId=@wf AND RateLimitKey=@limitKey AND IsTestRun=0 AND Status<>'CANCELLED' AND StartedAt >= @since",
+                        new { wf = wf.Id, limitKey, since = now.AddDays(-1) }, tx, cancellationToken: ct));
                     if (runs >= wf.MaxRunsPerEntityPerDay)
                     {
                         status = ExecutionStatuses.Cancelled;
-                        error = $"Skipped: MaxRunsPerEntityPerDay ({wf.MaxRunsPerEntityPerDay}) reached for {evt.EntityType} {evt.EntityId}";
+                        error = limitKey == $"{evt.EntityType}:{evt.EntityId}"
+                            ? $"Skipped: MaxRunsPerEntityPerDay ({wf.MaxRunsPerEntityPerDay}) reached for {evt.EntityType} {evt.EntityId}"
+                            : $"Skipped: MaxRunsPerEntityPerDay ({wf.MaxRunsPerEntityPerDay}) reached for {limitKey} ({evt.EntityType} {evt.EntityId})";
                     }
                 }
                 var state = new ExecutionState { Event = evt };
                 execId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO wf.WorkflowExecutions (WorkflowId, VersionNo, DomainEventId, EntityType, EntityId, Status, LockedUntil, ContextJson, Error, StartedAt, FinishedAt)
+INSERT INTO wf.WorkflowExecutions (WorkflowId, VersionNo, DomainEventId, EntityType, EntityId, RateLimitKey, Status, LockedUntil, ContextJson, Error, StartedAt, FinishedAt)
 OUTPUT INSERTED.Id
-VALUES (@wf, @ver, @ev, @et, @eid, @status, @locked, @ctx, @error, @now, @finished)",
+VALUES (@wf, @ver, @ev, @et, @eid, @limitKey, @status, @locked, @ctx, @error, @now, @finished)",
                     new
                     {
-                        wf = wf.Id, ver = wf.VersionNo, ev = evt.Id, et = evt.EntityType, eid = evt.EntityId, status,
+                        wf = wf.Id, ver = wf.VersionNo, ev = evt.Id, et = evt.EntityType, eid = evt.EntityId, limitKey, status,
                         locked = status == ExecutionStatuses.Running ? now.Add(Lease) : (DateTime?)null,
                         ctx = JsonSerializer.Serialize(state, Json), error, now, finished = status == ExecutionStatuses.Cancelled ? now : (DateTime?)null
                     }, tx, cancellationToken: ct));
@@ -163,9 +167,9 @@ OUTPUT INSERTED.Id", new { batchSize, now, lease = now.Add(Lease) }, cancellatio
         await _loader.LoadAsync(conn, entityType, entityId, null, ct); // 404 when the entity does not exist
         var evt = new DomainEventEnvelope(0, wf.TriggerEvent, entityType, entityId, null, null, null, $"test-run:{workflowId}", 0, _clock.UtcNow);
         var execId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO wf.WorkflowExecutions (WorkflowId, VersionNo, DomainEventId, EntityType, EntityId, Status, LockedUntil, IsTestRun, ContextJson)
-OUTPUT INSERTED.Id VALUES (@wf, @ver, NULL, @entityType, @entityId, 'RUNNING', @locked, 1, @ctx)",
-            new { wf = wf.Id, ver = wf.VersionNo, entityType, entityId, locked = _clock.UtcNow.Add(Lease), ctx = JsonSerializer.Serialize(new ExecutionState { Event = evt }, Json) },
+INSERT INTO wf.WorkflowExecutions (WorkflowId, VersionNo, DomainEventId, EntityType, EntityId, RateLimitKey, Status, LockedUntil, IsTestRun, ContextJson)
+OUTPUT INSERTED.Id VALUES (@wf, @ver, NULL, @entityType, @entityId, @limitKey, 'RUNNING', @locked, 1, @ctx)",
+            new { wf = wf.Id, ver = wf.VersionNo, entityType, entityId, limitKey = WorkflowRunLimitKey.For(entityType, entityId, null), locked = _clock.UtcNow.Add(Lease), ctx = JsonSerializer.Serialize(new ExecutionState { Event = evt }, Json) },
             cancellationToken: ct));
         await RunAsync(conn, execId, ct, definitionOverride: wf.DefinitionJson);
         return execId;
