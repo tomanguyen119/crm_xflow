@@ -4,9 +4,10 @@ import { AlertTriangle, Ban, CheckCircle2, Coins, Pause, Pencil, Play, Plus, Sen
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import type { TFunction } from 'i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { parseTrackingWarning, pct } from '@/lib/campaigns';
+import { linkClicks, parseTrackingWarning, pct, type TrackingWarning } from '@/lib/campaigns';
 import { CampaignChannels, CampaignStatuses, RecipientStatuses } from '@/lib/codes';
 import { formatDateTime, formatMoney, formatNumber, fromDateTimeInput } from '@/lib/format';
 import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
@@ -72,6 +73,18 @@ function ReasonList({ items }: { items: ReasonCount[] }) {
   return <div className="flex flex-wrap gap-1">{items.map((x) => <Badge key={x.reason} tone="warning">{label('skipReason', x.reason)}: {formatNumber(x.count)}</Badge>)}</div>;
 }
 
+function trackingWarningText(p: TrackingWarning, t: TFunction): string {
+  switch (p.kind) {
+    case 'undefinedLink': return t('marketing.warnUndefinedLink', { key: p.key, placeholder: `{{link.${p.key}}}` });
+    case 'unusedLink': return t('marketing.warnUnusedLink', { key: p.key, placeholder: `{{link.${p.key}}}` });
+    case 'noPixel': return t('marketing.warnNoPixel', { placeholder: '<img src="{{openPixelUrl}}">' });
+    case 'untrackableHref': return t('marketing.warnUntrackableHref', { href: p.href });
+    case 'untrackedLinks': return t('marketing.warnUntrackedLinks', { count: p.count });
+    case 'smsUrl': return t('marketing.warnSmsUrl', { placeholder: '{{link.<key>}}' });
+    default: return p.text;
+  }
+}
+
 function TrackingWarnings({ warnings }: { warnings: string[] }) {
   const { t } = useTranslation();
   if (!warnings.length) return null;
@@ -80,11 +93,7 @@ function TrackingWarnings({ warnings }: { warnings: string[] }) {
       <div className="mb-1 flex items-center gap-2 font-semibold text-amber-900"><AlertTriangle className="h-5 w-5" />{t('marketing.trackingWarnings')}</div>
       <ul className="list-disc space-y-0.5 pl-6 text-sm text-amber-900">
         {warnings.map((w, i) => {
-          const p = parseTrackingWarning(w);
-          const text = p.kind === 'raw' ? p.text : p.kind === 'undefinedLink' ? t('marketing.warnUndefinedLink', { key: p.key, placeholder: `{{link.${p.key}}}` })
-            : p.kind === 'unusedLink' ? t('marketing.warnUnusedLink', { key: p.key, placeholder: `{{link.${p.key}}}` })
-              : t('marketing.warnNoPixel', { placeholder: '<img src="{{openPixelUrl}}">' });
-          return <li key={i}>{text}</li>;
+          return <li key={i}>{trackingWarningText(parseTrackingWarning(w), t)}</li>;
         })}
       </ul>
     </div>
@@ -258,13 +267,42 @@ function StatsTab({ id, live }: { id: number; live: boolean }) {
         )}
         <Card title={t('marketing.byLink')} bodyClassName="p-0">
           <DataTable rows={s.links} rowKey={(l) => l.key} columns={[
-            { key: 'key', header: t('marketing.linkKey'), render: (l) => <span className="font-mono text-xs">{l.key}</span> },
+            { key: 'key', header: t('marketing.linkKey'), render: (l) => (l.isAuto
+              ? <span data-testid="link-auto"><Badge tone="info">{t('marketing.autoBadge')}</Badge></span>
+              : <span className="font-mono text-xs">{l.key}</span>) },
             { key: 'url', header: t('marketing.url'), render: (l) => <span className="break-all text-xs">{l.url}</span> },
             { key: 'uniqueClicks', header: t('marketing.uniqueClicks'), align: 'right', render: (l) => formatNumber(l.uniqueClicks) },
             { key: 'totalClicks', header: t('marketing.totalClicks'), align: 'right', render: (l) => formatNumber(l.totalClicks) },
           ]} />
         </Card>
       </div>
+    </div>
+  );
+}
+
+/** Links registered by automatic tracking, with clicks from the stats when the campaign has any. */
+function AutoLinks({ campaign }: { campaign: Campaign }) {
+  const { t } = useTranslation();
+  const links = campaign.autoLinks ?? [];
+  const stats = useQuery({
+    queryKey: ['marketing', 'campaigns', campaign.id, 'stats'], queryFn: () => api.get<CampaignStats>(`marketing/campaigns/${campaign.id}/stats`),
+    enabled: links.length > 0,
+  });
+  return (
+    <div className="mt-4" data-testid="auto-links">
+      <h3 className="mb-0.5 flex items-center gap-2 text-sm font-semibold">{t('marketing.autoLinks')}<Badge tone="info">{t('marketing.autoBadge')}</Badge></h3>
+      <p className="mb-1 text-xs text-slate-500">{t('marketing.autoLinksHint')}</p>
+      {links.length === 0 ? <p className="text-sm text-slate-500">{t('marketing.noAutoLinks')}</p> : (
+        <>
+          {stats.error && <ErrorState error={stats.error} onRetry={() => void stats.refetch()} />}
+          <DataTable rows={links} rowKey={(l) => l.key} columns={[
+            { key: 'url', header: t('marketing.url'), render: (l) => <span className="break-all text-xs">{l.url}</span> },
+            { key: 'targetUrl', header: t('marketing.targetUrl'), render: (l) => <span className="break-all text-xs text-slate-500">{l.targetUrl && l.targetUrl !== l.url ? l.targetUrl : '—'}</span> },
+            { key: 'uniqueClicks', header: t('marketing.uniqueClicks'), align: 'right', render: (l) => (stats.isLoading ? '…' : formatNumber(linkClicks(stats.data, l.key)?.uniqueClicks ?? 0)) },
+            { key: 'totalClicks', header: t('marketing.totalClicks'), align: 'right', render: (l) => (stats.isLoading ? '…' : formatNumber(linkClicks(stats.data, l.key)?.totalClicks ?? 0)) },
+          ]} />
+        </>
+      )}
     </div>
   );
 }
@@ -357,6 +395,7 @@ export function CampaignDetailPage() {
                 { label: t('marketing.segment'), value: c.segment ? <a className="text-brand-700 hover:underline" href={`/marketing/segments/${c.segment.id}`} onClick={(e) => { e.preventDefault(); navigate(`/marketing/segments/${c.segment!.id}`); }}>{c.segment.name}</a> : '—' },
                 { label: t('marketing.language'), value: c.language },
                 { label: t('marketing.throttle'), value: formatNumber(c.throttlePerMinute) },
+                ...(c.channel === 'EMAIL' ? [{ label: t('marketing.autoTracking'), value: c.autoTracking ? t('common.enabled') : t('common.disabled') }] : []),
                 { label: t('marketing.budget'), value: c.budget != null ? formatMoney(c.budget, c.currency ?? 'VND') : '—' },
                 { label: t('marketing.actualCost'), value: c.actualCost != null ? formatMoney(c.actualCost, c.currency ?? 'VND') : '—' },
                 { label: t('marketing.owner'), value: c.ownerName },
@@ -381,6 +420,7 @@ export function CampaignDetailPage() {
                   ]} />
                 </div>
               )}
+              {c.channel === 'EMAIL' && (c.autoTracking || (c.autoLinks ?? []).length > 0) && <AutoLinks campaign={c} />}
             </Card>
             <Card title={t('marketing.audience')}>
               {!c.audience.builtAt ? <EmptyState message={t('marketing.notBuilt')} /> : (

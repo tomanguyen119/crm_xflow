@@ -27,7 +27,8 @@ export interface SegmentPreview { count: number; sample: AudienceRow[]; channel?
 export interface TagCount { tag: string; entityType: string; count: number }
 
 export interface CampaignVariant { key: string; subject: string; splitPercent: number }
-export interface CampaignLink { id?: number; key: string; url: string; targetUrl?: string; appendUtm: boolean }
+/** A tracked link; `isAuto` = registered automatically from an href of the e-mail (key "auto:…"), not defined by the marketer. */
+export interface CampaignLink { id?: number; key: string; url: string; targetUrl?: string; appendUtm: boolean; isAuto?: boolean }
 export interface CampaignListItem {
   id: number; code: string; name: string; channel: string; status: string; templateId: number; templateName: string; segmentId?: number | null;
   segmentName?: string | null; scheduledAt?: string | null; startedAt?: string | null; completedAt?: string | null; audienceCount: number; sentCount: number;
@@ -41,6 +42,9 @@ export interface Campaign {
   template: { id: number; code: string; name: string; channel: string; purpose: string; language: string; subject?: string | null; isUsable: boolean };
   segment?: { id: number; name: string; entityType: string; lastCount?: number | null } | null;
   variants: CampaignVariant[]; links: CampaignLink[];
+  /** EMAIL: rewrite the e-mail's links to tracked links and inject the open pixel. */
+  autoTracking: boolean;
+  autoLinks: CampaignLink[];
   audience: { count: number; builtAt?: string | null; matched?: number | null; excluded: ReasonCount[]; byStatus: { queued: number; sent: number; skipped: number; failed: number } };
   approval: { required: boolean; threshold: number; approvedBy?: number | null; approvedByName?: string | null; approvedAt?: string | null; note?: string | null };
   allowedActions: string[]; trackingWarnings: string[];
@@ -57,5 +61,5 @@ export interface CampaignStats {
   unsubscribes: number; unsubscribeRate: number | null; leadsCreated: number; leadsConverted: number; returningLeads: number; conversionRate: number | null;
   budget?: number | null; actualCost?: number | null; messageCost: number; totalCost: number; currency?: string | null; costPerLead: number | null; budgetUsedPercent: number | null;
   variants: { key: string; subject: string; splitPercent: number; audience: number; sent: number; uniqueOpens: number; uniqueClicks: number }[];
-  links: { key: string; url: string; totalClicks: number; uniqueClicks: number }[];
+  links: { key: string; url: string; isAuto: boolean; totalClicks: number; uniqueClicks: number }[];
 }

@@ -1,11 +1,17 @@
-import type { AgentAction, ConversationMessage, RecordRef, ToolCall } from '@/types/ai';
+import type { AgentAction, AgentPolicy, AiBudget, ConversationMessage, RecordRef, ToolCall, TurnResult } from '@/types/ai';
 
 export const AGENT_TYPES = ['SALES', 'MARKETING', 'PROJECT', 'SUPPORT', 'MANAGEMENT'] as const;
 export const AI_ACTION_TYPES = ['CREATE_TASK', 'CREATE_ACTIVITY', 'UPDATE_LEAD_STATUS', 'ASSIGN_OWNER', 'QUOTATION_NOTES', 'SEND_MESSAGE'] as const;
 export const AI_ACTION_STATUSES = ['PROPOSED', 'CONFIRMED', 'EXECUTED', 'FAILED', 'REJECTED'] as const;
 export const AI_OUTCOMES = ['COMPLETED', 'REFUSED', 'MAX_ITERATIONS', 'BUDGET_EXCEEDED', 'MAX_TOKENS', 'ERROR'] as const;
 /** Business error codes of the AI endpoints that get a dedicated message. */
-export const AI_ERROR_CODES = ['ai_token_budget_exceeded', 'ai_conversation_archived', 'ai_conversation_full', 'ai_not_configured', 'ai_provider_error'] as const;
+export const AI_ERROR_CODES = [
+  'ai_token_budget_exceeded', 'ai_org_token_budget_exceeded', 'ai_conversation_archived', 'ai_conversation_full', 'ai_not_configured', 'ai_provider_error',
+  'ai_stream_interrupted',
+] as const;
+/** Error codes shown as a hard stop (budget used up) rather than a warning. */
+export const AI_BUDGET_ERROR_CODES: readonly string[] = ['ai_token_budget_exceeded', 'ai_org_token_budget_exceeded'];
+export const GROUNDING_MODES = ['BLOCK', 'WARN'] as const;
 export const MAX_MESSAGE_LENGTH = 8000;
 
 /** Same pattern as the backend's AgentGrounding citation regex: `[TYPE#id]`. */
@@ -147,4 +153,68 @@ export function actionPreview(a: Pick<AgentAction, 'actionType' | 'payload'>): P
 export function budgetUsed(b: { usedToday: number; dailyBudget: number } | null | undefined): number {
   if (!b || b.dailyBudget <= 0) return 0;
   return Math.min(1, Math.max(0, b.usedToday / b.dailyBudget));
+}
+
+/** Fraction (0..1) of the organisation-wide daily token budget already used; 0 when there is no organisation cap. */
+export function orgBudgetUsed(b: Pick<AiBudget, 'orgUsed' | 'orgLimit'> | null | undefined): number {
+  if (!b || !(b.orgLimit > 0)) return 0;
+  return Math.min(1, Math.max(0, (b.orgUsed ?? 0) / b.orgLimit));
+}
+
+/** Which daily budget blocks sending: the caller's own ('user') first, then the organisation's ('org'); null when sending is allowed. */
+export function budgetBlock(b: AiBudget | null | undefined): 'user' | 'org' | null {
+  if (!b) return null;
+  if (b.remaining <= 0) return 'user';
+  if (b.orgLimit > 0 && (b.orgRemaining ?? b.orgLimit - (b.orgUsed ?? 0)) <= 0) return 'org';
+  return null;
+}
+
+/**
+ * Figures and citations of an answer that are not backed by tool data. Uses the live turn result when it belongs to this answer,
+ * otherwise what is stored on the message (citations are recomputed from the text, or from the withheld original for admins).
+ */
+export function answerGrounding(
+  m: Pick<ConversationMessage, 'text' | 'citations' | 'unverifiedNumbers' | 'unverifiedCitations' | 'withheld' | 'withheldText'>,
+  live?: TurnResult['answer'] | null,
+): { numbers: string[]; citations: string[] } {
+  if (live) return { numbers: live.unverifiedNumbers ?? [], citations: live.unverifiedCitations ?? [] };
+  const stored = m.unverifiedCitations ?? null;
+  const source = m.withheld ? m.withheldText : m.text;
+  const citations = stored && stored.length ? stored : unverifiedCitations(source, m.citations);
+  return { numbers: m.unverifiedNumbers ?? [], citations };
+}
+
+/** Client mirror of the AI settings ranges (the API stays authoritative). Values: [min, max]; for dailyTokenBudgetOrg 0 is also allowed. */
+export const POLICY_LIMITS = {
+  dailyTokenBudgetPerUser: [1000, 100_000_000],
+  dailyTokenBudgetOrg: [10_000, 1_000_000_000],
+  maxToolIterations: [1, 25],
+  maxTokensPerResponse: [256, 64_000],
+} as const satisfies Record<string, readonly [number, number]>;
+export type PolicyNumberField = keyof typeof POLICY_LIMITS;
+
+/** Field → i18n error (key + params) for an AI policy form; empty when valid. */
+export function validatePolicy(p: AgentPolicy): Partial<Record<PolicyNumberField | 'groundingMode', { key: string; params?: Record<string, unknown> }>> {
+  const out: Partial<Record<PolicyNumberField | 'groundingMode', { key: string; params?: Record<string, unknown> }>> = {};
+  for (const k of Object.keys(POLICY_LIMITS) as PolicyNumberField[]) {
+    const v = p[k];
+    const [min, max] = POLICY_LIMITS[k];
+    if (k === 'dailyTokenBudgetOrg' && v === 0) continue;
+    if (!Number.isInteger(v) || v < min || v > max) {
+      out[k] = k === 'dailyTokenBudgetOrg' ? { key: 'ai.orgBudgetRange', params: { min, max } } : { key: 'validation.range', params: { min, max } };
+    }
+  }
+  if (!(GROUNDING_MODES as readonly string[]).includes(p.groundingMode)) out.groundingMode = { key: 'validation.required' };
+  return out;
+}
+
+/** Problem+json field errors (`DailyTokenBudgetOrg`, `$.groundingMode`, …) keyed by camelCase field name. */
+export function fieldErrors(errors: Record<string, string[]> | undefined | null): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, msgs] of Object.entries(errors ?? {})) {
+    const name = k.replace(/^\$\./, '').split('.').pop() ?? k;
+    const key = name.charAt(0).toLowerCase() + name.slice(1);
+    out[key] = (out[key] ? `${out[key]} ` : '') + msgs.join(' ');
+  }
+  return out;
 }

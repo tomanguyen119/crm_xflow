@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { actionPreview, budgetUsed, citationLabel, groupTurns, parseAnswer, recordRoute, unverifiedCitations } from './ai';
-import type { AgentAction, ConversationMessage, ToolCall } from '@/types/ai';
+import {
+  actionPreview, answerGrounding, budgetBlock, budgetUsed, citationLabel, fieldErrors, groupTurns, orgBudgetUsed, parseAnswer, recordRoute, unverifiedCitations,
+  validatePolicy,
+} from './ai';
+import type { AgentAction, AgentPolicy, AiBudget, ConversationMessage, ToolCall } from '@/types/ai';
 
 const lead = { entityType: 'LEAD', id: 12, code: 'LD0000012', label: 'Công ty ABC' };
 
@@ -85,5 +88,64 @@ describe('budgetUsed', () => {
     expect(budgetUsed({ usedToday: 50, dailyBudget: 200 })).toBe(0.25);
     expect(budgetUsed({ usedToday: 500, dailyBudget: 200 })).toBe(1);
     expect(budgetUsed({ usedToday: 5, dailyBudget: 0 })).toBe(0);
+  });
+});
+
+describe('organisation budget', () => {
+  const b = (o: Partial<AiBudget>): AiBudget => ({ usedToday: 0, dailyBudget: 1000, remaining: 1000, maxToolIterations: 8, orgUsed: 0, orgLimit: 0, orgRemaining: null, ...o });
+  it('computes the used fraction only when there is an organisation cap', () => {
+    expect(orgBudgetUsed(b({ orgUsed: 250, orgLimit: 1000, orgRemaining: 750 }))).toBe(0.25);
+    expect(orgBudgetUsed(b({ orgUsed: 5000, orgLimit: 1000, orgRemaining: 0 }))).toBe(1);
+    expect(orgBudgetUsed(b({ orgUsed: 5000, orgLimit: 0 }))).toBe(0);
+    expect(orgBudgetUsed(null)).toBe(0);
+  });
+  it('blocks on the user budget first, then on the organisation budget', () => {
+    expect(budgetBlock(undefined)).toBeNull();
+    expect(budgetBlock(b({}))).toBeNull();
+    expect(budgetBlock(b({ remaining: 0, orgLimit: 100, orgRemaining: 0 }))).toBe('user');
+    expect(budgetBlock(b({ orgUsed: 100, orgLimit: 100, orgRemaining: 0 }))).toBe('org');
+    expect(budgetBlock(b({ orgUsed: 99, orgLimit: 100, orgRemaining: 1 }))).toBeNull();
+    // unlimited organisation: orgRemaining is null and never blocks
+    expect(budgetBlock(b({ orgUsed: 10_000_000, orgLimit: 0, orgRemaining: null }))).toBeNull();
+  });
+});
+
+describe('answerGrounding', () => {
+  const m = (o: Partial<ConversationMessage>) => ({ text: '', citations: [], unverifiedNumbers: [], ...o }) as ConversationMessage;
+  it('prefers the live turn result', () => {
+    expect(answerGrounding(m({ unverifiedNumbers: ['1'] }), { messageId: 1, text: '', outcome: 'COMPLETED', citations: [], unverifiedCitations: ['LEAD#9'], unverifiedNumbers: ['42'], withheld: true }))
+      .toEqual({ numbers: ['42'], citations: ['LEAD#9'] });
+  });
+  it('uses stored citations, else recomputes them from the answer (or the withheld original)', () => {
+    expect(answerGrounding(m({ text: 'x [LEAD#9] [LEAD#12]', citations: [lead], unverifiedNumbers: ['7'] }))).toEqual({ numbers: ['7'], citations: ['LEAD#9'] });
+    expect(answerGrounding(m({ text: 'notice', withheld: true, withheldText: 'orig [TICKET#3]', citations: [] }))).toEqual({ numbers: [], citations: ['TICKET#3'] });
+    expect(answerGrounding(m({ text: 'notice', withheld: true, withheldText: null, unverifiedCitations: ['CUSTOMER#4'] }))).toEqual({ numbers: [], citations: ['CUSTOMER#4'] });
+    expect(answerGrounding(m({ text: 'notice [LEAD#5]', withheld: true, withheldText: null }))).toEqual({ numbers: [], citations: [] });
+  });
+});
+
+describe('validatePolicy', () => {
+  const ok: AgentPolicy = { dailyTokenBudgetPerUser: 200_000, maxToolIterations: 8, maxTokensPerResponse: 4096, digestEnabled: true, dailyTokenBudgetOrg: 0, groundingMode: 'BLOCK' };
+  it('accepts valid values, including 0 = no organisation cap', () => {
+    expect(validatePolicy(ok)).toEqual({});
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: 10_000, groundingMode: 'WARN' })).toEqual({});
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: 1_000_000_000 })).toEqual({});
+  });
+  it('rejects out-of-range or non-integer values and an unknown grounding mode', () => {
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: 9_999 }).dailyTokenBudgetOrg).toEqual({ key: 'ai.orgBudgetRange', params: { min: 10_000, max: 1_000_000_000 } });
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: 1_000_000_001 }).dailyTokenBudgetOrg).toBeDefined();
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: -1 }).dailyTokenBudgetOrg).toBeDefined();
+    expect(validatePolicy({ ...ok, dailyTokenBudgetOrg: NaN }).dailyTokenBudgetOrg).toBeDefined();
+    expect(validatePolicy({ ...ok, maxToolIterations: 26 }).maxToolIterations).toEqual({ key: 'validation.range', params: { min: 1, max: 25 } });
+    expect(validatePolicy({ ...ok, dailyTokenBudgetPerUser: 1500.5 }).dailyTokenBudgetPerUser).toBeDefined();
+    expect(validatePolicy({ ...ok, groundingMode: 'OFF' as AgentPolicy['groundingMode'] }).groundingMode).toBeDefined();
+  });
+});
+
+describe('fieldErrors', () => {
+  it('maps problem+json field keys to camelCase form fields', () => {
+    expect(fieldErrors({ DailyTokenBudgetOrg: ['Too small'], '$.groundingMode': ['Invalid', 'Use BLOCK or WARN'], 'Policy.MaxToolIterations': ['x'] }))
+      .toEqual({ dailyTokenBudgetOrg: 'Too small', groundingMode: 'Invalid Use BLOCK or WARN', maxToolIterations: 'x' });
+    expect(fieldErrors(undefined)).toEqual({});
   });
 });

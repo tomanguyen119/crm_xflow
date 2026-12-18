@@ -9,7 +9,7 @@ import { useApiMutation } from '@/lib/hooks';
 import { tx } from '@/lib/i18n-helpers';
 import type { Campaign, CampaignLink, CampaignVariant, SegmentItem } from '@/types/marketing';
 import { Button } from '@/components/ui/Button';
-import { Checkbox, EnumSelect, Field, Input, Textarea } from '@/components/ui/form';
+import { Checkbox, EnumSelect, Field, Input, Textarea, Toggle } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { RemoteSelect } from '@/components/shared/RemoteSelect';
 import { UserSelect } from '@/components/shared/pickers';
@@ -17,7 +17,7 @@ import { UserSelect } from '@/components/shared/pickers';
 interface Template { id: number; code: string; name: string; channel: string; purpose: string; language: string; isActive: boolean }
 
 const blank = { name: '', code: '', objective: '', channel: 'EMAIL', templateId: null as number | null, language: 'vi', segmentId: null as number | null,
-  throttlePerMinute: '60', budget: '', actualCost: '', currency: 'VND', ownerUserId: null as number | null };
+  throttlePerMinute: '60', budget: '', actualCost: '', currency: 'VND', ownerUserId: null as number | null, autoTracking: true };
 
 /** Create or edit (DRAFT only) a marketing campaign. */
 export function CampaignFormDialog({ open, onClose, campaign }: { open: boolean; onClose: () => void; campaign?: Campaign | null }) {
@@ -35,7 +35,8 @@ export function CampaignFormDialog({ open, onClose, campaign }: { open: boolean;
     if (campaign) {
       setV({ name: campaign.name, code: campaign.code, objective: campaign.objective ?? '', channel: campaign.channel, templateId: campaign.templateId, language: campaign.language ?? 'vi',
         segmentId: campaign.segmentId ?? null, throttlePerMinute: String(campaign.throttlePerMinute ?? 60), budget: campaign.budget?.toString() ?? '',
-        actualCost: campaign.actualCost?.toString() ?? '', currency: campaign.currency ?? 'VND', ownerUserId: campaign.ownerUserId ?? null });
+        actualCost: campaign.actualCost?.toString() ?? '', currency: campaign.currency ?? 'VND', ownerUserId: campaign.ownerUserId ?? null,
+        autoTracking: campaign.autoTracking ?? true });
       setVariants(campaign.variants.map((x) => ({ ...x })));
       setLinks(campaign.links.map((l) => ({ key: l.key, url: l.url, appendUtm: l.appendUtm })));
     } else { setV(blank); setVariants([]); setLinks([]); }
@@ -58,7 +59,7 @@ export function CampaignFormDialog({ open, onClose, campaign }: { open: boolean;
     fn: () => {
       const body = { name: v.name.trim(), code: v.code.trim() || null, objective: v.objective || null, channel: v.channel, templateId: v.templateId, language: v.language,
         segmentId: v.segmentId, throttlePerMinute: throttle, budget: v.budget ? Number(v.budget) : null, actualCost: v.actualCost ? Number(v.actualCost) : null,
-        currency: v.currency, ownerUserId: v.ownerUserId,
+        currency: v.currency, ownerUserId: v.ownerUserId, autoTracking: v.channel === 'EMAIL' ? v.autoTracking : null,
         variants: v.channel === 'EMAIL' ? variants.map((x) => ({ key: x.key.trim().toUpperCase(), subject: x.subject.trim(), splitPercent: Number(x.splitPercent) })) : [],
         links: links.map((l) => ({ key: l.key.trim(), url: l.url.trim(), appendUtm: l.appendUtm })) };
       return campaign ? api.put(`marketing/campaigns/${campaign.id}`, { ...body, rowVersion: campaign.rowVersion }) : api.post<{ id: number }>('marketing/campaigns', body);
@@ -100,6 +101,14 @@ export function CampaignFormDialog({ open, onClose, campaign }: { open: boolean;
         <Field label={t('marketing.owner')}><UserSelect value={v.ownerUserId} onChange={(id) => setV({ ...v, ownerUserId: id })} /></Field>
         <Field label={t('marketing.objective')} className="md:col-span-3"><Textarea rows={2} value={v.objective} onChange={(e) => setV({ ...v, objective: e.target.value })} /></Field>
       </div>
+
+      {v.channel === 'EMAIL' && (
+        <section className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3" data-testid="auto-tracking">
+          <Toggle checked={v.autoTracking} onChange={(autoTracking) => setV({ ...v, autoTracking })} label={<span className="font-medium">{t('marketing.autoTracking')}</span>} />
+          <p className="mt-1 text-xs text-slate-600">{t('marketing.autoTrackingHint')}</p>
+          {se('autoTracking') && <p className="mt-1 text-xs text-red-600">{se('autoTracking')}</p>}
+        </section>
+      )}
 
       {v.channel === 'EMAIL' && (
         <section className="mt-5">

@@ -53,14 +53,31 @@ export function validateLinks(links: CampaignLink[]): { index: number; key: stri
 }
 
 /** Turns the backend's English tracking warnings into a localisable kind; unknown text is shown as-is. */
-export type TrackingWarning = { kind: 'undefinedLink' | 'unusedLink'; key: string } | { kind: 'noPixel' } | { kind: 'raw'; text: string };
+export type TrackingWarning =
+  | { kind: 'undefinedLink' | 'unusedLink'; key: string }
+  | { kind: 'noPixel' }
+  | { kind: 'untrackableHref'; href: string }
+  | { kind: 'untrackedLinks'; count: number }
+  | { kind: 'smsUrl' }
+  | { kind: 'raw'; text: string };
 export function parseTrackingWarning(w: string): TrackingWarning {
   let m = /^Template uses \{\{link\.([A-Za-z0-9_]+)\}\}/.exec(w);
   if (m) return { kind: 'undefinedLink', key: m[1] };
   m = /^Link '([A-Za-z0-9_]+)' is not used by the template/.exec(w);
   if (m) return { kind: 'unusedLink', key: m[1] };
+  m = /^Link '(.*)' is not an absolute http\(s\) URL/s.exec(w);
+  if (m) return { kind: 'untrackableHref', href: m[1] };
+  m = /^(\d+) link\(s\) of the template point directly to a URL/.exec(w);
+  if (m) return { kind: 'untrackedLinks', count: Number(m[1]) };
   if (/openPixelUrl/.test(w)) return { kind: 'noPixel' };
+  if (/^The SMS text contains a URL/.test(w)) return { kind: 'smsUrl' };
   return { kind: 'raw', text: w };
+}
+
+/** Clicks of a link from the stats (matched by key), or null while the stats are not loaded / the link has none recorded. */
+export function linkClicks(stats: { links: { key: string; totalClicks: number; uniqueClicks: number }[] } | null | undefined, key: string) {
+  const l = stats?.links.find((x) => x.key === key);
+  return l ? { totalClicks: l.totalClicks, uniqueClicks: l.uniqueClicks } : null;
 }
 
 /** Fraction (0.5) → "50%"; null → "—". */

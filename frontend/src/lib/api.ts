@@ -47,6 +47,8 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /** Return the raw Response (used for downloads). */
   raw?: boolean;
+  /** Accept header (default application/json). */
+  accept?: string;
 }
 
 export interface KeyValueStorage {
@@ -143,7 +145,7 @@ export function createApiClient(options: ApiClientOptions) {
   }
 
   async function send(method: string, path: string, opts: RequestOptions, isRetry: boolean): Promise<Response> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = { Accept: opts.accept ?? 'application/json' };
     const lang = options.getLanguage?.();
     if (lang) headers['Accept-Language'] = lang;
     let body: BodyInit | undefined;
@@ -173,6 +175,16 @@ export function createApiClient(options: ApiClientOptions) {
     return (ct.includes('json') ? JSON.parse(text) : text) as T;
   }
 
+  /**
+   * POSTs and returns the open response of a streaming endpoint (text/event-stream), with the same auth header, 401 refresh+retry
+   * and problem+json errors as every other request. Errors raised before the stream starts are thrown as ApiError.
+   */
+  async function stream(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
+    const res = await send('POST', path, { body, signal, accept: 'text/event-stream' }, false);
+    if (!res.ok) throw await parseError(res);
+    return res;
+  }
+
   async function download(path: string, fallbackName: string, query?: QueryParams) {
     const res = await request<Response>('GET', path, { raw: true, query });
     const blob = await res.blob();
@@ -195,6 +207,7 @@ export function createApiClient(options: ApiClientOptions) {
     put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>('PUT', path, { ...opts, body }),
     del: <T>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, opts),
     request,
+    stream,
     download,
     refresh,
     setTokens,

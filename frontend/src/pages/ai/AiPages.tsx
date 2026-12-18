@@ -2,19 +2,20 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Lightbulb, Play, Save } from 'lucide-react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { AGENT_TYPES, AI_ACTION_STATUSES, AI_ACTION_TYPES } from '@/lib/ai';
-import { formatDate, formatDateTime } from '@/lib/format';
+import { AGENT_TYPES, AI_ACTION_STATUSES, AI_ACTION_TYPES, fieldErrors, GROUNDING_MODES, POLICY_LIMITS, validatePolicy, type PolicyNumberField } from '@/lib/ai';
+import { formatDate, formatDateTime, formatNumber } from '@/lib/format';
+import { tx } from '@/lib/i18n-helpers';
 import { useApiMutation, useApiQuery, useListParams, usePaged } from '@/lib/hooks';
 import { P } from '@/lib/permissions';
-import type { AgentAction, AgentPolicy, AiSettings, Insight } from '@/types/ai';
+import type { AgentAction, AgentPolicy, AiSettings, GroundingMode, Insight } from '@/types/ai';
 import { ActionCard } from '@/components/ai/AiParts';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { Pagination } from '@/components/ui/DataTable';
 import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
-import { Checkbox, EnumSelect, Field, Input, Toggle } from '@/components/ui/form';
+import { Checkbox, EnumSelect, Field, Input, Select, Toggle } from '@/components/ui/form';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 
 // ------------------------------------------------------------------ proposed actions inbox
@@ -83,38 +84,61 @@ export function AiInsightsPage() {
 }
 
 // ------------------------------------------------------------------ settings
-const LIMITS: Record<'dailyTokenBudgetPerUser' | 'maxToolIterations' | 'maxTokensPerResponse', [number, number]> = {
-  dailyTokenBudgetPerUser: [1000, 100_000_000], maxToolIterations: [1, 25], maxTokensPerResponse: [256, 64_000],
-};
+const NUMBER_FIELDS: PolicyNumberField[] = ['dailyTokenBudgetPerUser', 'dailyTokenBudgetOrg', 'maxToolIterations', 'maxTokensPerResponse'];
 
 export function AiSettingsPage() {
   const { t } = useTranslation();
   const q = useApiQuery<AiSettings>(['ai', 'settings'], 'ai/settings');
   const [form, setForm] = useState<AgentPolicy | null>(null);
   const [touched, setTouched] = useState(false);
-  useEffect(() => { if (q.data) setForm(q.data.policy); }, [q.data]);
-  const save = useApiMutation({ fn: (p: AgentPolicy) => api.put<AgentPolicy>('ai/settings', p), invalidate: [['ai', 'settings'], ['ai', 'usage']] });
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  useEffect(() => { if (q.data) setForm({ ...q.data.policy, dailyTokenBudgetOrg: q.data.policy.dailyTokenBudgetOrg ?? 0, groundingMode: q.data.policy.groundingMode ?? 'BLOCK' }); }, [q.data]);
+  const save = useApiMutation({
+    fn: (p: AgentPolicy) => api.put<AgentPolicy>('ai/settings', p),
+    invalidate: [['ai', 'settings'], ['ai', 'usage']],
+    onSuccess: () => setServerErrors({}),
+    onError: (e) => { setServerErrors(e instanceof ApiError && e.status === 400 ? fieldErrors(e.errors) : {}); return false; },
+  });
   if (q.isLoading || (!form && !q.error)) return <LoadingState />;
   if (q.error || !form) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  const errs = Object.fromEntries((Object.keys(LIMITS) as (keyof typeof LIMITS)[]).map((k) => {
-    const v = form[k]; const [min, max] = LIMITS[k];
-    return [k, !Number.isInteger(v) || v < min || v > max ? t('validation.range', { min, max }) : undefined];
-  })) as Record<keyof typeof LIMITS, string | undefined>;
+  const errs = validatePolicy(form);
   const invalid = Object.values(errs).some(Boolean);
+  const errorOf = (k: PolicyNumberField | 'groundingMode') => {
+    const e = touched ? errs[k] : undefined;
+    return e ? tx(e.key, e.params) : serverErrors[k];
+  };
+  const update = (patch: Partial<AgentPolicy>) => {
+    setForm({ ...form, ...patch });
+    const keys = Object.keys(patch);
+    setServerErrors((cur) => Object.fromEntries(Object.entries(cur).filter(([k]) => !keys.includes(k))));
+  };
   const provider = q.data?.provider ?? {};
+  const [orgMin, orgMax] = POLICY_LIMITS.dailyTokenBudgetOrg;
   return (
     <div>
       <PageHeader title={t('ai.settingsTitle')} />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card title={t('ai.policy')}>
-          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!invalid) save.mutate(form); }}>
-            {(Object.keys(LIMITS) as (keyof typeof LIMITS)[]).map((k) => (
-              <Field key={k} label={t(`ai.${k}`)} required error={touched ? errs[k] : undefined} hint={`${LIMITS[k][0]} – ${LIMITS[k][1]}`}>
-                <Input type="number" min={LIMITS[k][0]} max={LIMITS[k][1]} value={Number.isNaN(form[k]) ? '' : form[k]} invalid={touched && !!errs[k]}
-                  onChange={(e) => setForm({ ...form, [k]: e.target.value === '' ? NaN : Number(e.target.value) })} />
-              </Field>
-            ))}
-            <Toggle checked={form.digestEnabled} onChange={(v) => setForm({ ...form, digestEnabled: v })} label={t('ai.digestEnabled')} />
+          <form className="space-y-3" noValidate onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!invalid) save.mutate(form); }}>
+            {NUMBER_FIELDS.map((k) => {
+              const [min, max] = POLICY_LIMITS[k];
+              const org = k === 'dailyTokenBudgetOrg';
+              return (
+                <Field key={k} label={t(`ai.${k}`)} required error={errorOf(k)}
+                  hint={org ? t('ai.dailyTokenBudgetOrgHint', { min: formatNumber(orgMin), max: formatNumber(orgMax) }) : `${formatNumber(min)} – ${formatNumber(max)}`}>
+                  <Input type="number" min={org ? 0 : min} max={max} value={Number.isNaN(form[k]) ? '' : form[k]} invalid={!!errorOf(k)} data-testid={`policy-${k}`}
+                    onChange={(e) => update({ [k]: e.target.value === '' ? NaN : Number(e.target.value) })} />
+                </Field>
+              );
+            })}
+            <Field label={t('ai.groundingMode')} required error={errorOf('groundingMode')} hint={tx(`ai.groundingModeHint.${form.groundingMode}`, { defaultValue: '' })}>
+              <Select value={form.groundingMode} invalid={!!errorOf('groundingMode')} data-testid="policy-groundingMode"
+                onChange={(e) => update({ groundingMode: e.target.value as GroundingMode })}>
+                {GROUNDING_MODES.map((m) => <option key={m} value={m}>{t(`ai.groundingModes.${m}`)}</option>)}
+              </Select>
+            </Field>
+            <Toggle checked={form.digestEnabled} onChange={(v) => update({ digestEnabled: v })} label={t('ai.digestEnabled')} />
+            {serverErrors.digestEnabled && <p className="text-xs text-red-600">{serverErrors.digestEnabled}</p>}
             <div className="pt-2"><Button type="submit" icon={<Save className="h-4 w-4" />} loading={save.isPending}>{t('common.save')}</Button></div>
           </form>
         </Card>

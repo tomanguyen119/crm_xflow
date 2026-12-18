@@ -64,7 +64,7 @@ Playwright is pinned to 1.63.0 to match the browsers installed in the dev contai
 ```
 frontend/src
   app/            App.tsx (staff routes + guards), routes-extra.tsx (lazy routes incl. portalRoutes), menu.ts (sidebar), guards.tsx
-  lib/            api.ts (HTTP client), auth.tsx, permissions.ts, codes.ts (enums), format.ts, quotation.ts (calculator mirror),
+  lib/            api.ts (HTTP client), sse.ts (event-stream parser), aiStream.ts (streamed AI turn), auth.tsx, permissions.ts, codes.ts (enums), format.ts, quotation.ts (calculator mirror),
                   workflow.ts (builder model + validator mirror), delivery.ts (Gantt layout, SLA clock), hooks.ts, errors.ts, zod.ts, toast.tsx
   i18n/           vi.ts (source dictionary), en.ts (typed to the same shape), i18next.d.ts (typed keys)
   types/          models.ts (CRM/sales), delivery.ts (projects/portal/support), auth.ts
@@ -87,6 +87,7 @@ scripts/          screenshot-login.mjs
   - If the refresh fails, tokens are cleared and the user is logged out.
 - Errors are RFC 7807 `ApiError {status, code, errors}`. Field errors are pushed into forms with `applyFieldErrors`.
 - `Accept-Language` follows the UI language.
+- `api.stream(path, body, signal)` POSTs with `Accept: text/event-stream` through the same path (bearer token, 401 refresh + one retry, problem+json → `ApiError`) and returns the open `Response`. `lib/sse.ts` parses the body (`SseParser`: chunks split anywhere, several events per chunk, CRLF/LF/CR, CRLF split across chunks, multi-line `data`, comments, BOM; `readSseStream` decodes UTF-8 split inside a character). EventSource is not used because it cannot POST or send the Authorization header.
 
 ### Lists and edits
 
@@ -206,24 +207,31 @@ The tickets list has filters, including SLA-risk-only and open-only.
 
 **Campaign detail (`/marketing/campaigns/:id`)**:
 - The create/edit dialog covers channel (EMAIL/SMS), template, segment, A/B subject variants (EMAIL only, 2 to 5, splits summing to 100), tracked links, throttle, budget and owner.
+- EMAIL campaigns have an `autoTracking` toggle (on by default; help text explains that links are rewritten to tracked links and an open pixel is added). It is sent as `autoTracking` (null for SMS, so the stored value is kept).
+- Overview shows whether automatic tracking is on and, separately from the marketer's `links`, the `autoLinks` (URL, UTM target, unique/total clicks matched by key from `GET …/stats`).
 - Action buttons follow the `allowedActions` the backend returns, combined with permissions: build audience (the result dialog shows exclusions by reason), approve (only with `campaigns.approve`), schedule (now or a +07:00 time sent as UTC), unschedule, pause, resume, cancel (a reason is required), update cost, and delete.
-- `trackingWarnings` are shown in a prominent banner. Known messages are localised and anything else is shown as-is.
+- `trackingWarnings` are shown in a prominent banner. Known messages are localised (undefined/unused link, no pixel, untrackable href, untracked links with auto-tracking off, SMS URL) and anything else is shown as-is.
 - An approval banner shows the threshold and who approved, and says when the campaign is still awaiting approval.
 - Tabs:
   - Overview.
   - Recipients: paged, with status and variant filters, and the skip reason for each recipient.
-  - Stats: KPI tiles, the funnel, skipped by reason, excluded from the audience, per-variant table and chart, and per-link clicks. Stats refresh every 15 seconds while the campaign is SENDING.
+  - Stats: KPI tiles, the funnel, skipped by reason, excluded from the audience, per-variant table and chart, and per-link clicks (automatically tracked links carry an "Auto" badge instead of their `auto:…` key). Stats refresh every 15 seconds while the campaign is SENDING.
 
 **AI Agent Center (`/ai`)**: the menu group is gated by `ai.use`. It is staff only, because customer accounts are redirected to `/portal` by the StaffOnly guard.
 - The agent picker shows only the agents returned by `GET ai/agents`, with their tools.
-- A usage meter reads `GET ai/usage`, and is updated from the `budget` returned by each turn.
+- A usage meter reads `GET ai/usage`, and is updated from the `budget` returned by each turn. When `orgLimit > 0` it also shows the organisation's usage (`orgUsed` / `orgLimit`, `orgRemaining`).
+- Sending is disabled when the caller's budget (`remaining <= 0`) or the organisation's (`orgLimit > 0` and `orgRemaining <= 0`) is used up, with a message naming which one (`lib/ai.ts` `budgetBlock`).
 - The conversation list shows active or archived conversations, and conversations can be archived and reopened.
-- Chat: a turn is synchronous, so the UI shows a pending bubble and a "thinking" state until the answer arrives. There is no streaming. The first message of a new conversation is sent as `POST ai/conversations {agentType, message}`.
+- Chat: a turn is streamed through `POST ai/conversations/{id}/messages/stream` (`lib/aiStream.ts` `streamTurn`). A new conversation is first created with `POST ai/conversations {agentType, title}` (title = the first 80 characters of the question), the page moves to `/ai/c/:id` (both chat routes share one component, so the running turn survives the route change) and the turn is streamed.
+  - Live progress: `status` events give the phase ("Đang suy nghĩ…", "Đang tra cứu: <tool label>", "Đang kiểm chứng số liệu…", "Đang yêu cầu AI sửa lại…"); `tool`/`tool_result` events build a running list of tool steps with record counts (`reduceProgress`). Tool labels are `ai.toolLabel.<tool>` (falls back to the tool name).
+  - `answer` carries the same TurnResult as `POST …/messages` and is handled like it (budget cache, history, actions). `error` events become an `ApiError` with their code, so they are shown like errors returned before the stream. A stream that ends without either is reported as `ai_stream_interrupted`.
+  - Stop aborts the request (AbortController); the question is put back in the input and the conversation is reloaded.
 - Answers:
   - `[TYPE#id]` citations become links (`lib/ai.ts` `parseAnswer` / `recordRoute`), but only when the backend verified them, meaning they appear in `citations`.
-  - Unverified citations and unverified numbers are flagged.
+  - Unverified citations and unverified numbers are flagged (WARN grounding mode, or answers that are not withheld).
+  - Withheld answers (`withheld: true`, BLOCK grounding mode) get a distinct amber bubble with the notice (the message text), the unsupported figures and citations, and — only when the API sends `withheldText` (admins with `ai.settings.manage`) — a collapsible "Original answer (admins only)".
   - REFUSED, MAX_ITERATIONS, BUDGET_EXCEEDED and MAX_TOKENS outcomes get a notice.
-  - API errors 422 `ai_token_budget_exceeded`, `ai_conversation_archived`, `ai_conversation_full`, `ai_not_configured`, `ai_provider_error`, and 409 (busy) are shown inline.
+  - API errors 422 `ai_token_budget_exceeded`, `ai_org_token_budget_exceeded`, `ai_conversation_archived`, `ai_conversation_full`, `ai_not_configured`, `ai_provider_error`, and 409 (busy) are shown inline.
 - Each turn has a collapsible tool-call trace: tool name, duration, error flag, result summary, arguments and records.
 - Proposed actions are shown inline under the answer of their turn, and also in the inbox.
   - Actions carry no turn id, so they are matched to a turn by time.
@@ -231,6 +239,7 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - Each action shows a preview of what it will do: current → proposed for a status, owner or quotation-notes change, and the message preview for SEND_MESSAGE.
 - Confirm and reject need `ai.actions.confirm`, and confirm also needs `canConfirm`; the missing `requiredPermissions` are listed. Errors 403, 404 and 409 get specific messages. The reject note is optional, as in the API.
 - "Run digest now" and the settings page require `ai.settings.manage`, because that is what the API checks.
+- Settings: per-user budget, organisation budget `dailyTokenBudgetOrg` (0 = no cap, else 10,000..1,000,000,000), tool iterations, response tokens, grounding mode `groundingMode` (BLOCK default / WARN, with help text per mode) and the digest toggle. Ranges are checked client-side (`validatePolicy`) and 400 field errors from the API are shown on their fields.
 
 **Customer portal (`/portal`)** provides:
 - A dashboard with pending approvals, open tickets, tickets waiting for the customer, contracts and amounts due.
@@ -266,6 +275,12 @@ The tickets list has filters, including SLA-risk-only and open-only.
 ### Tickets
 - `GET tickets/{id}` returns `{ticket, comments, history, changeRequests}`.
 
+### AI Agent Center
+- `POST ai/conversations {agentType, title}` without `message` creates the conversation without running a turn (`turn: null`); the turn then runs through `…/messages/stream`.
+- Stream events: `status` `{phase: thinking|tool|verifying|retrying, tool?}`, `tool_result` `{tool, isError, recordCount}`, `answer` (TurnResult), `error` `{code, title, status}`. A `tool_result` closes the oldest running step of the same tool. Unknown events are ignored.
+- Budgets carry `orgUsed`, `orgLimit` (0 = unlimited) and `orgRemaining` (null when unlimited). Messages and turn answers carry `withheld` and `withheldText` (null unless the caller has `ai.settings.manage`); stored messages may also carry `unverifiedCitations`, otherwise they are recomputed from the text (or from `withheldText`).
+- AI settings `policy` has `dailyTokenBudgetOrg` and `groundingMode`; PUT accepts the whole policy and returns 400 `errors` keyed by field name.
+
 ### Reports
 - `reports/{name}?format=json` returns `{columns[{key,title,type}], rows, totals}`. A bare array also works.
 
@@ -278,5 +293,9 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `delivery.test.ts`: Gantt layout, SLA states, the ticket transition table.
 - `segments.test.ts`: the segment rule editor logic (value editor by kind/op, field/op changes, entity filtering, validation against meta limits, normalisation).
 - `EntityPicker.test.tsx`: label resolution (selected, then given, then looked up, never a bare number while loading), custom lookup, debounced search (intermediate keystrokes do not hit the API), and keyboard selection.
-- `ai.test.ts`: citation parsing and linking (verified vs unverified, edge cases, routes), turn grouping, action previews, budget fraction.
-- `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing.
+- `ai.test.ts`: citation parsing and linking (verified vs unverified, edge cases, routes), turn grouping, action previews, budget fraction, organisation budget and send blocking, grounding of withheld answers, AI policy validation, field-error mapping.
+- `sse.test.ts`: the event-stream parser (chunks split mid-line at every size, several events per chunk, CRLF/CR and CRLF split across chunks, multi-line data, comments, events without data, BOM, UTF-8 split inside a character, early stop).
+- `aiStream.test.ts`: progress reducer; `streamTurn` against a fake fetch (endpoint, auth and Accept headers, answer, `error` event → ApiError, problem+json before the stream, 401 refresh + retry, interrupted stream, abort).
+- `AiParts.test.tsx`: withheld answer (original only for admins), live progress labels and steps, organisation usage meter.
+- `AiChatPage.test.tsx`: new conversation + streamed progress across the route change + answer, organisation budget error event, Stop, withheld history and send disabled by the organisation budget.
+- `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing (including the auto-tracking warnings), link clicks by key.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { evenSplit, nextVariantKey, parseTrackingWarning, pct, validateLinks, validateVariants } from './campaigns';
+import { evenSplit, linkClicks, nextVariantKey, parseTrackingWarning, pct, validateLinks, validateVariants } from './campaigns';
 
 describe('campaign form rules', () => {
   it('splits evenly to exactly 100', () => {
@@ -31,5 +31,23 @@ describe('campaign form rules', () => {
   it('formats rates', () => {
     expect(pct(0.125)).toBe('12,5%');
     expect(pct(null)).toBe('—');
+  });
+});
+
+describe('auto-tracking warnings and link clicks', () => {
+  it('recognises the automatic tracking warnings of CampaignService.TrackingWarnings', () => {
+    expect(parseTrackingWarning("Link '/pricing' is not an absolute http(s) URL – clicks on it cannot be tracked.")).toEqual({ kind: 'untrackableHref', href: '/pricing' });
+    expect(parseTrackingWarning("Link 'it's' is not an absolute http(s) URL – clicks on it cannot be tracked.")).toEqual({ kind: 'untrackableHref', href: "it's" });
+    expect(parseTrackingWarning('3 link(s) of the template point directly to a URL and automatic tracking is off – clicks on them are not tracked.')).toEqual({ kind: 'untrackedLinks', count: 3 });
+    expect(parseTrackingWarning('Template has no <img src="{{openPixelUrl}}"> and automatic tracking is off – opens cannot be tracked.').kind).toBe('noPixel');
+    expect(parseTrackingWarning('The SMS text contains a URL that is not a campaign link – use {{link.<key>}} to track clicks on it.').kind).toBe('smsUrl');
+    // the unused-link warning still wins for a plain key
+    expect(parseTrackingWarning("Link 'promo' is not used by the template (add {{link.promo}} to track clicks on it).").kind).toBe('unusedLink');
+  });
+  it('finds the clicks of a link by key', () => {
+    const stats = { links: [{ key: 'auto:abc', url: 'https://x.vn', isAuto: true, totalClicks: 5, uniqueClicks: 3 }] };
+    expect(linkClicks(stats, 'auto:abc')).toEqual({ totalClicks: 5, uniqueClicks: 3 });
+    expect(linkClicks(stats, 'cta')).toBeNull();
+    expect(linkClicks(undefined, 'auto:abc')).toBeNull();
   });
 });

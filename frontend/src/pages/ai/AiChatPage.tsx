@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
-import { Archive, ArchiveRestore, Bot, ChevronDown, ChevronRight, MessageSquarePlus, Send, User } from 'lucide-react';
+import { Archive, ArchiveRestore, Bot, ChevronDown, ChevronRight, MessageSquarePlus, Send, Square, User } from 'lucide-react';
 import clsx from 'clsx';
 import { api, ApiError } from '@/lib/api';
-import { groupTurns, MAX_MESSAGE_LENGTH, unverifiedCitations, type Turn } from '@/lib/ai';
+import { AI_BUDGET_ERROR_CODES, answerGrounding, budgetBlock, groupTurns, MAX_MESSAGE_LENGTH, type Turn } from '@/lib/ai';
+import { initialProgress, streamTurn, type TurnProgress } from '@/lib/aiStream';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { useApiMutation, useApiQuery, usePaged } from '@/lib/hooks';
 import { enumLabel, tx } from '@/lib/i18n-helpers';
 import type { AgentInfo, AiBudget, Conversation, ConversationDetail, StartConversationResult, TurnResult } from '@/types/ai';
-import { ActionCard, aiErrorMessage, AnswerText, GroundingWarnings, OutcomeNotice, ToolTrace, UsageMeter } from '@/components/ai/AiParts';
+import { ActionCard, aiErrorMessage, AnswerText, GroundingWarnings, OutcomeNotice, ToolTrace, TurnProgressView, UsageMeter, WithheldAnswer } from '@/components/ai/AiParts';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Textarea, Toggle } from '@/components/ui/form';
@@ -72,7 +73,9 @@ function TurnView({ turn, last }: { turn: Turn; last: TurnResult | null }) {
   const { t } = useTranslation();
   const a = turn.answer;
   const fromLast = last && last.turnId === turn.turnId ? last : null;
-  const unverified = fromLast ? fromLast.answer.unverifiedCitations : a ? unverifiedCitations(a.text, a.citations) : [];
+  const grounding = a ? answerGrounding(a, fromLast?.answer) : { numbers: [], citations: [] };
+  const withheld = !!(a?.withheld || fromLast?.answer.withheld);
+  const withheldText = a?.withheldText ?? fromLast?.answer.withheldText ?? null;
   return (
     <div className="space-y-3" data-testid="ai-turn">
       {turn.prompt && (
@@ -84,10 +87,16 @@ function TurnView({ turn, last }: { turn: Turn; last: TurnResult | null }) {
       {a && (
         <div className="flex gap-2">
           <Bot className="mt-1 h-6 w-6 shrink-0 rounded-full bg-brand-100 p-1 text-brand-700" />
-          <div className="min-w-0 max-w-[85%] rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-4 py-3 shadow-sm">
-            <AnswerText text={a.text} citations={a.citations} />
+          <div className={clsx('min-w-0 max-w-[85%] rounded-2xl rounded-tl-sm border px-4 py-3 shadow-sm', withheld ? 'border-2 border-amber-400 bg-amber-50' : 'border-slate-200 bg-white')}>
+            {withheld ? (
+              <WithheldAnswer notice={a.text} numbers={grounding.numbers} citations={grounding.citations} original={withheldText} originalCitations={a.citations} />
+            ) : (
+              <>
+                <AnswerText text={a.text} citations={a.citations} />
+                <GroundingWarnings numbers={grounding.numbers} citations={grounding.citations} />
+              </>
+            )}
             <OutcomeNotice outcome={a.outcome} refusalCategory={a.refusalCategory} />
-            <GroundingWarnings numbers={a.unverifiedNumbers} citations={unverified} />
             <ToolTrace calls={turn.toolCalls} />
             {turn.actions.length > 0 && (
               <div className="mt-3 space-y-2">
@@ -118,61 +127,84 @@ export function AiChatPage() {
   const detail = useApiQuery<ConversationDetail>(detailKey(id ?? 0), id ? `ai/conversations/${id}` : null, undefined, !!id);
   const [agentType, setAgentType] = useState('');
   const [text, setText] = useState('');
-  const [pending, setPending] = useState<string | null>(null);
+  /** The turn being streamed: its conversation (null until a new one is created), the prompt and the live progress. */
+  const [run, setRun] = useState<{ conversationId: number | null; prompt: string; progress: TurnProgress } | null>(null);
   const [chatError, setChatError] = useState<{ message: string; code?: string } | null>(null);
+  const [stopped, setStopped] = useState(false);
   const [last, setLast] = useState<TurnResult | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
   const available = useMemo(() => agents.data ?? [], [agents.data]);
   useEffect(() => { if (!agentType && available.length) setAgentType(available[0].agentType); }, [available, agentType]);
-  useEffect(() => { setChatError(null); setLast((l) => (l && l.conversationId === id ? l : null)); }, [id]);
+  useEffect(() => { setChatError(null); setStopped(false); setLast((l) => (l && l.conversationId === id ? l : null)); }, [id]);
 
   const conv = detail.data?.conversation;
   const turns = useMemo(() => (detail.data ? groupTurns(detail.data.messages, detail.data.toolCalls, detail.data.actions) : []), [detail.data]);
-  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [turns.length, pending]);
+  const running = !!run;
+  const showRun = run && (run.conversationId === null ? !id : run.conversationId === id) ? run : null;
+  // the prompt of the running turn may already be stored (and refetched): show it once, in the live bubble
+  const visibleTurns = showRun ? turns.filter((x) => x.answer || x.prompt?.text !== showRun.prompt) : turns;
+  useEffect(() => { bottom.current?.scrollIntoView({ block: 'end' }); }, [turns.length, showRun?.progress.steps.length, showRun?.progress.phase]);
 
-  const send = useApiMutation({
-    fn: async (message: string): Promise<TurnResult | null> => {
-      if (id) return api.post<TurnResult>(`ai/conversations/${id}/messages`, { message });
-      const r = await api.post<StartConversationResult>('ai/conversations', { agentType, message });
-      void qc.invalidateQueries({ queryKey: ['ai/conversations'] });
-      navigate(`/ai/c/${r.conversation.id}`);
-      return r.turn ?? null;
-    },
-    success: false,
-    onSuccess: (r) => {
-      setPending(null);
-      setLast(r);
-      if (r?.budget) qc.setQueryData(USAGE_KEY, r.budget);
-      void qc.invalidateQueries({ queryKey: ['ai', 'conversation'] });
-      void qc.invalidateQueries({ queryKey: ['ai/conversations'] });
-      void qc.invalidateQueries({ queryKey: ['ai/actions'] });
-    },
-    onError: (err) => {
-      setText((cur) => cur || pending || '');
-      setPending(null);
-      setChatError({ message: aiErrorMessage(err), code: err instanceof ApiError ? err.code : undefined });
+  const invalidateAfterTurn = useCallback(async (conversationId: number | null) => {
+    void qc.invalidateQueries({ queryKey: ['ai/conversations'] });
+    void qc.invalidateQueries({ queryKey: ['ai/actions'] });
+    if (conversationId) await qc.invalidateQueries({ queryKey: detailKey(conversationId) });
+  }, [qc]);
+
+  /** Streams a turn: creates the conversation first when needed, shows live progress, then refreshes history, budget and actions. */
+  const runTurn = async (message: string) => {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setRun({ conversationId: id ?? null, prompt: message, progress: initialProgress });
+    let conversationId = id ?? null;
+    try {
+      if (!conversationId) {
+        const created = await api.post<StartConversationResult>('ai/conversations', { agentType, title: message.slice(0, 80) }, { signal: ctrl.signal });
+        conversationId = created.conversation.id;
+        const cid = conversationId;
+        setRun((r) => (r ? { ...r, conversationId: cid } : r));
+        void qc.invalidateQueries({ queryKey: ['ai/conversations'] });
+        navigate(`/ai/c/${cid}`);
+      }
+      const result = await streamTurn(api, conversationId, message, {
+        signal: ctrl.signal,
+        onProgress: (progress) => setRun((r) => (r ? { ...r, progress } : r)),
+      });
+      setLast(result);
+      if (result.budget) qc.setQueryData(USAGE_KEY, result.budget);
+      await invalidateAfterTurn(conversationId);
+    } catch (err) {
+      setText((cur) => cur || message);
+      if (ctrl.signal.aborted) setStopped(true);
+      else setChatError({ message: aiErrorMessage(err), code: err instanceof ApiError ? err.code : undefined });
       void qc.invalidateQueries({ queryKey: USAGE_KEY });
-      void qc.invalidateQueries({ queryKey: ['ai', 'conversation'] });
-      return true;
-    },
-  });
+      await invalidateAfterTurn(conversationId);
+    } finally {
+      abortRef.current = null;
+      setRun(null);
+    }
+  };
+  const stop = () => abortRef.current?.abort();
+
   const setStatus = useApiMutation({
     fn: (status: 'ACTIVE' | 'ARCHIVED') => api.post<Conversation>(`ai/conversations/${id}/status`, { status }),
     success: false, invalidate: [['ai/conversations'], ['ai', 'conversation']],
   });
 
   const archived = conv?.status === 'ARCHIVED';
-  const budgetOut = usage.data ? usage.data.remaining <= 0 : false;
+  const blocked = budgetBlock(usage.data);
+  const blockedMessage = blocked === 'org' ? t('ai.errors.ai_org_token_budget_exceeded') : blocked === 'user' ? t('ai.errors.ai_token_budget_exceeded') : undefined;
   const tooLong = text.length > MAX_MESSAGE_LENGTH;
-  const canSend = !!text.trim() && !tooLong && !send.isPending && !archived && (!!id || !!agentType);
+  const canSend = !!text.trim() && !tooLong && !running && !blocked && !archived && (!!id || !!agentType);
   const submit = () => {
     if (!canSend) return;
     const m = text.trim();
     setChatError(null);
-    setPending(m);
+    setStopped(false);
     setText('');
-    send.mutate(m);
+    void runTurn(m);
   };
 
   if (agents.isLoading) return <LoadingState />;
@@ -211,16 +243,22 @@ export function AiChatPage() {
           )}
           {id && detail.isLoading && <LoadingState />}
           {id && detail.error && <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />}
-          {turns.map((turn) => <TurnView key={turn.turnId} turn={turn} last={last} />)}
-          {pending && (
+          {visibleTurns.map((turn) => <TurnView key={turn.turnId} turn={turn} last={last} />)}
+          {showRun && (
             <div className="space-y-3" data-testid="ai-pending">
-              <div className="flex justify-end"><div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-brand-600/80 px-4 py-2 text-sm text-white">{pending}</div></div>
-              <div className="flex items-center gap-2 text-sm text-slate-500"><Spinner className="h-4 w-4" />{t('ai.thinking')}</div>
+              <div className="flex justify-end"><div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-tr-sm bg-brand-600/80 px-4 py-2 text-sm text-white">{showRun.prompt}</div></div>
+              <div className="flex gap-2">
+                <Bot className="mt-1 h-6 w-6 shrink-0 rounded-full bg-brand-100 p-1 text-brand-700" />
+                <div className="min-w-0 max-w-[85%] rounded-2xl rounded-tl-sm border border-dashed border-slate-300 bg-white px-4 py-3">
+                  <TurnProgressView progress={showRun.progress} />
+                </div>
+              </div>
             </div>
           )}
+          {stopped && !running && <div role="status" data-testid="ai-stopped" className="rounded-md border border-slate-300 bg-white p-3 text-sm text-slate-700">{t('ai.stopped')}</div>}
           {chatError && (
             <div role="alert" data-testid="ai-error" className={clsx('rounded-md border p-3 text-sm',
-              chatError.code === 'ai_token_budget_exceeded' ? 'border-red-300 bg-red-50 font-medium text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900')}>
+              chatError.code && AI_BUDGET_ERROR_CODES.includes(chatError.code) ? 'border-red-300 bg-red-50 font-medium text-red-800' : 'border-amber-300 bg-amber-50 text-amber-900')}>
               {chatError.message}
             </div>
           )}
@@ -231,17 +269,21 @@ export function AiChatPage() {
           {archived ? <p className="text-sm text-slate-500">{t('ai.archivedNotice')}</p> : (
             <form className="flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); submit(); }}>
               <div className="flex-1">
-                <Textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('ai.placeholder')} disabled={send.isPending || (!id && !available.length)}
+                <Textarea rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={t('ai.placeholder')} disabled={running || (!id && !available.length)}
                   invalid={tooLong} aria-label={t('ai.placeholder')}
                   onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } }} />
                 <div className={clsx('mt-0.5 text-right text-[11px]', tooLong ? 'text-red-600' : 'text-slate-400')}>
                   {tooLong ? t('ai.tooLong', { max: formatNumber(MAX_MESSAGE_LENGTH) }) : `${formatNumber(text.length)} / ${formatNumber(MAX_MESSAGE_LENGTH)}`}
                 </div>
               </div>
-              <Button type="submit" icon={<Send className="h-4 w-4" />} loading={send.isPending} disabled={!canSend || budgetOut} title={budgetOut ? t('ai.errors.ai_token_budget_exceeded') : undefined}>{t('ai.send')}</Button>
+              {running ? (
+                <Button type="button" variant="danger" icon={<Square className="h-4 w-4" />} onClick={stop} data-testid="ai-stop">{t('ai.stop')}</Button>
+              ) : (
+                <Button type="submit" icon={<Send className="h-4 w-4" />} disabled={!canSend} title={blockedMessage}>{t('ai.send')}</Button>
+              )}
             </form>
           )}
-          {budgetOut && !archived && <p className="mt-1 text-xs font-medium text-red-600">{t('ai.errors.ai_token_budget_exceeded')}</p>}
+          {blockedMessage && !archived && <p className="mt-1 text-xs font-medium text-red-600" data-testid="ai-budget-blocked">{blockedMessage}</p>}
         </footer>
       </section>
     </div>

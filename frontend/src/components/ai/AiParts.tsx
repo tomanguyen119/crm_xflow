@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Ban, Check, ChevronDown, ChevronRight, CircleAlert, ExternalLink, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Ban, Check, CheckCircle2, ChevronDown, ChevronRight, CircleAlert, ExternalLink, ShieldAlert, Wrench, X, XCircle } from 'lucide-react';
 import clsx from 'clsx';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
-import { actionPreview, AI_ERROR_CODES, budgetUsed, citationLabel, parseAnswer, recordRoute, type PreviewRow } from '@/lib/ai';
+import { actionPreview, AI_ERROR_CODES, budgetUsed, citationLabel, orgBudgetUsed, parseAnswer, recordRoute, type PreviewRow } from '@/lib/ai';
+import type { TurnProgress } from '@/lib/aiStream';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime, formatNumber } from '@/lib/format';
 import { useApiMutation } from '@/lib/hooks';
@@ -16,6 +17,7 @@ import type { AgentAction, AiBudget, RecordRef, ToolCall } from '@/types/ai';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { PromptDialog } from '@/components/ui/Modal';
+import { Spinner } from '@/components/ui/states';
 
 /** Localised message for an AI endpoint error (business codes, 409 busy), falling back to the generic mapping. */
 export function aiErrorMessage(err: unknown): string {
@@ -90,6 +92,66 @@ export function GroundingWarnings({ numbers, citations }: { numbers: string[]; c
   );
 }
 
+/**
+ * Answer withheld by the BLOCK grounding mode: the notice (the message's display text), the figures / citations the data did not
+ * support and, for admins with AI settings permission only (the API sends `withheldText` to them alone), the original answer.
+ */
+export function WithheldAnswer({ notice, numbers, citations, original, originalCitations }: {
+  notice: string | null | undefined; numbers: string[]; citations: string[]; original?: string | null; originalCitations: RecordRef[];
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <div role="alert" data-testid="ai-withheld" className="space-y-2 text-sm text-amber-950">
+      <div className="flex items-center gap-2 font-semibold"><ShieldAlert className="h-4 w-4 shrink-0 text-amber-700" />{t('ai.withheldTitle')}</div>
+      {notice && <p className="whitespace-pre-wrap break-words">{notice}</p>}
+      {(numbers.length > 0 || citations.length > 0) && (
+        <ul className="space-y-1 rounded-md bg-amber-100/70 p-2 text-xs" data-testid="ai-withheld-list">
+          {numbers.length > 0 && <li className="flex gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0" />{t('ai.withheldNumbers', { list: numbers.join(', ') })}</li>}
+          {citations.length > 0 && <li className="flex gap-1.5"><AlertTriangle className="h-3.5 w-3.5 shrink-0" />{t('ai.withheldCitations', { list: citations.join(', ') })}</li>}
+        </ul>
+      )}
+      {original != null && (
+        <div className="text-xs">
+          <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="inline-flex items-center gap-1 font-medium text-amber-800 hover:text-amber-950">
+            {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}{t('ai.originalAnswer')}
+          </button>
+          {open && <div className="mt-1 rounded-md border border-dashed border-amber-300 bg-white p-2" data-testid="ai-withheld-original"><AnswerText text={original} citations={originalCitations} /></div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Localised label of an agent tool (falls back to the tool name). */
+export function toolLabel(tool: string): string {
+  return tx(`ai.toolLabel.${tool}`, { defaultValue: tool });
+}
+
+/** Live progress of a running turn (from the event stream): current phase and the tool steps with their record counts. */
+export function TurnProgressView({ progress }: { progress: TurnProgress }) {
+  const { t } = useTranslation();
+  const phase = progress.phase === 'tool' && progress.tool ? t('ai.progress.tool', { tool: toolLabel(progress.tool) }) : tx(`ai.progress.${progress.phase}`);
+  return (
+    <div className="space-y-1.5 text-sm text-slate-600" data-testid="ai-progress" aria-live="polite">
+      <div className="flex items-center gap-2"><Spinner className="h-4 w-4" /><span data-testid="ai-phase">{phase}</span></div>
+      {progress.steps.length > 0 && (
+        <ol className="ml-2 space-y-0.5 border-l-2 border-slate-200 pl-3 text-xs" data-testid="ai-steps">
+          {progress.steps.map((s, i) => (
+            <li key={i} className="flex items-center gap-1.5">
+              {s.state === 'running' ? <Spinner className="h-3 w-3" /> : s.state === 'error' ? <XCircle className="h-3.5 w-3.5 text-red-500" /> : <CheckCircle2 className="h-3.5 w-3.5 text-accent-600" />}
+              <span className="text-slate-700">{toolLabel(s.tool)}</span>
+              <span className={clsx(s.state === 'error' ? 'text-red-600' : 'text-slate-400')}>
+                {s.state === 'running' ? t('ai.stepRunning') : s.state === 'error' ? t('ai.toolError') : s.recordCount != null ? t('ai.stepRecords', { count: s.recordCount, formatted: formatNumber(s.recordCount) }) : ''}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 /** Collapsible list of the tool calls of a turn. */
 export function ToolTrace({ calls }: { calls: ToolCall[] }) {
   const { t } = useTranslation();
@@ -145,7 +207,24 @@ export function UsageMeter({ budget }: { budget: AiBudget | undefined }) {
       </div>
       <div>{t('ai.usedOf', { used: formatNumber(budget.usedToday), budget: formatNumber(budget.dailyBudget) })}</div>
       <div className={clsx(budget.remaining <= 0 && 'font-semibold text-red-600')}>{t('ai.remaining', { count: Math.max(0, budget.remaining), formatted: formatNumber(Math.max(0, budget.remaining)) })}</div>
+      {budget.orgLimit > 0 && <OrgUsage budget={budget} />}
       <div className="text-slate-400">{t('ai.maxIterations', { count: budget.maxToolIterations })}</div>
+    </div>
+  );
+}
+
+function OrgUsage({ budget }: { budget: AiBudget }) {
+  const { t } = useTranslation();
+  const used = orgBudgetUsed(budget);
+  const left = Math.max(0, budget.orgRemaining ?? budget.orgLimit - budget.orgUsed);
+  return (
+    <div className="space-y-1 border-t border-slate-100 pt-2" data-testid="ai-usage-org">
+      <div className="font-medium text-slate-700">{t('ai.usageOrg')}</div>
+      <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+        <div className={clsx('h-full', used >= 0.9 ? 'bg-red-500' : used >= 0.7 ? 'bg-amber-500' : 'bg-brand-500')} style={{ width: `${used * 100}%` }} />
+      </div>
+      <div>{t('ai.orgUsedOf', { used: formatNumber(budget.orgUsed), budget: formatNumber(budget.orgLimit) })}</div>
+      <div className={clsx(left <= 0 && 'font-semibold text-red-600')}>{t('ai.orgRemaining', { formatted: formatNumber(left) })}</div>
     </div>
   );
 }
