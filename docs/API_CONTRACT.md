@@ -107,6 +107,10 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
 | GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
 | POST | /api/v1/projects/{id}/data-submissions/{sid}/review | `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote }` |
+| GET/POST | /api/v1/projects/{id}/documents | project documents (projects.view + project access). GET `?phaseId&docType&unclassified`; POST multipart `file, docType, phaseId?, title?, previousFileId?` (projects.manage) |
+| PUT | /api/v1/projects/{id}/documents/{fileId} | `{ docType, phaseId?, title? }` classify all versions (projects.manage or PM) |
+| POST | /api/v1/projects/{id}/documents/{fileId}/share | `{ shared }` (projects.manage or PM); only CLEAN files → else 422 `document_not_clean`; 422 `document_unclassified`, `document_customer_upload` |
+| GET | /api/v1/projects/{id}/documents/{fileId}/versions | version history |
 | GET | /api/v1/projects/staff-suggestions?skillCode&minLevel | ranked staff with reason |
 | GET/POST | /api/v1/projects/checklist-templates | `projects.templates.manage` for POST |
 
@@ -117,6 +121,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
 | GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
 | GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404 |
+| GET | /api/v1/portal/projects/{id}/documents | portal.access — shared, CLEAN, classified documents of the customer's own project (latest shared version each); other company → 404; download via /api/v1/files/{id}/download |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
 | POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |

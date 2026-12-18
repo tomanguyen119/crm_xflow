@@ -20,11 +20,11 @@ import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
 import { ErrorState, LoadingState } from '@/components/ui/states';
-import { FilesPanel } from '@/components/shared/FilesPanel';
 import { GanttChart } from '@/components/delivery/GanttChart';
 import { CommentsPanel } from '@/components/delivery/CommentsPanel';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
+import { ProjectDocumentsPanel } from '@/components/delivery/ProjectDocumentsPanel';
 import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
@@ -108,7 +108,7 @@ export default function ProjectDetailPage() {
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
         { key: 'comments', label: t('projects.tabComments') },
-        { key: 'files', label: t('files.title') },
+        { key: 'files', label: t('projectDocuments.tab') },
       ]} />
       <div className="mt-4">
         {tab === 'overview' && (
@@ -204,7 +204,7 @@ export default function ProjectDetailPage() {
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="staff" projectId={id} tasks={tasks} canManage={manage} invalidate={inv} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`projects/${id}`} canUpload={updateTasks} canReview={updateTasks} /></Card>}
         {tab === 'comments' && <Card><CommentsPanel comments={comments.data} allowInternal posting={postComment.isPending} taskTitle={taskTitle} onPost={(c) => postComment.mutateAsync(c)} /></Card>}
-        {tab === 'files' && <FilesPanel entityType="PROJECT" entityId={id} canUpload={updateTasks} />}
+        {tab === 'files' && <ProjectDocumentsPanel projectId={id} phases={phases} projectManagerId={p.projectManagerId} />}
       </div>
       <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />
       <StatusDialog open={statusOpen} onClose={() => setStatusOpen(false)} projectId={id} current={p.status} />
