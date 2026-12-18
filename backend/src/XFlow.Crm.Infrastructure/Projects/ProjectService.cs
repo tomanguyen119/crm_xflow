@@ -89,6 +89,7 @@ public sealed class ProjectService : IProjectHolidayNotifier
         if (q.ProjectManagerId is not null) { where.Add("p.ProjectManagerId = @pm"); p.Add("pm", q.ProjectManagerId); }
         if (q.ProductLine is not null) { where.Add("p.ProductLine = @line"); p.Add("line", q.ProductLine); }
         if (q.DelayedOnly == true) where.Add($"EXISTS (SELECT 1 FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday})");
+        if (!string.IsNullOrWhiteSpace(q.Bucket)) where.Add(DeliveryFilters.ProjectBucketSql(q.Bucket.Trim().ToUpperInvariant()));   // dashboard drill-down
         p.Add("offset", pr.Offset); p.Add("take", pr.SafePageSize);
         var w = string.Join(" AND ", where);
         await using var c = await _db.OpenAsync(ct);

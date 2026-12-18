@@ -42,6 +42,7 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Mọi truy vấn khoá theo `CustomerId` của người dùng — dữ liệu công ty khác trả 404.
 - Không bao giờ trả: bình luận nội bộ, ghi chú nội bộ của task, task không hiển thị cho khách, thành viên OBSERVER, lịch sử ticket chi tiết.
 - Dashboard: dự án, phê duyệt đang chờ, ticket đang mở / đang chờ khách, hợp đồng (hạn bảo hành/bảo trì), công nợ còn lại.
+- Tiến độ từng dự án (`GET /portal/dashboard/projects`, `PortalProjectOverviewService`): giai đoạn hiện tại (giai đoạn đầu tiên theo thứ tự còn việc mở), số việc đang làm (IN_PROGRESS/IN_REVIEW) / đã xong / chờ khách / quá hạn — chỉ đếm việc hiển thị cho khách, không đếm việc tổng hợp (có việc con hiển thị). Mốc nghiệm thu sắp tới: phê duyệt UAT/ACCEPTANCE/HANDOVER đang chờ (trước) và task mốc (`IsMilestone`) hiển thị cho khách chưa xong (theo hạn); tối đa 20. Mỗi số liệu mở vào dự án. Bảng công việc trên cổng có cột "Người phụ trách" (chỉ tên hiển thị).
 - Gửi dữ liệu: upload `POST /api/v1/files` (entityType `PROJECT`, quét virus bởi FileService; tệp INFECTED bị từ chối) → `POST /portal/projects/{id}/data-submissions`. Khách không xoá được tệp.
 - Khách chỉ được đăng ký làm "dữ liệu gửi" những tệp do người dùng của chính công ty mình upload vào dự án đó qua cổng; mọi `fileId` khác (tệp nội bộ của nhân viên, kể cả tệp đã chia sẻ) trả 404 để không lộ sự tồn tại, và cờ `IsCustomerVisible` của tệp không bao giờ bị thay đổi.
 - `CUSTOMER_ADMIN` có `portal.approve` (nghiệm thu); `CUSTOMER_USER` chỉ xem/bình luận/gửi dữ liệu/ticket.
@@ -83,6 +84,13 @@ Các sự kiện project.\*, ticket.\* và change_request.created có thể dùn
 
 Chỉ số không có dữ liệu trả `null`, không trả 0 giả.
 
+Tham số `section=projects|support` chỉ tính phần được yêu cầu (thiếu quyền của phần đó → 403; giá trị khác → 400) và thêm:
+- `projects` (giao diện **Dashboard dự án**, `/dashboard/projects`, quyền `projects.view`): đang triển khai (KICKOFF…GO_LIVE), trễ hạn (chưa COMPLETED/WARRANTY/CANCELLED và quá ngày kết thúc dự kiến hoặc có việc quá hạn), tiến độ trung bình của dự án đang triển khai, hoàn thành đúng hạn (`ActualEndDate ≤ PlannedEndDate`) / tổng hoàn thành, tỷ lệ nghiệm thu đạt (APPROVED / (APPROVED+REJECTED) của phê duyệt UAT/ACCEPTANCE/HANDOVER), nghiệm thu đang chờ, dự án theo trạng thái / dòng sản phẩm, khối lượng việc mở theo người (việc lá, dự án chưa đóng).
+- `support` (giao diện **Dashboard hỗ trợ**, `/dashboard/support`, quyền `tickets.view`): ticket mới / đang xử lý / quá hạn SLA (đã vi phạm hoặc quá hạn khi đồng hồ đang chạy), thời gian phản hồi đầu tiên và xử lý trung bình 30 ngày, CSAT 90 ngày (kèm số đánh giá), ticket mở theo dòng sản phẩm / loại / độ ưu tiên; `scopeAssigneeUserId` khi người xem chỉ thấy ticket được giao.
+- Phạm vi: dự án theo `ProjectService.StaffAccessFilter` (ALL hoặc PM/thành viên); ticket theo ALL hoặc người được giao.
+- Drill-down: mỗi số liệu mở danh sách đã lọc. Định nghĩa dùng chung trong `Projects/DeliveryFilters.cs` với bộ lọc danh sách: `GET /projects?bucket=ACTIVE|LATE|COMPLETED_ON_TIME`, `GET /tickets?statusGroup=PROCESSING|SLA_OVERDUE&productLine=` (giá trị lạ → 400). Trang danh sách đọc bộ lọc ban đầu từ query string.
+- Dashboard điều hành có thêm nhóm `delivery { projectsInProgress, lateProjects, openTickets }` (cùng định nghĩa/phạm vi; trường null khi thiếu quyền, cả nhóm null khi không có quyền dự án lẫn ticket).
+
 ## 8. Kiểm thử
 `tests/XFlow.Crm.Tests/Delivery/DeliveryTests.cs` (integration, SQL Server thật) và `Core/CoreLogicTests.cs` (CPM, lịch làm việc, SLA). Các kịch bản đã kiểm thử:
 - tạo dự án idempotent; hợp đồng chưa ký không tạo dự án;
@@ -92,3 +100,4 @@ Chỉ số không có dữ liệu trả `null`, không trả 0 giả.
 - quyền tệp đính kèm dự án/ticket/liên hệ (`Security/FileAccessTests`);
 - vòng đời ticket; SLA breach phát đúng một lần; quy tắc CR miễn phí/tính phí;
 - hiển thị knowledge base; dashboard theo phạm vi dữ liệu.
+- `DeliveryDashboardsTests`: tiến độ/mốc nghiệm thu trên cổng (cô lập khách hàng, việc ẩn không tính), KPI dashboard dự án/hỗ trợ khớp đúng danh sách drill-down, phạm vi PM/SUPPORT, quyền theo section, nhóm delivery của dashboard điều hành.

@@ -19,6 +19,7 @@ const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 /** One component for both chat routes, so the turn being streamed survives the switch from /ai to /ai/c/:id after the conversation is created. */
 const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
+const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
   { path: '/integration/applications', perm: P.IntegrationManage, element: page(() => import('@/pages/integration/ApplicationsPage')) },
@@ -56,6 +57,8 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/system/audit-logs', perm: P.AuditView, element: page(() => import('@/pages/system/AuditLogsPage')) },
   { path: '/profile', element: page(() => import('@/pages/system/ProfilePage')) },
   // Delivery: projects & support
+  { path: '/dashboard/projects', perm: P.ProjectsView, element: named(deliveryDash, 'ProjectDashboardPage') },
+  { path: '/dashboard/support', perm: P.TicketsView, element: named(deliveryDash, 'SupportDashboardPage') },
   { path: '/projects', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectsPage')) },
   { path: '/projects/:id', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectDetailPage')) },
   { path: '/tickets', perm: P.TicketsView, element: named(support, 'TicketsPage') },

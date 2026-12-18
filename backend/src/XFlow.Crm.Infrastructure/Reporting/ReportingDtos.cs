@@ -10,11 +10,13 @@ public sealed class RevenueKpis { public int SignedContracts { get; set; } publi
 public sealed class ReceivableKpis { public decimal Outstanding { get; set; } public decimal Overdue { get; set; } public int OverdueInstallments { get; set; } }
 public sealed class CountAmount { public int Count { get; set; } public decimal Amount { get; set; } }
 public sealed class TaskKpis { public int Open { get; set; } public int Overdue { get; set; } }
+/// <summary>Delivery figures on the executive dashboard; a field is null when the caller lacks projects.view / tickets.view.</summary>
+public sealed class DeliveryKpis { public int? ProjectsInProgress { get; set; } public int? LateProjects { get; set; } public int? OpenTickets { get; set; } }
 
 public sealed record ExecutiveDashboard(
     PeriodDto Period, LeadKpis Leads, CustomerKpis Customers, OpportunityKpis Opportunities, RevenueKpis Revenue,
     ReceivableKpis? Receivables, CountAmount QuotationsAwaitingResponse, CountAmount ContractsAwaitingSignature, TaskKpis Tasks,
-    int MaintenanceExpiringIn90Days);
+    int MaintenanceExpiringIn90Days, DeliveryKpis? Delivery = null);
 
 public sealed class OwnerRevenueRow
 {

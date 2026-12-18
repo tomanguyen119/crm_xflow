@@ -29,6 +29,8 @@ export const menu: MenuGroup[] = [
       { key: 'exec', label: 'executiveDashboard', to: '/', icon: LayoutDashboard, perm: P.DashboardView },
       { key: 'salesDash', label: 'salesDashboard', to: '/dashboard/sales', icon: TrendingUp, perm: P.DashboardView },
       { key: 'mktDash', label: 'marketingDashboard', to: '/dashboard/marketing', icon: Gauge, perm: P.DashboardView },
+      { key: 'projectDash', label: 'projectDashboard', to: '/dashboard/projects', icon: FolderKanban, perm: P.ProjectsView },
+      { key: 'supportDash', label: 'supportDashboard', to: '/dashboard/support', icon: LifeBuoy, perm: P.TicketsView },
     ],
   },
   {
