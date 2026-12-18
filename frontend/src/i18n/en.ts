@@ -228,7 +228,7 @@ const en: Dict<typeof vi> = {
     eventType: 'Event type', attempts: 'Attempts', responseStatus: 'HTTP', retry: 'Retry', retried: 'Queued for retry', eventId: 'Event ID',
     duplicateLead: 'Duplicate lead', entity: 'Entity', confirmRotate: 'I understand, rotate the key', savedSecrets: 'I have stored these values',
   },
-  automation: {
+  automation: { resumeAt: 'Resume at', context: 'Execution context',
     workflows: 'Workflows', workflow: 'Workflow', create: 'New workflow', triggerEvent: 'Trigger event', version: 'Version', system: 'System',
     maxRuns: 'Max runs per entity per day', activate: 'Activate', pause: 'Pause', testRun: 'Test run', testEntityType: 'Entity type',
     testEntityId: 'Entity ID', testStarted: 'Test run started', activated: 'Workflow activated', paused: 'Workflow paused',

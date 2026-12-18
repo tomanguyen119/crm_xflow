@@ -224,7 +224,7 @@ const vi = {
     eventType: 'Loại sự kiện', attempts: 'Số lần thử', responseStatus: 'HTTP', retry: 'Gửi lại', retried: 'Đã đưa vào hàng đợi gửi lại', eventId: 'Event ID',
     duplicateLead: 'Lead trùng', entity: 'Đối tượng', confirmRotate: 'Tôi đã hiểu, tạo key mới', savedSecrets: 'Tôi đã lưu các giá trị này',
   },
-  automation: {
+  automation: { resumeAt: 'Tiếp tục lúc', context: 'Ngữ cảnh thực thi',
     workflows: 'Quy trình tự động', workflow: 'Quy trình', create: 'Tạo quy trình', triggerEvent: 'Sự kiện kích hoạt', version: 'Phiên bản', system: 'Hệ thống',
     maxRuns: 'Số lần chạy tối đa / đối tượng / ngày', activate: 'Kích hoạt', pause: 'Tạm dừng', testRun: 'Chạy thử', testEntityType: 'Loại đối tượng',
     testEntityId: 'ID đối tượng', testStarted: 'Đã bắt đầu chạy thử', activated: 'Đã kích hoạt quy trình', paused: 'Đã tạm dừng quy trình',
