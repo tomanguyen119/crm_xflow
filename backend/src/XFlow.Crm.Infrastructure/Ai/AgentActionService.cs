@@ -150,7 +150,7 @@ INSERT INTO ai.AgentActions (ConversationId, ToolCallId, AgentType, ActionType, 
 OUTPUT INSERTED.Id VALUES (@ConversationId, @ToolCallId, @AgentType, @ActionType, @EntityType, @EntityId, @EntityCode, @Title, @Reason, @PayloadJson, @me, @me)",
             new
             {
-                ctx.ConversationId, ctx.ToolCallId, ctx.AgentType, d.ActionType, d.EntityType, d.EntityId, d.EntityCode,
+                ctx.ConversationId, ToolCallId = ctx.ToolCallId > 0 ? ctx.ToolCallId : (long?)null, ctx.AgentType, d.ActionType, d.EntityType, d.EntityId, d.EntityCode, // ToolCallId 0: proposed by a workflow, not a tool call
                 Title = Trim(d.Title, 300)!, Reason = Trim(d.Reason, 1000), PayloadJson = JsonDefaults.Serialize(d.Payload), me = _user.UserId
             }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "ai.action.proposed", AiEvents.EntityType, id, null,

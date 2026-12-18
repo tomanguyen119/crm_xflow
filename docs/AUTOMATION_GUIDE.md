@@ -55,6 +55,12 @@ Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` 
 | `update_field` | field, value | chỉ cho phép: `lead.status` (NEW, CONTACTED, NURTURING, QUALIFIED, UNQUALIFIED), `lead.priority`, `customer.status`. Không sửa giai đoạn cơ hội, số tiền, hợp đồng. |
 | `webhook` | url (https), method (POST/PUT), timeoutSeconds, maxAttempts | ký HMAC; lỗi 5xx/408/429/timeout thử lại sau 2, 4, 8… phút |
 | `ai_generate` | prompt, system, outputKey, maxTokens | kết quả ở `vars.<outputKey>`; cần cấu hình AI |
+| `create_quotation` | title, opportunity (mặc định `opportunity.id`), validDays (30), vatPercent (10), unit ("Gói"), notes, skipIfOpenQuotation (true) | báo giá **nháp** từ cơ hội: 1 dòng sản phẩm của cơ hội (giá theo bảng giá) hoặc dòng "Khác" theo giá trị dự kiến; bỏ qua cơ hội WON/LOST hoặc đã có báo giá đang mở. Xem mục 12. |
+| `create_contract` | quotation (mặc định `quotation.id`), title, startInDays, warrantyMonths, maintenanceMonths, installments ("50,50") | hợp đồng **nháp** chỉ từ báo giá ACCEPTED; báo giá đã có hợp đồng → bỏ qua |
+| `create_project_task` | title, description, project (mặc định `project.id` / `ticket.projectId`), assignee / assigneeUserId, dueInDays, priority, isCustomerVisible | công việc trong dự án triển khai |
+| `create_ticket` | title, description, ticketType, priority, customer (mặc định `customer.id`), project, contract | ticket hỗ trợ; không dùng được với trigger `ticket.created` |
+| `create_reminder` | user / userId, title, body, link, delayMinutes/Hours/Days **hoặc** relativeTo (đường dẫn ngày) + offsetDays + atTime (HH:mm giờ VN) | thông báo trong hệ thống gửi đúng giờ hẹn (loại `AUTOMATION_REMINDER`); hủy lượt chạy thì hủy nhắc chưa gửi |
+| `run_ai_agent` | agentType (SALES/MARKETING/PROJECT/SUPPORT/MANAGEMENT), prompt, outputKey, proposeTask, taskAssignee, taskDueInDays | chạy AI Agent, câu trả lời ghi vào nhật ký và `vars.<outputKey>`; tùy chọn tạo **đề xuất** công việc chờ người xác nhận |
 | `end` | | kết thúc |
 
 ## 5. Chạy thử (test-run)
@@ -112,3 +118,31 @@ Cả ba có EntityType `CONTRACT` (EntityId = hợp đồng). `contract.maintena
 - Tự tiêu thụ sự kiện: đăng ký `services.AddScoped<IDomainEventHandler, MyHandler>()`; handler phải idempotent, chạy với actor `AUTOMATION`.
 - Gửi tin trực tiếp từ worker của bạn: `IMessageService.SendAsync(new OutboundMessage(...DedupeKey: "..."))` — không gọi provider trực tiếp.
 - Test: dùng `Workers:Enabled=false` và gọi `IEventDispatcher.DispatchPendingAsync()`, `IWorkflowEngine.ResumeDueAsync(now)`, `IScheduledScanner.RunAsync(now)` trong scope `ActorScope.Create(sp, ActorScope.Automation)`.
+
+## 12. Hành động tạo dữ liệu, AI Agent, lịch chạy, chạy lại và phiên bản
+**Quyền khi chạy.** Các node `create_quotation`, `create_contract`, `create_project_task`, `create_ticket`, `run_ai_agent` chạy **với quyền
+và phạm vi dữ liệu của người đã kích hoạt (duyệt) workflow**, qua đúng service của module (cùng kiểm tra nghiệp vụ, audit, sự kiện như khi
+người đó thao tác trên màn hình). Người duyệt phải có quyền tương ứng: `quotations.create`, `contracts.create`, `projects.manage`,
+`tickets.manage`, `ai.use`. Thiếu quyền, tài khoản bị khóa hoặc workflow chưa có người duyệt → bước lỗi (FAILED) kèm lý do; sửa xong có thể chạy lại.
+Bản ghi được tạo ghi vào bảng kết quả của lượt chạy (màn hình chi tiết lượt chạy, mục "Dữ liệu được tạo"); bước đã tạo dữ liệu không bao giờ tạo lại.
+
+**AI Agent.** Mỗi lần chạy là một hội thoại AI của người duyệt (tính vào ngân sách AI; vượt ngân sách → bước lỗi). Agent chỉ đề xuất,
+không tự thực hiện thao tác quan trọng: đề xuất (kể cả `proposeTask`) nằm ở màn hình "Đề xuất hành động" chờ người có quyền xác nhận.
+
+**Trigger theo lịch.**
+- `customer.inactive` — *Khách hàng không tương tác N ngày* (thiết lập `inactiveDays`). Lần tương tác gần nhất = mới nhất của ngày tạo khách,
+  hoạt động, cơ hội, liên hệ, ticket. Chỉ khách ACTIVE/PROSPECT. Mỗi khách kích hoạt **một lần cho mỗi chu kỳ N ngày** (N, 2N, …) kể từ lần tương tác
+  cuối; có tương tác mới thì đếm lại. Workflow chỉ nhận sự kiện có đúng N của mình. Dữ liệu: `event.payload.daysInactive`, `lastInteractionAt`.
+- `schedule.fired` — *Theo lịch định kỳ*: hằng ngày / hằng tuần (thứ) / hằng tháng (ngày; tháng ngắn chạy ngày cuối) lúc HH:mm **giờ Việt Nam**.
+  Mỗi mốc chạy đúng một lần, chỉ cho chính workflow đó; không chạy bù các mốc trước khi kích hoạt. Dữ liệu: `event.payload.scheduledFor`.
+  Màn hình thiết kế hiển thị lần chạy tiếp theo.
+Hai trigger được bộ quét định kỳ phát (`Automation:ScanIntervalMinutes`), nên giờ chạy thực tế trễ tối đa một chu kỳ quét.
+
+**Chạy lại lượt lỗi** (quyền `automation.manage`): nút "Chạy lại" ở chi tiết lượt chạy, hoặc chọn nhiều lượt lỗi ở danh sách → "Chạy lại N lượt"
+(tối đa 100, xếp hàng cho worker). Lượt mới chạy theo **phiên bản hiện hành**, liên kết với lượt gốc, ghi audit `RERUN` (kèm lý do).
+Không chạy lại được: lượt chạy thử, lượt không lỗi, lượt đang được chạy lại, lượt đã chạy lại thành công, workflow đã xóa.
+Nhật ký thực thi lọc được theo khoảng ngày, nguồn chạy (sự kiện / chạy thử / chạy lại), sự kiện kích hoạt và tìm theo nội dung lỗi.
+
+**Phiên bản.** Mỗi lần phát hành (lưu khi đang ACTIVE hoặc kích hoạt) tạo một phiên bản **bất biến** (CSDL chặn sửa/xóa). Mục "Lịch sử phiên bản"
+ở màn hình thiết kế: xem người lưu/phát hành, so sánh hai phiên bản cạnh nhau (JSON), **Khôi phục** (quyền `automation.approve`) = phát hành bản
+sao của phiên bản cũ thành phiên bản mới và kích hoạt với người khôi phục là người duyệt (nội dung cũ được kiểm tra lại theo quy tắc hiện tại).

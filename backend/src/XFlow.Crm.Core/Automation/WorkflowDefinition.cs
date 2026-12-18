@@ -45,7 +45,8 @@ public static class NodeTypes
         CreateTask = "create_task", AssignOwner = "assign_owner", Notify = "notify", UpdateField = "update_field", Webhook = "webhook",
         AiGenerate = "ai_generate", End = "end";
 
-    public static readonly string[] All = { Condition, Delay, SendEmail, SendZalo, SendSms, CreateTask, AssignOwner, Notify, UpdateField, Webhook, AiGenerate, End };
+    public static readonly string[] All = new[] { Condition, Delay, SendEmail, SendZalo, SendSms, CreateTask, AssignOwner, Notify, UpdateField, Webhook, AiGenerate, End }
+        .Concat(ExtNodeTypes.All).ToArray();
 }
 
 public static class WorkflowValidator

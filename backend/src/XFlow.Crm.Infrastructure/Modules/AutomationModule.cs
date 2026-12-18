@@ -19,6 +19,8 @@ public static class AutomationModule
     {
         // background scopes run as the AUTOMATION / SYSTEM actor
         services.AddActorOverride();
+        // events published by module services inside a workflow action carry the execution's causation depth
+        services.AddCausationOverride();
 
         var automation = configuration.GetSection("Automation").Get<AutomationOptions>() ?? new AutomationOptions();
         var messaging = configuration.GetSection("Messaging").Get<MessagingOptions>() ?? new MessagingOptions();
@@ -48,6 +50,8 @@ public static class AutomationModule
         services.AddScoped<IDomainEventHandler, AutomationEventHandler>();
         services.AddScoped<IScheduledScanner, ScheduledScanner>();
         services.AddScoped<WorkflowAdminService>();
+        services.AddScoped<WorkflowActionRunner>();
+        services.AddScoped<WorkflowReminderDispatcher>();
         services.TryAddScoped<IAiTextGenerator, AnthropicTextGenerator>();
         services.AddHttpClient(AnthropicTextGenerator.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))
             .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Ai)); // baseUrl is configurable: SSRF guard

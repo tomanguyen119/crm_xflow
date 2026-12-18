@@ -77,8 +77,9 @@ public sealed class WorkflowExecutionsController : ControllerBase
 
     [HttpGet, HasPermission(Permissions.AutomationView)]
     public Task<PagedResult<ExecutionListItem>> List([FromQuery] PageRequest page, [FromQuery] long? workflowId, [FromQuery] string? status,
-        [FromQuery] string? entityType, [FromQuery] long? entityId, [FromQuery] bool? isTestRun, CancellationToken ct) =>
-        _svc.ListExecutionsAsync(page, workflowId, status, entityType, entityId, isTestRun, ct);
+        [FromQuery] string? entityType, [FromQuery] long? entityId, [FromQuery] bool? isTestRun, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
+        [FromQuery] string? triggerEvent, [FromQuery] long? rerunOf, [FromQuery] string? origin, CancellationToken ct) =>
+        _svc.ListExecutionsAsync(page, new ExecutionQuery(workflowId, status, entityType, entityId, isTestRun, from, to, triggerEvent, rerunOf, origin), ct);
 
     [HttpGet("{id:long}"), HasPermission(Permissions.AutomationView)]
     public Task<ExecutionDetail> Get(long id, CancellationToken ct) => _svc.GetExecutionAsync(id, ct);

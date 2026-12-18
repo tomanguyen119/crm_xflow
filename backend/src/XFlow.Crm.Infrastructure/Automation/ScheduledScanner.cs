@@ -21,10 +21,11 @@ public sealed class AutomationOptions
 }
 
 public sealed record ScanResult(int OpportunityStale, int PaymentOverdue, int MaintenanceExpiring, int WarrantyExpiring, int QuotationExpired, int TaskOverdue,
-    int ProjectTaskOverdue = 0, int ServiceExpiring = 0, int RenewalCasesOpened = 0, int RenewalExpired = 0)
+    int ProjectTaskOverdue = 0, int ServiceExpiring = 0, int RenewalCasesOpened = 0, int RenewalExpired = 0,
+    int CustomerInactive = 0, int ScheduledWorkflows = 0)
 {
     public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue + ProjectTaskOverdue
-        + ServiceExpiring + RenewalCasesOpened + RenewalExpired;
+        + ServiceExpiring + RenewalCasesOpened + RenewalExpired + CustomerInactive + ScheduledWorkflows;
 }
 
 public interface IScheduledScanner
@@ -37,7 +38,7 @@ public interface IScheduledScanner
 /// Time-based triggers. Every emitted event is de-duplicated through wf.ScheduledEventMarks (EventType, EntityType, EntityId, Bucket),
 /// so running the scan any number of times publishes each reminder once.
 /// </summary>
-public sealed class ScheduledScanner : IScheduledScanner
+public sealed partial class ScheduledScanner : IScheduledScanner
 {
     private readonly IDbConnectionFactory _db;
     private readonly IEventPublisher _events;
@@ -64,7 +65,9 @@ public sealed class ScheduledScanner : IScheduledScanner
             await ExpiredQuotationsAsync(conn, today, ct),
             await OverdueTasksAsync(conn, now, ct),
             await OverdueProjectTasksAsync(conn, today, ct),
-            renewals.ServiceExpiring, renewals.CasesOpened, renewals.Expired);
+            renewals.ServiceExpiring, renewals.CasesOpened, renewals.Expired,
+            await InactiveCustomersAsync(conn, now, ct),
+            await ScheduledWorkflowsAsync(conn, now, ct));
         if (r.Total > 0) _log.LogInformation("Scheduler published {Count} events: {@Result}", r.Total, r);
         return r;
     }

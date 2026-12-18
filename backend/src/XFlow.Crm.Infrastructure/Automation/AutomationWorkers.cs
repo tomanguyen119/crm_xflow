@@ -6,7 +6,7 @@ using XFlow.Crm.Core.Contracts;
 
 namespace XFlow.Crm.Infrastructure.Automation;
 
-/// <summary>Every DispatchIntervalSeconds (2s): dispatch pending outbox events, then resume due workflow executions.</summary>
+/// <summary>Every DispatchIntervalSeconds (2s): dispatch pending outbox events, resume due workflow executions, deliver due workflow reminders.</summary>
 public sealed class AutomationDispatchWorker : BackgroundService
 {
     private readonly IServiceProvider _root;
@@ -33,6 +33,8 @@ public sealed class AutomationDispatchWorker : BackgroundService
 
                 await using (var scope = ActorScope.Create(_root, ActorScope.Automation))
                     await scope.ServiceProvider.GetRequiredService<IWorkflowEngine>().ResumeDueAsync(_clock.UtcNow, 50, stoppingToken);
+                await using (var scope = ActorScope.Create(_root, ActorScope.Automation))
+                    await scope.ServiceProvider.GetRequiredService<WorkflowReminderDispatcher>().DispatchDueAsync(_clock.UtcNow, 100, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _log.LogError(ex, "Automation dispatch loop failed"); }
