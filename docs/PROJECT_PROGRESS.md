@@ -12,20 +12,20 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 | 4 | Chấm điểm lead 0–100 có giải thích | ✅ | 8 tiêu chí, HOT/WARM/COLD |
 | 5 | Marketing automation: Email, Zalo OA, SMS, campaign builder, giới hạn tần suất, consent | ✅ | Zalo chỉ cho tin giao dịch (ZNS); chiến dịch marketing dùng Email/SMS |
 | 6 | Sales CRM: lead, khách hàng, liên hệ, cơ hội 12 giai đoạn, hoạt động, sản phẩm (bản quyền vĩnh viễn mặc định) | ✅ | |
-| 7 | Báo giá, hợp đồng, thanh toán; chỉ triển khai khi đủ điều kiện hợp đồng + thanh toán | ✅ | `contract.deployment_ready` đúng một lần |
+| 7 | Báo giá (gửi email, link xem có theo dõi), hợp đồng (phụ lục, luồng ký điện tử), thanh toán (chứng từ chuyển khoản, nhập sao kê và khớp giao dịch); chỉ triển khai khi đủ điều kiện hợp đồng + thanh toán | ✅ | `contract.deployment_ready` đúng một lần; ký điện tử cần viết provider cho nhà cung cấp được chọn |
 | 8 | Quản lý dự án khách hàng: WBS, Gantt (phụ thuộc, mốc, đường găng, baseline), ma trận kỹ năng, checklist HrOnline/ConBase/LandCore (mẫu checklist sửa được), tài liệu theo loại/giai đoạn có phiên bản, lịch họp & đào tạo có biên bản/điểm danh, trao đổi có @nhắc tên và đính kèm, checklist + lịch sử thay đổi + người phê duyệt/phối hợp cho từng công việc, gợi ý nhân sự theo kỹ năng và tải việc, nhắc việc quá hạn, dashboard dự án | ✅ | Tạo dự án tự động từ hợp đồng |
 | 9 | Cổng khách hàng: dashboard (giai đoạn hiện tại, mốc nghiệm thu, lịch họp sắp tới), tiến độ, trao đổi, tài liệu được chia sẻ, lịch sử đào tạo, upload dữ liệu có phiên bản và gửi bản sửa (quét virus), phê duyệt có audit | ✅ | Chia sẻ tài liệu cần kết quả quét CLEAN (ClamAV trong docker-compose) |
-| 10 | Hỗ trợ: ticket, SLA, bug/change request, không tự cam kết làm miễn phí | ✅ | |
-| 11 | Nhắc gia hạn 90/60/30/7/0 ngày và sau hết hạn | ✅ | Bảo trì & bảo hành |
+| 10 | Hỗ trợ: ticket, SLA theo gói hỗ trợ, cảnh báo trước hạn và báo lên quản lý, hạn thỏa thuận với khách, chuyển ticket thành cơ hội nâng cấp, bug/change request, không tự cam kết làm miễn phí | ✅ | Vai trò mới SUPPORT_MANAGER |
+| 11 | Gia hạn: điều khoản dịch vụ (bảo trì, hosting, hỗ trợ, bảo hành), chu kỳ nhắc cấu hình được (mặc định 90/60/30/7/0 và sau hết hạn), hồ sơ gia hạn, báo giá gia hạn; Customer Success: khách hàng 360, sản phẩm đang dùng, điểm sức khỏe, rủi ro rời bỏ, bán thêm | ✅ | |
 | 12 | AI agents: Sales, Marketing, Project, Support, Management; chỉ dữ liệu thật; hành động quan trọng cần xác nhận | ✅ | Chưa gọi Anthropic API thật |
-| 13 | Automation engine dùng chung | ✅ | Workflow builder trực quan |
-| 14 | Dashboard, RBAC 15 vai trò + phạm vi dữ liệu, giao diện vi/en | ✅ | Thêm dashboard giao hàng |
+| 13 | Automation engine dùng chung: hành động tạo báo giá/hợp đồng/công việc/ticket/nhắc việc, chạy AI agent; trigger theo lịch và khách không hoạt động; chạy lại lần lỗi; phiên bản và rollback | ✅ | Workflow builder trực quan |
+| 14 | Dashboard, báo cáo (marketing, dự án, ticket, gia hạn; drill-down; Excel/PDF), RBAC 16 vai trò + phạm vi dữ liệu, lịch hoạt động, trang thông báo, quản lý phiên đăng nhập, tìm kiếm toàn cục, cấu hình chấm điểm lead, chính sách lưu trữ dữ liệu, giao diện vi/en | ✅ | |
 | 15 | Tài liệu ARCHITECTURE, DATABASE_DESIGN, API_DOCUMENTATION, INTEGRATION_GUIDE, AUTOMATION_GUIDE, DEPLOYMENT_GUIDE, TEST_REPORT, PROJECT_PROGRESS | ✅ | DATABASE_DESIGN và API_DOCUMENTATION sinh tự động từ hệ thống thật |
 
 ## Số liệu
 
-- Backend có 36 migration, 88 bảng và 337 endpoint API.
-- 681 test backend, 225 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- Backend có 43 migration, 109 bảng và 447 endpoint API.
+- 773 test backend, 321 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
 - Rà soát độc lập (bảo mật, nghiệp vụ, giao diện) tìm 29 lỗi có test chứng minh; tất cả đã sửa.
 - Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;

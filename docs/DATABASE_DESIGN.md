@@ -12,21 +12,22 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 89 trong 11 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 109 trong 12 schema. **View:** `sales.vReceivables`
 
 ## Mục lục
 
 - **ai** (6 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
 - **core** (7 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
 - **crm** (11 bảng) — CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
+- **cs** (3 bảng) — 
 - **discovery** (4 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
 - **intg** (4 bảng) — Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
 - **mkt** (10 bảng) — Marketing: mẫu tin, nhật ký gửi, huỷ đăng ký, phân khúc, chiến dịch, người nhận, tracking, tag.
-- **prj** (15 bảng) — Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
-- **sales** (9 bảng) — Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
+- **prj** (16 bảng) — Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
+- **sales** (20 bảng) — Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
 - **sec** (8 bảng) — Bảo mật & tổ chức: người dùng, phòng ban, vai trò, quyền, refresh token, kỹ năng nhân sự.
-- **sup** (7 bảng) — Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
-- **wf** (8 bảng) — Automation: outbox sự kiện miền, workflow + phiên bản, thực thi, nhật ký thực thi.
+- **sup** (10 bảng) — Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
+- **wf** (10 bảng) — Automation: outbox sự kiện miền, workflow + phiên bản, thực thi, nhật ký thực thi.
 
 ## Schema `ai`
 
@@ -598,6 +599,77 @@ Index: `UX_Products_Code` (Code) UNIQUE WHERE ([IsDeleted]=(0))
 Index: `IX_Tasks_Assignee` (AssigneeUserId, Status, DueAt) WHERE ([IsDeleted]=(0)); `IX_Tasks_Entity` (EntityType, EntityId) WHERE ([IsDeleted]=(0)); `UX_Tasks_SourceKey` (SourceKey) UNIQUE WHERE ([SourceKey] IS NOT NULL)
 
 
+## Schema `cs`
+
+
+
+### cs.CustomerHealth
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| CustomerId | bigint | NOT NULL | PK | crm.Customers |  |
+| Score | int | NOT NULL |  |  |  |
+| Band | varchar(10) | NOT NULL |  |  |  |
+| PreviousScore | int | NULL |  |  |  |
+| PreviousBand | varchar(10) | NULL |  |  |  |
+| BandChangedAt | datetime2 | NULL |  |  |  |
+| FactorsJson | nvarchar(max) | NOT NULL |  |  |  |
+| OverdueAmount | decimal(18,2) | NOT NULL |  |  |  |
+| MaxOverdueDays | int | NOT NULL |  |  |  |
+| OpenTickets | int | NOT NULL |  |  |  |
+| SlaBreachedTickets | int | NOT NULL |  |  |  |
+| CsatAverage | decimal(4,2) | NULL |  |  |  |
+| CsatResponses | int | NOT NULL |  |  |  |
+| LateProjects | int | NOT NULL |  |  |  |
+| DaysSinceLastContact | int | NOT NULL |  |  |  |
+| ExpiringServices | int | NOT NULL |  |  |  |
+| ComputedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_CustomerHealth_Band` (Band, Score)
+
+### cs.CustomerHealthHistory
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| CustomerId | bigint | NOT NULL |  | crm.Customers |  |
+| Score | int | NOT NULL |  |  |  |
+| Band | varchar(10) | NOT NULL |  |  |  |
+| ComputedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_CustomerHealthHistory_Customer` (CustomerId, ComputedAt)
+
+### cs.CustomerProducts
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| CustomerId | bigint | NOT NULL |  | crm.Customers |  |
+| ProductId | bigint | NOT NULL |  | crm.Products |  |
+| ModuleId | bigint | NULL |  | crm.ProductModules |  |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| ContractItemId | bigint | NOT NULL |  | sales.ContractItems |  |
+| ProductLine | varchar(30) | NOT NULL |  |  |  |
+| LicenseType | varchar(20) | NOT NULL |  |  |  |
+| ItemType | varchar(30) | NOT NULL |  |  |  |
+| Quantity | decimal(18,2) | NOT NULL |  |  |  |
+| Unit | nvarchar(50) | NOT NULL |  |  |  |
+| StartDate | date | NULL |  |  |  |
+| EndDate | date | NULL |  |  |  |
+| GoLiveDate | date | NULL |  |  |  |
+| Status | varchar(10) | NOT NULL |  |  |  |
+| ActiveUsers | int | NULL |  |  |  |
+| ActiveUsersUpdatedAt | datetime2 | NULL |  |  |  |
+| ActiveUsersUpdatedBy | bigint | NULL |  | sec.Users |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_CustomerProducts_Contract` (ContractId); `IX_CustomerProducts_Customer` (CustomerId, Status); `UX_CustomerProducts_Item` (ContractItemId) UNIQUE
+
+
 ## Schema `discovery`
 
 Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
@@ -911,7 +983,7 @@ Index: `UQ_CampaignLinks` (CampaignId, LinkKey) UNIQUE
 | ClickCount | int | NOT NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 
-Index: `IX_CampaignRecipients_Contact` (ContactId) WHERE ([ContactId] IS NOT NULL); `IX_CampaignRecipients_Lead` (LeadId) WHERE ([LeadId] IS NOT NULL); `IX_CampaignRecipients_Status` (CampaignId, Status, Id); `UQ_CampaignRecipients` (CampaignId, Recipient) UNIQUE
+Index: `IX_CampaignRecipients_Contact` (ContactId) WHERE ([ContactId] IS NOT NULL); `IX_CampaignRecipients_DeliveryLog` (DeliveryLogId) WHERE ([DeliveryLogId] IS NOT NULL); `IX_CampaignRecipients_Lead` (LeadId) WHERE ([LeadId] IS NOT NULL); `IX_CampaignRecipients_Status` (CampaignId, Status, Id); `UQ_CampaignRecipients` (CampaignId, Recipient) UNIQUE
 
 ### mkt.Campaigns
 
@@ -1187,6 +1259,25 @@ Index: `IX_ProjectApprovals_Project` (ProjectId, Status)
 
 Index: `IX_ProjectComments_Project` (ProjectId, CreatedAt) WHERE ([IsDeleted]=(0)); `IX_ProjectComments_Task` (TaskId, CreatedAt) WHERE ([TaskId] IS NOT NULL AND [IsDeleted]=(0))
 
+### prj.ProjectCostEntries
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ProjectId | bigint | NOT NULL |  | prj.Projects |  |
+| EntryDate | date | NOT NULL |  |  |  |
+| Category | varchar(20) | NOT NULL |  |  |  |
+| Amount | decimal(18,2) | NOT NULL |  |  |  |
+| Description | nvarchar(500) | NOT NULL |  |  |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_ProjectCostEntries_Project` (ProjectId, EntryDate) WHERE ([IsDeleted]=(0))
+
 ### prj.ProjectDocuments
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1380,6 +1471,24 @@ Index: `IX_ProjectTasks_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0
 
 Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
 
+### sales.BankStatementImports
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| FileName | nvarchar(260) | NOT NULL |  |  |  |
+| Sha256 | char(64) | NOT NULL |  |  |  |
+| AccountNumber | nvarchar(50) | NULL |  |  |  |
+| MappingJson | nvarchar(max) | NOT NULL |  |  |  |
+| TotalRows | int | NOT NULL |  |  |  |
+| ImportedCount | int | NOT NULL |  |  |  |
+| DuplicateCount | int | NOT NULL |  |  |  |
+| SkippedCount | int | NOT NULL |  |  |  |
+| ErrorCount | int | NOT NULL |  |  |  |
+| ErrorsJson | nvarchar(max) | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  | sec.Users |  |
+
 ### sales.BankTransactions
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1401,8 +1510,72 @@ Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh t
 | ResolvedAt | datetime2 | NULL |  |  |  |
 | ResolvedBy | bigint | NULL |  | sec.Users |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| Source | varchar(20) | NOT NULL |  |  |  |
+| ImportId | bigint | NULL |  | sales.BankStatementImports |  |
 
 Index: `IX_BankTransactions_Status` (Status, ReceivedAt); `UX_BankTransactions_External` (ExternalTransactionId) UNIQUE
+
+### sales.ContractAppendices
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| AppendixNumber | nvarchar(50) | NOT NULL |  |  |  |
+| Title | nvarchar(300) | NOT NULL |  |  |  |
+| EffectiveDate | date | NOT NULL |  |  |  |
+| Reason | nvarchar(2000) | NOT NULL |  |  |  |
+| ValueDelta | decimal(18,2) | NOT NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| SubmittedAt | datetime2 | NULL |  |  |  |
+| SubmittedBy | bigint | NULL |  | sec.Users |  |
+| DecidedAt | datetime2 | NULL |  |  |  |
+| DecidedBy | bigint | NULL |  | sec.Users |  |
+| DecisionNote | nvarchar(1000) | NULL |  |  |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  | sec.Users |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `UX_ContractAppendices_Number` (ContractId, AppendixNumber) UNIQUE WHERE ([IsDeleted]=(0))
+
+### sales.ContractAppendixItems
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| AppendixId | bigint | NOT NULL |  | sales.ContractAppendices |  |
+| LineNumber | int | NOT NULL |  |  |  |
+| ItemDescription | nvarchar(500) | NOT NULL |  |  |  |
+| OldValue | nvarchar(1000) | NULL |  |  |  |
+| NewValue | nvarchar(1000) | NOT NULL |  |  |  |
+| AmountDelta | decimal(18,2) | NOT NULL |  |  |  |
+
+Index: `IX_ContractAppendixItems_Appendix` (AppendixId, LineNumber)
+
+### sales.ContractESignRequests
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| Provider | varchar(50) | NOT NULL |  |  |  |
+| DocumentId | nvarchar(200) | NOT NULL |  |  |  |
+| FileId | bigint | NULL |  | core.Files |  |
+| FileName | nvarchar(260) | NOT NULL |  |  |  |
+| SignersJson | nvarchar(max) | NOT NULL |  |  |  |
+| SigningUrl | nvarchar(1000) | NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| SignedAt | datetime2 | NULL |  |  |  |
+| LastError | nvarchar(1000) | NULL |  |  |  |
+| LastCheckedAt | datetime2 | NULL |  |  |  |
+| CompletedAt | datetime2 | NULL |  |  |  |
+| RequestedAt | datetime2 | NOT NULL |  |  |  |
+| RequestedBy | bigint | NULL |  | sec.Users |  |
+
+Index: `IX_ContractESignRequests_Contract` (ContractId, RequestedAt); `UX_ContractESignRequests_Document` (Provider, DocumentId) UNIQUE
 
 ### sales.ContractItems
 
@@ -1475,6 +1648,7 @@ Index: `IX_Rpt_ContractItems_Contract` (ContractId)
 | SubmittedBy | bigint | NULL |  |  |  |
 | DeploymentReadyAt | datetime2 | NULL |  |  |  |
 | DeploymentConditionLostAt | datetime2 | NULL |  |  |  |
+| SupportPackage | varchar(20) | NULL |  |  |  |
 
 Index: `IX_Contracts_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Contracts_MaintenanceEnd` (MaintenanceEndDate) WHERE ([IsDeleted]=(0) AND [MaintenanceEndDate] IS NOT NULL); `IX_Contracts_Status` (Status) WHERE ([IsDeleted]=(0)); `IX_Rpt_Contracts_SignedAt` (SignedAt) WHERE ([SignedAt] IS NOT NULL AND [IsDeleted]=(0)); `UX_Contracts_Quotation` (QuotationId) UNIQUE WHERE ([QuotationId] IS NOT NULL AND [IsDeleted]=(0) AND [Status]<>'CANCELLED')
 
@@ -1490,6 +1664,29 @@ Index: `IX_Contracts_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Contrac
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 
 Index: `IX_PaymentAllocations_Schedule` (PaymentScheduleId); `UX_PaymentAllocations` (PaymentId, PaymentScheduleId) UNIQUE
+
+### sales.PaymentProofs
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| PaymentScheduleId | bigint | NOT NULL |  | sales.PaymentSchedules |  |
+| CustomerId | bigint | NOT NULL |  | crm.Customers |  |
+| Amount | decimal(18,2) | NOT NULL |  |  |  |
+| PaidAt | datetime2 | NOT NULL |  |  |  |
+| ReferenceNo | nvarchar(100) | NULL |  |  |  |
+| Note | nvarchar(1000) | NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| PaymentId | bigint | NULL |  | sales.Payments |  |
+| RejectReason | nvarchar(500) | NULL |  |  |  |
+| SubmittedBy | bigint | NULL |  | sec.Users |  |
+| ProcessedAt | datetime2 | NULL |  |  |  |
+| ProcessedBy | bigint | NULL |  | sec.Users |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_PaymentProofs_Contract` (ContractId, Status); `IX_PaymentProofs_Customer` (CustomerId, CreatedAt); `IX_PaymentProofs_Payment` (PaymentId) WHERE ([PaymentId] IS NOT NULL)
 
 ### sales.PaymentRefunds
 
@@ -1565,6 +1762,28 @@ Index: `IX_Payments_Contract` (ContractId, Status); `IX_Rpt_Payments_PaidAt` (St
 
 Index: `UQ_PaymentSchedules` (ContractId, InstallmentNo) UNIQUE
 
+### sales.QuotationEmails
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| QuotationId | bigint | NOT NULL |  | sales.Quotations |  |
+| ContactId | bigint | NULL |  | crm.Contacts |  |
+| Recipient | nvarchar(256) | NOT NULL |  |  |  |
+| TemplateCode | varchar(80) | NOT NULL |  |  |  |
+| Language | varchar(5) | NOT NULL |  |  |  |
+| Subject | nvarchar(300) | NULL |  |  |  |
+| LinkId | bigint | NULL |  | sales.QuotationShareLinks |  |
+| DeliveryLogId | bigint | NULL |  | mkt.MessageDeliveryLogs |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| BlockReason | varchar(40) | NULL |  |  |  |
+| Error | nvarchar(2000) | NULL |  |  |  |
+| AttachedPdf | bit | NOT NULL |  |  |  |
+| SentAt | datetime2 | NOT NULL |  |  |  |
+| SentBy | bigint | NULL |  | sec.Users |  |
+
+Index: `IX_QuotationEmails_Quotation` (QuotationId, SentAt)
+
 ### sales.QuotationItems
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1630,6 +1849,120 @@ Index: `IX_QuotationItems_Quotation` (QuotationId, LineNumber)
 | SourceContractId | bigint | NULL |  | sales.Contracts |  |
 
 Index: `IX_Quotations_Customer` (CustomerId) WHERE ([IsDeleted]=(0)); `IX_Quotations_Group` (QuotationGroupId, VersionNo); `IX_Quotations_Status` (Status) WHERE ([IsDeleted]=(0)); `IX_Rpt_Quotations_IssueDate` (IssueDate) WHERE ([IsDeleted]=(0))
+
+### sales.QuotationShareLinks
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| QuotationId | bigint | NOT NULL |  | sales.Quotations |  |
+| NonceHash | varbinary(32) | NOT NULL |  |  |  |
+| Language | varchar(5) | NOT NULL |  |  |  |
+| ContactId | bigint | NULL |  | crm.Contacts |  |
+| RecipientEmail | nvarchar(256) | NULL |  |  |  |
+| ExpiresAt | datetime2 | NOT NULL |  |  |  |
+| RevokedAt | datetime2 | NULL |  |  |  |
+| RevokedBy | bigint | NULL |  | sec.Users |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  | sec.Users |  |
+
+Index: `IX_QuotationShareLinks_Quotation` (QuotationId)
+
+### sales.QuotationViews
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| QuotationId | bigint | NOT NULL |  | sales.Quotations |  |
+| LinkId | bigint | NOT NULL |  | sales.QuotationShareLinks |  |
+| Kind | varchar(10) | NOT NULL |  |  |  |
+| ViewedAt | datetime2 | NOT NULL |  |  |  |
+| IpHash | char(64) | NULL |  |  |  |
+| UserAgent | nvarchar(500) | NULL |  |  |  |
+
+Index: `IX_QuotationViews_Quotation` (QuotationId, ViewedAt)
+
+### sales.RenewalCaseLogs
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| CaseId | bigint | NOT NULL |  | sales.RenewalCases |  |
+| LogType | varchar(20) | NOT NULL |  |  |  |
+| Channel | varchar(20) | NULL |  |  |  |
+| Response | varchar(30) | NULL |  |  |  |
+| FromStatus | varchar(20) | NULL |  |  |  |
+| ToStatus | varchar(20) | NULL |  |  |  |
+| Note | nvarchar(2000) | NULL |  |  |  |
+| QuotationId | bigint | NULL |  |  |  |
+| OccurredAt | datetime2 | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  | sec.Users |  |
+
+Index: `IX_RenewalCaseLogs_Case` (CaseId, OccurredAt)
+
+### sales.RenewalCases
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| Code | varchar(8) | NOT NULL |  |  | computed |
+| ServiceTermId | bigint | NOT NULL |  | sales.ServiceTerms |  |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| CustomerId | bigint | NOT NULL |  | crm.Customers |  |
+| CaseType | varchar(30) | NOT NULL |  |  |  |
+| TermEndDate | date | NOT NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| OwnerUserId | bigint | NULL |  | sec.Users |  |
+| QuotationId | bigint | NULL |  | sales.Quotations |  |
+| RenewalContractId | bigint | NULL |  | sales.Contracts |  |
+| ProposedPeriods | int | NULL |  |  |  |
+| ProposedMonths | int | NULL |  |  |  |
+| ProposedUnitPrice | decimal(18,2) | NULL |  |  |  |
+| NewEndDate | date | NULL |  |  |  |
+| LastContactAt | datetime2 | NULL |  |  |  |
+| LastResponse | varchar(30) | NULL |  |  |  |
+| NextFollowUpDate | date | NULL |  |  |  |
+| LostReason | nvarchar(1000) | NULL |  |  |  |
+| ClosedAt | datetime2 | NULL |  |  |  |
+| ClosedBy | bigint | NULL |  |  |  |
+| ExpiredAt | datetime2 | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_RenewalCases_Contract` (ContractId); `IX_RenewalCases_Owner` (OwnerUserId) WHERE ([OwnerUserId] IS NOT NULL); `IX_RenewalCases_Quotation` (QuotationId) WHERE ([QuotationId] IS NOT NULL); `IX_RenewalCases_Status` (Status, TermEndDate); `UX_RenewalCases_TermEnd` (ServiceTermId, TermEndDate) UNIQUE
+
+### sales.ServiceTerms
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ContractId | bigint | NOT NULL |  | sales.Contracts |  |
+| TermType | varchar(30) | NOT NULL |  |  |  |
+| Name | nvarchar(300) | NOT NULL |  |  |  |
+| ProductId | bigint | NULL |  | crm.Products |  |
+| StartDate | date | NOT NULL |  |  |  |
+| EndDate | date | NOT NULL |  |  |  |
+| RenewalPrice | decimal(18,2) | NULL |  |  |  |
+| VatPercent | decimal(5,2) | NOT NULL |  |  |  |
+| Currency | char(3) | NOT NULL |  |  |  |
+| BillingCycle | varchar(20) | NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| Source | varchar(20) | NOT NULL |  |  |  |
+| Notes | nvarchar(2000) | NULL |  |  |  |
+| CancelReason | nvarchar(1000) | NULL |  |  |  |
+| CancelledAt | datetime2 | NULL |  |  |  |
+| CancelledBy | bigint | NULL |  | sec.Users |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  |  |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_ServiceTerms_Contract` (ContractId); `IX_ServiceTerms_Expiry` (Status, EndDate); `UX_ServiceTerms_FromContract` (ContractId, TermType) UNIQUE WHERE ([Source]='CONTRACT')
 
 
 ## Schema `sec`
@@ -1787,6 +2120,7 @@ Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| Kind | varchar(20) | NOT NULL |  |  |  |
 
 ### sup.KnowledgeArticles
 
@@ -1838,6 +2172,7 @@ Index: `IX_SlaHolidayRecalculations_Pending` (Status) WHERE ([Status]='PENDING')
 | CreatedBy | bigint | NULL |  |  |  |
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
+| SupportPackage | varchar(20) | NULL |  |  |  |
 
 ### sup.TicketComments
 
@@ -1853,6 +2188,39 @@ Index: `IX_SlaHolidayRecalculations_Pending` (Status) WHERE ([Status]='PENDING')
 | MentionUserIdsCsv | varchar(500) | NULL |  |  |  |
 
 Index: `IX_TicketComments_Ticket` (TicketId, CreatedAt)
+
+### sup.TicketConversions
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| TicketId | bigint | NOT NULL |  | sup.Tickets |  |
+| TargetType | varchar(20) | NOT NULL |  |  |  |
+| TargetId | bigint | NOT NULL |  |  |  |
+| Note | nvarchar(1000) | NULL |  |  |  |
+| CreatedBy | bigint | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_TicketConversions_Ticket` (TicketId); `UX_TicketConversions_Target` (TargetType, TargetId) UNIQUE
+
+### sup.TicketDueDateProposals
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| TicketId | bigint | NOT NULL |  | sup.Tickets |  |
+| ProposedDate | date | NOT NULL |  |  |  |
+| Reason | nvarchar(1000) | NOT NULL |  |  |  |
+| Status | varchar(12) | NOT NULL |  |  |  |
+| ProposedBy | bigint | NOT NULL |  | sec.Users |  |
+| ProposedAt | datetime2 | NOT NULL |  |  |  |
+| RespondedBy | bigint | NULL |  | sec.Users |  |
+| RespondedAt | datetime2 | NULL |  |  |  |
+| ResponseChannel | varchar(10) | NULL |  |  |  |
+| CustomerContact | nvarchar(200) | NULL |  |  |  |
+| ResponseNote | nvarchar(1000) | NULL |  |  |  |
+
+Index: `IX_TicketDueDateProposals_Ticket` (TicketId, ProposedAt); `UX_TicketDueDateProposals_Pending` (TicketId) UNIQUE WHERE ([Status]='PENDING')
 
 ### sup.TicketHistory
 
@@ -1915,8 +2283,27 @@ Index: `IX_TicketHistory_Ticket` (TicketId, ChangedAt)
 | RowVersion | timestamp | NOT NULL |  |  |  |
 | SlaHolidayChangeId | bigint | NULL |  |  |  |
 | SlaResolutionRemainingMinutes | int | NULL |  |  |  |
+| SupportPackage | varchar(20) | NULL |  |  |  |
+| AgreedDueDate | date | NULL |  |  |  |
+| AgreedDueProposalId | bigint | NULL |  | sup.TicketDueDateProposals |  |
+| AgreedDueOverdueNotifiedFor | date | NULL |  |  |  |
 
-Index: `IX_Tickets_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_Customer` (CustomerId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaDue` (Status, ResolutionDueAt) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaOpen` (Status, SlaPolicyId) WHERE ([IsDeleted]=(0))
+Index: `IX_Tickets_AgreedDue` (AgreedDueDate) WHERE ([IsDeleted]=(0) AND [AgreedDueDate] IS NOT NULL); `IX_Tickets_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_Customer` (CustomerId, Status) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaDue` (Status, ResolutionDueAt) WHERE ([IsDeleted]=(0)); `IX_Tickets_SlaOpen` (Status, SlaPolicyId) WHERE ([IsDeleted]=(0))
+
+### sup.TicketSlaAlerts
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| TicketId | bigint | NOT NULL |  | sup.Tickets |  |
+| Kind | varchar(10) | NOT NULL |  |  |  |
+| Level | varchar(10) | NOT NULL |  |  |  |
+| DueAt | datetime2 | NOT NULL |  |  |  |
+| UsedPercent | int | NULL |  |  |  |
+| NotifiedUserIds | nvarchar(1000) | NULL |  |  |  |
+| RaisedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `UX_TicketSlaAlerts_Key` (TicketId, Kind, Level, DueAt) UNIQUE
 
 
 ## Schema `wf`
@@ -1975,6 +2362,21 @@ Index: `IX_DomainEvents_Correlation` (CorrelationId) WHERE ([CorrelationId] IS N
 
 Index: `UQ_ScheduledEventMarks` (EventType, EntityType, EntityId, Bucket) UNIQUE
 
+### wf.WorkflowActionResults
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ExecutionId | bigint | NOT NULL |  | wf.WorkflowExecutions |  |
+| NodeId | varchar(50) | NOT NULL |  |  |  |
+| NodeType | varchar(40) | NOT NULL |  |  |  |
+| ResultType | varchar(30) | NOT NULL |  |  |  |
+| ResultId | bigint | NOT NULL |  |  |  |
+| Summary | nvarchar(500) | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_WfActionResults_Exec` (ExecutionId, NodeId)
+
 ### wf.WorkflowExecutionLogs
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -2010,8 +2412,33 @@ Index: `IX_WfExecutionLogs_Exec` (ExecutionId, Id)
 | StartedAt | datetime2 | NOT NULL |  |  |  |
 | FinishedAt | datetime2 | NULL |  |  |  |
 | RateLimitKey | varchar(80) | NULL |  |  |  |
+| RerunOfExecutionId | bigint | NULL |  | wf.WorkflowExecutions |  |
+| RerunBy | bigint | NULL |  |  |  |
 
-Index: `IX_WfExecutions_Entity` (WorkflowId, EntityType, EntityId, StartedAt); `IX_WfExecutions_RateLimit` (WorkflowId, RateLimitKey, StartedAt) WHERE ([RateLimitKey] IS NOT NULL); `IX_WfExecutions_Waiting` (Status, ResumeAt) WHERE ([Status] IN ('WAITING', 'RUNNING')); `UX_WfExecutions_Event` (WorkflowId, DomainEventId) UNIQUE WHERE ([DomainEventId] IS NOT NULL)
+Index: `IX_WfExecutions_Entity` (WorkflowId, EntityType, EntityId, StartedAt); `IX_WfExecutions_RateLimit` (WorkflowId, RateLimitKey, StartedAt) WHERE ([RateLimitKey] IS NOT NULL); `IX_WfExecutions_RerunOf` (RerunOfExecutionId) WHERE ([RerunOfExecutionId] IS NOT NULL); `IX_WfExecutions_StartedAt` (StartedAt); `IX_WfExecutions_Waiting` (Status, ResumeAt) WHERE ([Status] IN ('WAITING', 'RUNNING')); `UX_WfExecutions_Event` (WorkflowId, DomainEventId) UNIQUE WHERE ([DomainEventId] IS NOT NULL AND [RerunOfExecutionId] IS NULL)
+
+### wf.WorkflowReminders
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| ExecutionId | bigint | NOT NULL |  | wf.WorkflowExecutions |  |
+| WorkflowId | bigint | NOT NULL |  |  |  |
+| NodeId | varchar(50) | NOT NULL |  |  |  |
+| UserId | bigint | NOT NULL |  | sec.Users |  |
+| Title | nvarchar(300) | NOT NULL |  |  |  |
+| Body | nvarchar(2000) | NULL |  |  |  |
+| Link | nvarchar(500) | NULL |  |  |  |
+| EntityType | varchar(30) | NULL |  |  |  |
+| EntityId | bigint | NULL |  |  |  |
+| DueAt | datetime2 | NOT NULL |  |  |  |
+| Status | varchar(20) | NOT NULL |  |  |  |
+| NotificationId | bigint | NULL |  |  |  |
+| SentAt | datetime2 | NULL |  |  |  |
+| Error | nvarchar(500) | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_WfReminders_Due` (Status, DueAt) WHERE ([Status]='PENDING'); `UQ_WfReminders` (ExecutionId, NodeId, UserId) UNIQUE
 
 ### wf.Workflows
 
@@ -2035,6 +2462,7 @@ Index: `IX_WfExecutions_Entity` (WorkflowId, EntityType, EntityId, StartedAt); `
 | UpdatedAt | datetime2 | NULL |  |  |  |
 | UpdatedBy | bigint | NULL |  |  |  |
 | RowVersion | timestamp | NOT NULL |  |  |  |
+| TriggerConfigJson | nvarchar(2000) | NULL |  |  |  |
 
 Index: `IX_Workflows_Trigger` (TriggerEvent, Status) WHERE ([IsDeleted]=(0)); `UX_Workflows_Code` (Code) UNIQUE WHERE ([IsDeleted]=(0))
 
@@ -2049,6 +2477,12 @@ Index: `IX_Workflows_Trigger` (TriggerEvent, Status) WHERE ([IsDeleted]=(0)); `U
 | DefinitionJson | nvarchar(max) | NOT NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | CreatedBy | bigint | NULL |  |  |  |
+| TriggerConfigJson | nvarchar(2000) | NULL |  |  |  |
+| Name | nvarchar(200) | NULL |  |  |  |
+| MaxRunsPerEntityPerDay | int | NULL |  |  |  |
+| PublishedAt | datetime2 | NULL |  |  |  |
+| PublishedBy | bigint | NULL |  |  |  |
+| RolledBackFromVersionNo | int | NULL |  |  |  |
 
 Index: `UQ_WorkflowVersions` (WorkflowId, VersionNo) UNIQUE
 

@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **365 endpoint** trong 63 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **447 endpoint** trong 77 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -56,6 +56,19 @@
 | POST | `/api/v1/ai/conversations/{id}/messages/stream` |  |
 | POST | `/api/v1/ai/conversations/{id}/status` |  |
 
+## AnalyticsReports
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/reports/analytics/marketing` |  |
+| GET | `/api/v1/reports/analytics/projects` |  |
+| GET | `/api/v1/reports/analytics/tickets` |  |
+| GET | `/api/v1/reports/analytics/renewals` |  |
+| GET | `/api/v1/reports/analytics/marketing/drill` |  |
+| GET | `/api/v1/reports/analytics/projects/drill` |  |
+| GET | `/api/v1/reports/analytics/tickets/drill` |  |
+| GET | `/api/v1/reports/analytics/renewals/drill` |  |
+
 ## AuditLogs
 
 | Method | Path | Mô tả |
@@ -81,6 +94,15 @@
 | Method | Path | Mô tả |
 |---|---|---|
 | GET | `/api/v1/automation/meta` |  |
+
+## BankStatements
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/payments/bank-statements/preview` |  |
+| POST | `/api/v1/payments/bank-statements/import` |  |
+| GET | `/api/v1/payments/bank-statements` |  |
+| GET | `/api/v1/payments/bank-transactions/{id}/suggestions` |  |
 
 ## BankWebhook
 
@@ -132,6 +154,23 @@
 | PUT | `/api/v1/contacts/{id}` |  |
 | DELETE | `/api/v1/contacts/{id}` |  |
 
+## ContractDocuments
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contracts/esign/status` |  |
+| GET | `/api/v1/contracts/{id}/esign` |  |
+| POST | `/api/v1/contracts/{id}/esign` |  |
+| POST | `/api/v1/contracts/{id}/esign/{requestId}/refresh` |  |
+| GET | `/api/v1/contracts/{id}/appendices` |  |
+| POST | `/api/v1/contracts/{id}/appendices` |  |
+| GET | `/api/v1/contract-appendices/{appendixId}` |  |
+| PUT | `/api/v1/contract-appendices/{appendixId}` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/submit` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/approve` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/reject` |  |
+| POST | `/api/v1/contract-appendices/{appendixId}/cancel` |  |
+
 ## Contracts
 
 | Method | Path | Mô tả |
@@ -146,8 +185,6 @@
 | POST | `/api/v1/contracts/{id}/sign` |  |
 | POST | `/api/v1/contracts/{id}/status` |  |
 | POST | `/api/v1/contracts/{id}/renewal-quotation` |  |
-| GET | `/api/v1/contracts/esign/status` |  |
-| POST | `/api/v1/contracts/{id}/esign` |  |
 
 ## Customers
 
@@ -158,6 +195,23 @@
 | GET | `/api/v1/customers/{id}` |  |
 | PUT | `/api/v1/customers/{id}` |  |
 | DELETE | `/api/v1/customers/{id}` |  |
+
+## CustomerSuccess
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/customer-success/customers/{customerId}/360` |  |
+| GET | `/api/v1/customer-success/customers/{customerId}/installed-products` |  |
+| PUT | `/api/v1/customer-success/installed-products/{id}/usage` |  |
+| GET | `/api/v1/customer-success/customers/{customerId}/health` |  |
+| POST | `/api/v1/customer-success/customers/{customerId}/health/recompute` |  |
+| POST | `/api/v1/customer-success/health/recompute` |  |
+| GET | `/api/v1/customer-success/health` |  |
+| GET | `/api/v1/customer-success/health/summary` |  |
+| GET | `/api/v1/customer-success/settings` |  |
+| PUT | `/api/v1/customer-success/settings` |  |
+| GET | `/api/v1/customer-success/upsell` |  |
+| POST | `/api/v1/customer-success/upsell/opportunities` |  |
 
 ## CustomerTrainings
 
@@ -215,6 +269,12 @@
 |---|---|---|
 | GET | `/api/v1/discovery/sources` |  |
 | PUT | `/api/v1/discovery/sources/{code}` |  |
+
+## ESignCallback
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/integration/v1/esign/callback` |  |
 
 ## Files
 
@@ -366,6 +426,15 @@
 | DELETE | `/api/v1/opportunities/{id}` |  |
 | POST | `/api/v1/opportunities/{id}/stage` |  |
 
+## PaymentProofs
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/payment-proofs` |  |
+| GET | `/api/v1/payment-proofs/{id}` |  |
+| POST | `/api/v1/payment-proofs/{id}/record` |  |
+| POST | `/api/v1/payment-proofs/{id}/reject` |  |
+
 ## Payments
 
 | Method | Path | Mô tả |
@@ -424,6 +493,13 @@
 |---|---|---|
 | GET | `/api/v1/portal/dashboard/projects` |  |
 
+## PortalPaymentProofs
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/payment-proofs` |  |
+| POST | `/api/v1/portal/payment-proofs` |  |
+
 ## PortalProjectDocuments
 
 | Method | Path | Mô tả |
@@ -458,6 +534,15 @@
 | PUT | `/api/v1/products/{id}` |  |
 | DELETE | `/api/v1/products/{id}` |  |
 | POST | `/api/v1/products/{id}/modules` |  |
+
+## ProjectCosts
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{projectId}/costs` |  |
+| POST | `/api/v1/projects/{projectId}/costs` |  |
+| PUT | `/api/v1/projects/{projectId}/costs/{costId}` |  |
+| DELETE | `/api/v1/projects/{projectId}/costs/{costId}` |  |
 
 ## ProjectDocuments
 
@@ -523,6 +608,13 @@
 | GET | `/api/v1/projects/checklist-templates` |  |
 | POST | `/api/v1/projects/checklist-templates` |  |
 
+## PublicQuotation
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/public/quotations/view` |  |
+| GET | `/api/public/quotations/pdf` |  |
+
 ## PublicUnsubscribe
 
 | Method | Path | Mô tả |
@@ -547,11 +639,35 @@
 | POST | `/api/v1/quotations/{id}/new-version` |  |
 | GET | `/api/v1/quotations/{id}/pdf` |  |
 
+## QuotationShare
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/quotations/email-templates` |  |
+| POST | `/api/v1/quotations/{id}/email` |  |
+| POST | `/api/v1/quotations/{id}/links` |  |
+| POST | `/api/v1/quotations/{id}/links/{linkId}/revoke` |  |
+| GET | `/api/v1/quotations/{id}/tracking` |  |
+
 ## Receivables
 
 | Method | Path | Mô tả |
 |---|---|---|
 | GET | `/api/v1/receivables` |  |
+
+## Renewals
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/renewals` |  |
+| GET | `/api/v1/renewals/expiring` |  |
+| GET | `/api/v1/renewals/{id}` |  |
+| POST | `/api/v1/renewals/{id}/interactions` |  |
+| POST | `/api/v1/renewals/{id}/status` |  |
+| PUT | `/api/v1/renewals/{id}/owner` |  |
+| POST | `/api/v1/renewals/{id}/quotation` |  |
+| GET | `/api/v1/renewals/settings` |  |
+| PUT | `/api/v1/renewals/settings` |  |
 
 ## Reports
 
@@ -585,6 +701,17 @@
 | POST | `/api/v1/marketing/segments/preview` |  |
 | POST | `/api/v1/marketing/segments/{id}/preview` |  |
 
+## ServiceTerms
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/service-terms` |  |
+| POST | `/api/v1/service-terms` |  |
+| GET | `/api/v1/service-terms/{id}` |  |
+| PUT | `/api/v1/service-terms/{id}` |  |
+| POST | `/api/v1/service-terms/{id}/cancel` |  |
+| POST | `/api/v1/service-terms/{id}/renewal-case` |  |
+
 ## SlaPolicies
 
 | Method | Path | Mô tả |
@@ -593,6 +720,22 @@
 | POST | `/api/v1/sla-policies` |  |
 | PUT | `/api/v1/sla-policies/{id}` |  |
 | POST | `/api/v1/sla-policies/scan` |  |
+
+## SupportSla
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contracts/{id}/support-package` |  |
+| PUT | `/api/v1/contracts/{id}/support-package` |  |
+| GET | `/api/v1/tickets/{id}/due-date-proposals` |  |
+| POST | `/api/v1/tickets/{id}/due-date-proposals` |  |
+| POST | `/api/v1/tickets/{id}/due-date-proposals/{proposalId}/record` |  |
+| POST | `/api/v1/tickets/{id}/due-date-proposals/{proposalId}/withdraw` |  |
+| GET | `/api/v1/portal/tickets/{id}/due-date-proposals` |  |
+| POST | `/api/v1/portal/tickets/{id}/due-date-proposals/{proposalId}/respond` |  |
+| POST | `/api/v1/tickets/{id}/opportunity` |  |
+| GET | `/api/v1/tickets/{id}/conversions` |  |
+| GET | `/api/v1/opportunities/{id}/source-tickets` |  |
 
 ## Tasks
 
@@ -662,6 +805,15 @@
 | GET | `/api/v1/workflow-executions` |  |
 | GET | `/api/v1/workflow-executions/{id}` |  |
 | POST | `/api/v1/workflow-executions/{id}/cancel` |  |
+
+## WorkflowExtensions
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/workflows/{id}/versions/{versionNo}` |  |
+| POST | `/api/v1/workflows/{id}/versions/{versionNo}/rollback` |  |
+| POST | `/api/v1/workflow-executions/{id}/rerun` |  |
+| POST | `/api/v1/workflow-executions/rerun` |  |
 
 ## Workflows
 
