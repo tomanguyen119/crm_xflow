@@ -1,0 +1,122 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  backend:
+    name: Backend build & tests
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          # throwaway password for the ephemeral CI database container only
+          MSSQL_SA_PASSWORD: "Ci_Passw0rd!2026"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci_Passw0rd!2026' -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 30 --health-start-period 20s
+    env:
+      CRM_TEST_SQL: "Server=localhost,1433;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=true;Encrypt=false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Restore
+        run: dotnet restore backend/XFlow.Crm.sln
+      - name: Build
+        run: dotnet build backend/XFlow.Crm.sln -c Release --no-restore
+      - name: Test
+        run: dotnet test backend/XFlow.Crm.sln -c Release --no-build --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: TestResults
+
+  frontend:
+    name: Frontend lint, build & tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Detect frontend
+        id: detect
+        run: |
+          if [ -f frontend/package.json ]; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; echo "No frontend/ in this revision - skipping."; fi
+      - uses: actions/setup-node@v4
+        if: steps.detect.outputs.exists == 'true'
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Lint
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm run lint
+      - name: Build
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        run: npm run build
+      - name: Test
+        if: steps.detect.outputs.exists == 'true'
+        working-directory: frontend
+        env:
+          CI: "true"
+        run: npm test
+
+  docker:
+    name: Docker images & compose
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build -f backend/Dockerfile -t xflow/crm-api:${{ github.sha }} .
+      - name: Build web image
+        if: hashFiles('frontend/package.json') != ''
+        run: docker build -f deploy/frontend.Dockerfile -t xflow/crm-web:${{ github.sha }} .
+      - name: Validate docker-compose.yml
+        run: |
+          sed 's/^MSSQL_SA_PASSWORD=$/MSSQL_SA_PASSWORD=Ci_Passw0rd!2026/' .env.example > .env
+          docker compose config -q
+          rm .env
+      - name: Smoke test API image
+        run: |
+          docker network create crm-smoke
+          docker run -d --name sql --network crm-smoke -e ACCEPT_EULA=Y -e 'MSSQL_SA_PASSWORD=Ci_Passw0rd!2026' mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 30); do docker exec sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci_Passw0rd!2026' -Q 'SELECT 1' -b >/dev/null 2>&1 && break; sleep 3; done
+          docker run -d --name api --network crm-smoke -p 8080:8080 \
+            -e 'ConnectionStrings__Crm=Server=sql,1433;Database=XFlowCrm;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=true' \
+            -e Database__CreateIfMissing=true -e Workers__Enabled=false \
+            -e Jwt__SigningKey=ci-signing-key-0123456789-abcdefghijklmnop -e Security__DataEncryptionKey=ci-data-key-0123456789-abcdefghijklmnopq \
+            xflow/crm-api:${{ github.sha }}
+          for i in $(seq 1 40); do curl -fsS http://localhost:8080/health && exit 0; sleep 3; done
+          docker logs api; exit 1
