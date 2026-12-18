@@ -38,6 +38,86 @@ public static class LeadQualifications
 public sealed record LeadScoreResult(int Score, string Grade, string Qualification, string Priority, IReadOnlyList<ScoreReason> Reasons);
 
 /// <summary>
+/// Editable lead-scoring rules (stored by the administrator in core.Settings key <c>leads.scoring</c>; <see cref="Default"/> are the
+/// built-in values). Weights are the maximum points of each criterion and must add up to 100; keyword lists are matched on the
+/// normalised (diacritic-free, lower-case) text as whole words.
+/// </summary>
+public sealed record LeadScoringConfig
+{
+    public const string SettingsKey = "leads.scoring";
+
+    /// <summary>Criteria in evaluation order with their built-in maximum points.</summary>
+    public static readonly IReadOnlyDictionary<string, int> DefaultWeights = new Dictionary<string, int>
+    {
+        ["industry_fit"] = 15, ["company_size"] = 15, ["software_need"] = 15, ["engagement"] = 10, ["request_intent"] = 15,
+        ["budget"] = 10, ["decision_maker"] = 10, ["deployment_readiness"] = 10,
+    };
+
+    public IReadOnlyDictionary<string, int> Weights { get; init; } = DefaultWeights;
+    /// <summary>Score at or above which a lead is HOT.</summary>
+    public int HotThreshold { get; init; } = 70;
+    /// <summary>Score at or above which a lead is WARM.</summary>
+    public int WarmThreshold { get; init; } = 45;
+    /// <summary>Minimum score for QUALIFIED (also requires a phone or e-mail and a non-support request).</summary>
+    public int QualifiedThreshold { get; init; } = 45;
+    public IReadOnlyList<string> NeedKeywords { get; init; } = LeadScorer.DefaultNeedKeywords;
+    public IReadOnlyList<string> DecisionTitles { get; init; } = LeadScorer.DefaultDecisionTitles;
+    public IReadOnlyList<string> ConBaseIndustryKeywords { get; init; } = LeadScorer.DefaultConBaseKeywords;
+    public IReadOnlyList<string> LandCoreIndustryKeywords { get; init; } = LeadScorer.DefaultLandCoreKeywords;
+
+    public static readonly LeadScoringConfig Default = new();
+
+    public int Weight(string criterion) => Weights.TryGetValue(criterion, out var w) ? w : DefaultWeights[criterion];
+
+    /// <summary>Returns the validation errors (field → messages); empty when the configuration is valid.</summary>
+    public Dictionary<string, string[]> Validate()
+    {
+        var errors = new Dictionary<string, string[]>();
+        foreach (var k in Weights.Keys.Where(k => !DefaultWeights.ContainsKey(k))) errors[$"weights.{k}"] = new[] { "Unknown criterion." };
+        foreach (var k in DefaultWeights.Keys)
+        {
+            if (!Weights.TryGetValue(k, out var w)) errors[$"weights.{k}"] = new[] { "Weight is required." };
+            else if (w is < 0 or > 100) errors[$"weights.{k}"] = new[] { "Weight must be between 0 and 100." };
+        }
+        if (errors.Count == 0 && Weights.Values.Sum() != 100) errors["weights"] = new[] { "Weights must add up to 100." };
+        if (HotThreshold is < 1 or > 100) errors["hotThreshold"] = new[] { "Must be between 1 and 100." };
+        if (WarmThreshold is < 1 or > 100) errors["warmThreshold"] = new[] { "Must be between 1 and 100." };
+        else if (WarmThreshold >= HotThreshold) errors["warmThreshold"] = new[] { "Must be lower than the HOT threshold." };
+        if (QualifiedThreshold is < 0 or > 100) errors["qualifiedThreshold"] = new[] { "Must be between 0 and 100." };
+        Check(errors, "needKeywords", NeedKeywords, required: true);
+        Check(errors, "decisionTitles", DecisionTitles, required: true);
+        Check(errors, "conBaseIndustryKeywords", ConBaseIndustryKeywords, required: true);
+        Check(errors, "landCoreIndustryKeywords", LandCoreIndustryKeywords, required: true);
+        return errors;
+    }
+
+    private static void Check(Dictionary<string, string[]> errors, string field, IReadOnlyList<string>? list, bool required)
+    {
+        if (list is null || (required && list.Count == 0)) { errors[field] = new[] { "At least one keyword is required." }; return; }
+        if (list.Count > 200) errors[field] = new[] { "At most 200 keywords." };
+        else if (list.Any(k => string.IsNullOrWhiteSpace(k) || k.Trim().Length > 60)) errors[field] = new[] { "Keywords must be 1-60 characters." };
+    }
+
+    /// <summary>Normalised copy: keyword lists trimmed, diacritics removed, lower-cased and de-duplicated (matching is on normalised text).</summary>
+    public LeadScoringConfig Normalized() => this with
+    {
+        NeedKeywords = NormList(NeedKeywords), DecisionTitles = NormList(DecisionTitles),
+        ConBaseIndustryKeywords = NormList(ConBaseIndustryKeywords), LandCoreIndustryKeywords = NormList(LandCoreIndustryKeywords),
+        Weights = DefaultWeights.Keys.ToDictionary(k => k, Weight),
+    };
+
+    private static IReadOnlyList<string> NormList(IReadOnlyList<string>? list) =>
+        (list ?? Array.Empty<string>()).Select(k => ContactNormalizer.RemoveDiacritics(k.Trim()).ToLowerInvariant())
+        .Select(k => Regex.Replace(k, @"\s+", " ")).Where(k => k.Length > 0).Distinct().ToArray();
+}
+
+/// <summary>Supplies the active lead-scoring configuration (administrator settings, cached; defaults when none saved).</summary>
+public interface ILeadScoringConfigProvider
+{
+    Task<LeadScoringConfig> GetAsync(CancellationToken ct = default);
+}
+
+/// <summary>
 /// Transparent, rule-based lead scoring (0-100). Each criterion contributes bounded points and
 /// produces a human-readable explanation, so sales staff can see why a lead was scored.
 /// Weights: industry fit 15, company size 15, software need 15, engagement 10, request intent 15,
@@ -45,29 +125,33 @@ public sealed record LeadScoreResult(int Score, string Grade, string Qualificati
 /// </summary>
 public static class LeadScorer
 {
-    private static readonly Dictionary<string, string[]> IndustryKeywords = new()
-    {
-        [ProductLines.HrOnline] = new[] { "" }, // HR software fits every industry with employees
-        [ProductLines.ConBase] = new[] { "xay dung", "xay lap", "construction", "thi cong", "co khi", "ha tang", "ket cau", "noi that", "mep", "kien truc", "tu van thiet ke" },
-        [ProductLines.LandCore] = new[] { "bat dong san", "real estate", "dia oc", "nha o", "khu do thi", "san giao dich", "chu dau tu", "property" },
-        [ProductLines.XFlow] = new[] { "" },
-    };
+    // HR software (HRONLINE) and xFlow fit every industry with employees; ConBase / LandCore have target industries.
+    public static readonly string[] DefaultConBaseKeywords =
+        { "xay dung", "xay lap", "construction", "thi cong", "co khi", "ha tang", "ket cau", "noi that", "mep", "kien truc", "tu van thiet ke" };
+    public static readonly string[] DefaultLandCoreKeywords =
+        { "bat dong san", "real estate", "dia oc", "nha o", "khu do thi", "san giao dich", "chu dau tu", "property" };
 
-    private static readonly string[] NeedKeywords =
+    public static readonly string[] DefaultNeedKeywords =
     {
         "phan mem", "software", "quan ly", "quan tri", "erp", "crm", "hrm", "cham cong", "tinh luong", "luong", "bao hiem", "nhan su",
         "du toan", "du an", "vat tu", "kho", "thau phu", "gio hang", "bang gia", "dai ly", "tu dong hoa", "automation", "ai", "so hoa", "chuyen doi so", "trien khai"
     };
 
-    private static readonly string[] DecisionTitles =
+    public static readonly string[] DefaultDecisionTitles =
     {
         "giam doc", "tong giam doc", "pho giam doc", "chu tich", "ceo", "cfo", "coo", "cto", "cio", "founder", "owner", "chu doanh nghiep",
         "truong phong", "head", "director", "manager", "ke toan truong", "hr manager"
     };
 
-    public static LeadScoreResult Score(LeadScoringInput i)
+    /// <summary>
+    /// Scores with the given configuration (built-in defaults when null). Each criterion is evaluated on its built-in scale and
+    /// rescaled to the configured weight, so explanations stay the same and the total stays within 0-100.
+    /// </summary>
+    public static LeadScoreResult Score(LeadScoringInput i, LeadScoringConfig? config = null)
     {
-        var reasons = new List<ScoreReason>();
+        var cfg = config ?? LeadScoringConfig.Default;
+        var raw = new List<ScoreReason>();
+        var reasons = raw;
         var industry = Norm(i.Industry);
         var text = Norm($"{i.Needs} {i.Message}");
 
@@ -76,7 +160,7 @@ public static class LeadScorer
         string industryWhy;
         if (i.ProductLine is ProductLines.ConBase or ProductLines.LandCore)
         {
-            var kws = IndustryKeywords[i.ProductLine];
+            var kws = i.ProductLine == ProductLines.ConBase ? cfg.ConBaseIndustryKeywords : cfg.LandCoreIndustryKeywords;
             if (industry.Length == 0) { industryPts = 5; industryWhy = "Chưa có thông tin ngành nghề"; }
             else if (kws.Any(k => HasWord(industry, k))) { industryPts = 15; industryWhy = $"Ngành '{i.Industry}' phù hợp trực tiếp với {ProductLines.DisplayName(i.ProductLine)}"; }
             else { industryPts = 3; industryWhy = $"Ngành '{i.Industry}' không phải ngành mục tiêu của {ProductLines.DisplayName(i.ProductLine)}"; }
@@ -102,7 +186,7 @@ public static class LeadScorer
         reasons.Add(new("company_size", sizePts, 15, sizeWhy));
 
         // 3. Software need (15)
-        var needHits = NeedKeywords.Count(k => HasWord(text, k));
+        var needHits = cfg.NeedKeywords.Count(k => HasWord(text, k));
         var needPts = Math.Min(15, needHits * 4 + (text.Length > 30 ? 3 : 0));
         reasons.Add(new("software_need", needPts, 15, needHits > 0 ? $"Nội dung yêu cầu nêu {needHits} nhu cầu phần mềm cụ thể" : text.Length > 0 ? "Có nội dung yêu cầu nhưng chưa nêu rõ nhu cầu" : "Chưa có mô tả nhu cầu"));
 
@@ -139,7 +223,7 @@ public static class LeadScorer
         {
             true => (10, "Đã xác định người ra quyết định"),
             false => (2, "Người liên hệ không phải người ra quyết định"),
-            _ when title.Length > 0 && DecisionTitles.Any(t => HasWord(title, t)) => (8, $"Chức danh '{i.JobTitle}' có thẩm quyền quyết định"),
+            _ when title.Length > 0 && cfg.DecisionTitles.Any(t => HasWord(title, t)) => (8, $"Chức danh '{i.JobTitle}' có thẩm quyền quyết định"),
             _ => (3, "Chưa xác định người ra quyết định"),
         };
         reasons.Add(new("decision_maker", dmPts, 10, dmWhy));
@@ -156,13 +240,18 @@ public static class LeadScorer
         readiness = Math.Min(10, readiness);
         reasons.Add(new("deployment_readiness", readiness, 10, facts.Count > 0 ? "Thông tin xác minh được: " + string.Join(", ", facts) : "Thiếu thông tin doanh nghiệp để xác minh"));
 
+        reasons = raw.Select(r => Rescale(r, cfg.Weight(r.Criterion))).ToList();
         var score = Math.Clamp(reasons.Sum(r => r.Points), 0, 100);
-        var grade = score >= 70 ? "HOT" : score >= 45 ? "WARM" : "COLD";
+        var grade = score >= cfg.HotThreshold ? "HOT" : score >= cfg.WarmThreshold ? "WARM" : "COLD";
         var hasContact = !string.IsNullOrWhiteSpace(i.Phone) || !string.IsNullOrWhiteSpace(i.Email);
-        var qualification = score >= 45 && hasContact && i.RequestType != RequestTypes.Support ? LeadQualifications.Qualified : LeadQualifications.Unqualified;
+        var qualification = score >= cfg.QualifiedThreshold && hasContact && i.RequestType != RequestTypes.Support ? LeadQualifications.Qualified : LeadQualifications.Unqualified;
         var priority = grade == "HOT" || i.RequestType is RequestTypes.Demo or RequestTypes.Pricing ? "HIGH" : grade == "WARM" ? "MEDIUM" : "LOW";
         return new LeadScoreResult(score, grade, qualification, priority, reasons);
     }
+
+    /// <summary>Points on the built-in scale (MaxPoints) → points on the configured weight (identity when the weight is the default).</summary>
+    private static ScoreReason Rescale(ScoreReason r, int weight) =>
+        r.MaxPoints == weight ? r : r with { Points = r.MaxPoints == 0 ? 0 : (int)Math.Round(r.Points * (double)weight / r.MaxPoints, MidpointRounding.AwayFromZero), MaxPoints = weight };
 
     public static int? EstimateFromSizeBand(string? band) => band?.Trim() switch
     {

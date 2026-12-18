@@ -118,7 +118,7 @@ INSERT INTO ai.Insights (InsightType, UserId, ForDate, Title, Body, DataJson) OU
         if (notifier is not null)
         {
             var nid = await notifier.NotifyAsync(conn, tx, userId, "AI_DAILY_DIGEST", title, body, "/ai/insights", "AI_INSIGHT", id, ct);
-            await conn.ExecuteAsync(new CommandDefinition("UPDATE ai.Insights SET NotificationId=@nid WHERE Id=@id", new { nid, id }, tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition("UPDATE ai.Insights SET NotificationId=@nid WHERE Id=@id", new { nid = nid == 0 ? (long?)null : nid, id }, tx, cancellationToken: ct));
         }
         await tx.CommitAsync(ct);
         return true;

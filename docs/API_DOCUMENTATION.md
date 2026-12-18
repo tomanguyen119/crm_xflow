@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **337 endpoint** trong 58 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **365 endpoint** trong 63 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -19,7 +19,11 @@
 |---|---|---|
 | GET | `/api/v1/activities` |  |
 | POST | `/api/v1/activities` |  |
+| GET | `/api/v1/activities/{id}` |  |
+| PUT | `/api/v1/activities/{id}` |  |
 | DELETE | `/api/v1/activities/{id}` |  |
+| POST | `/api/v1/activities/{id}/complete` |  |
+| POST | `/api/v1/activities/{id}/cancel` |  |
 
 ## AiActions
 
@@ -222,6 +226,12 @@
 | DELETE | `/api/v1/files/{id}` |  |
 | GET | `/api/v1/files/{id}/download` |  |
 
+## GlobalSearch
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/search` |  |
+
 ## Holidays
 
 | Method | Path | Mô tả |
@@ -315,6 +325,25 @@
 | GET | `/api/v1/messaging/providers` |  |
 | PUT | `/api/v1/messaging/providers/{channel}` |  |
 | POST | `/api/v1/messaging/providers/{channel}/test` |  |
+
+## MySessions
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/auth/sessions` |  |
+| DELETE | `/api/v1/auth/sessions/{sessionId}` |  |
+| POST | `/api/v1/auth/sessions/revoke-others` |  |
+
+## NotificationCenter
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/notifications/history` |  |
+| GET | `/api/v1/notifications/types` |  |
+| POST | `/api/v1/notifications/{id}/unread` |  |
+| POST | `/api/v1/notifications/history/read-all` |  |
+| GET | `/api/v1/notifications/preferences` |  |
+| PUT | `/api/v1/notifications/preferences` |  |
 
 ## Notifications
 
@@ -618,6 +647,14 @@
 | PUT | `/api/v1/users/{id}/skills` |  |
 | GET | `/api/v1/skills/search` |  |
 
+## UserSessions
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/users/{userId}/sessions` |  |
+| DELETE | `/api/v1/users/{userId}/sessions/{sessionId}` |  |
+| POST | `/api/v1/users/{userId}/sessions/revoke-all` |  |
+
 ## WorkflowExecutions
 
 | Method | Path | Mô tả |
@@ -639,4 +676,20 @@
 | POST | `/api/v1/workflows/{id}/activate` |  |
 | POST | `/api/v1/workflows/{id}/pause` |  |
 | POST | `/api/v1/workflows/{id}/test-run` |  |
+
+## WorkspaceSettings
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/settings/reminders` |  |
+| PUT | `/api/v1/settings/reminders` |  |
+| GET | `/api/v1/settings/lead-scoring` |  |
+| PUT | `/api/v1/settings/lead-scoring` |  |
+| POST | `/api/v1/settings/lead-scoring/reset` |  |
+| POST | `/api/v1/settings/lead-scoring/preview` |  |
+| POST | `/api/v1/settings/lead-scoring/rescore` |  |
+| GET | `/api/v1/settings/retention` |  |
+| PUT | `/api/v1/settings/retention` |  |
+| POST | `/api/v1/settings/retention/preview` |  |
+| POST | `/api/v1/settings/retention/purge` |  |
 

@@ -11,11 +11,27 @@ namespace XFlow.Crm.Api.Controllers.Crm;
 public sealed class ActivitiesController : ControllerBase
 {
     private readonly ActivityService _activities;
-    public ActivitiesController(ActivityService activities) => _activities = activities;
+    private readonly ICurrentUser _user;
+    public ActivitiesController(ActivityService activities, ICurrentUser user) { _activities = activities; _user = user; }
 
+    /// <summary>from/to (UTC, [from, to), max 120 days) filter ActivityAt; mine=true keeps the caller's own activities (calendar).</summary>
     [HttpGet, HasPermission(Permissions.ActivitiesManage)]
     public Task<PagedResult<ActivityDto>> List([FromQuery] string? entityType, [FromQuery] long? entityId, [FromQuery] long? customerId,
-        [FromQuery] PageRequest page, CancellationToken ct) => _activities.ListAsync(new ActivityQuery(entityType, entityId, customerId), page, ct);
+        [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] bool? mine, [FromQuery] string? status, [FromQuery] string? activityType,
+        [FromQuery] PageRequest page, CancellationToken ct) =>
+        _activities.ListAsync(new ActivityQuery(entityType, entityId, customerId, from, to, mine == true ? _user.UserId ?? -1 : null, status, activityType), page, ct);
+
+    [HttpGet("{id:long}"), HasPermission(Permissions.ActivitiesManage)]
+    public Task<ActivityDto> Get(long id, CancellationToken ct) => _activities.GetAsync(id, ct);
+
+    [HttpPut("{id:long}"), HasPermission(Permissions.ActivitiesManage)]
+    public Task<ActivityDto> Update(long id, [FromBody] ActivityInput input, CancellationToken ct) => _activities.UpdateAsync(id, input, ct);
+
+    [HttpPost("{id:long}/complete"), HasPermission(Permissions.ActivitiesManage)]
+    public Task<ActivityDto> Complete(long id, [FromBody] ActivityCompleteInput input, CancellationToken ct) => _activities.CompleteAsync(id, input, ct);
+
+    [HttpPost("{id:long}/cancel"), HasPermission(Permissions.ActivitiesManage)]
+    public Task<ActivityDto> Cancel(long id, [FromBody] ActivityCompleteInput input, CancellationToken ct) => _activities.CancelAsync(id, input, ct);
 
     [HttpPost, HasPermission(Permissions.ActivitiesManage)]
     public async Task<IActionResult> Create([FromBody] ActivityInput input, CancellationToken ct) =>
@@ -34,11 +50,12 @@ public sealed class TasksController : ControllerBase
     private readonly TaskService _tasks;
     public TasksController(TaskService tasks) => _tasks = tasks;
 
-    /// <summary>assignee=me|{userId}; overdue=true returns open tasks past their due time.</summary>
+    /// <summary>assignee=me|{userId}; overdue=true returns open tasks past their due time; dueFrom/dueTo (UTC, [from, to)) filter DueAt.</summary>
     [HttpGet, HasPermission(Permissions.TasksView)]
     public Task<PagedResult<TaskDto>> List([FromQuery] string? assignee, [FromQuery] string? status, [FromQuery] string? entityType,
-        [FromQuery] long? entityId, [FromQuery] bool? overdue, [FromQuery] PageRequest page, CancellationToken ct) =>
-        _tasks.ListAsync(new TaskQuery(assignee, status, entityType, entityId, overdue), page, ct);
+        [FromQuery] long? entityId, [FromQuery] bool? overdue, [FromQuery] DateTime? dueFrom, [FromQuery] DateTime? dueTo, [FromQuery] PageRequest page,
+        CancellationToken ct) =>
+        _tasks.ListAsync(new TaskQuery(assignee, status, entityType, entityId, overdue, dueFrom, dueTo), page, ct);
 
     [HttpGet("{id:long}"), HasPermission(Permissions.TasksView)]
     public Task<TaskDto> Get(long id, CancellationToken ct) => _tasks.GetAsync(id, ct);

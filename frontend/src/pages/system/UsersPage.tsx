@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { KeyRound, Pencil, Plus, Power, Shield } from 'lucide-react';
+import { KeyRound, MonitorSmartphone, Pencil, Plus, Power, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type Paged } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -20,6 +20,7 @@ import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
 import { Checkbox, EnumSelect, Field, Input, Select } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { Badge, BoolBadge } from '@/components/ui/Badge';
+import { UserSessionsDialog } from '@/components/workspace/SessionsPanel';
 
 export interface User { id: number; email: string; fullName: string; customerId?: number | null; customerName?: string | null; phone?: string | null; title?: string | null; departmentId?: number | null; departmentName?: string | null; userType?: string; preferredLanguage?: string; isActive: boolean; twoFactorEnabled?: boolean; lastLoginAt?: string | null; roles?: string[]; roleCodes?: string[]; rowVersion?: string }
 export interface Role { id: number; code: string; name: string; description?: string | null; isSystem?: boolean; dataScope: string; permissionCodes?: string[]; rowVersion?: string }
@@ -160,6 +161,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<User | null | 'new'>(null);
   const [rolesFor, setRolesFor] = useState<User | null>(null);
   const [pwFor, setPwFor] = useState<User | null>(null);
+  const [sessionsFor, setSessionsFor] = useState<User | null>(null);
   const active = useApiMutation({ fn: (u: User) => api.put(`users/${u.id}/active`, { isActive: !u.isActive }), invalidate: [['users']] });
   const manage = can(P.UsersManage);
   const f = lp.params.filters;
@@ -187,6 +189,7 @@ export default function UsersPage() {
               <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} title={t('common.edit')} onClick={() => setEditing(u)} />
               <Button size="sm" variant="ghost" icon={<Shield className="h-4 w-4" />} title={t('users.setRoles')} onClick={() => setRolesFor(u)} />
               <Button size="sm" variant="ghost" icon={<KeyRound className="h-4 w-4" />} title={t('users.resetPassword')} onClick={() => setPwFor(u)} />
+              <Button size="sm" variant="ghost" icon={<MonitorSmartphone className="h-4 w-4" />} title={t('workspace.sessions.manage')} aria-label={t('workspace.sessions.manage')} onClick={() => setSessionsFor(u)} />
               <Button size="sm" variant="ghost" icon={<Power className={u.isActive ? 'h-4 w-4 text-red-500' : 'h-4 w-4 text-accent-600'} />} title={u.isActive ? t('users.deactivate') : t('users.activate')} onClick={() => active.mutate(u)} />
             </div>
           ) },
@@ -196,6 +199,7 @@ export default function UsersPage() {
       <UserDialog open={editing !== null} onClose={() => setEditing(null)} user={editing === 'new' ? null : editing} />
       <RolesDialog user={rolesFor} onClose={() => setRolesFor(null)} />
       <ResetPasswordDialog user={pwFor} onClose={() => setPwFor(null)} />
+      <UserSessionsDialog user={sessionsFor} onClose={() => setSessionsFor(null)} />
     </div>
   );
 }

@@ -12,7 +12,9 @@ public static class CrmCodes
     public static readonly string[] CompanySizes = { "1-10", "11-50", "51-200", "201-500", "501-1000", "1000+" };
     public static readonly string[] ContactRoles = { "REPRESENTATIVE", "DECISION_MAKER", "IT", "BUSINESS", "FINANCE", "OTHER" };
     public static readonly string[] ActivityEntityTypes = { "LEAD", "CUSTOMER", "CONTACT", "OPPORTUNITY", "QUOTATION", "CONTRACT" };
-    public static readonly string[] ActivityTypes = { "CALL", "EMAIL", "MEETING", "DEMO", "CONSULT", "DOCUMENT", "QUOTE", "FOLLOWUP", "NOTE", "SMS", "ZALO", "SYSTEM" };
+    public static readonly string[] ActivityTypes = { "CALL", "EMAIL", "MEETING", "DEMO", "CONSULT", "DOCUMENT", "QUOTE", "FOLLOWUP", "NOTE", "SMS", "ZALO", "SYSTEM", "APPOINTMENT" };
+    /// <summary>Activity lifecycle: PLANNED (calendar item, may carry a reminder) → DONE or CANCELLED. Logged interactions are DONE.</summary>
+    public static readonly string[] ActivityStatuses = { "PLANNED", "DONE", "CANCELLED" };
     public static readonly string[] TaskStatuses = { "OPEN", "IN_PROGRESS", "DONE", "CANCELLED" };
 
     /// <summary>Lead statuses considered "open" work for an owner (used for assignment load balancing).</summary>

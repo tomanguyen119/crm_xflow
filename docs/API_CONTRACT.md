@@ -30,8 +30,8 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `opportunities` GET(stage, ownerUserId, customerId, productId) / `GET opportunities/pipeline` → `[{stage,count,totalValue,weightedValue,items[]}]` / GET {id} (incl. stageHistory) / POST / PUT {id} / DELETE {id}
   - PUT on a WON/LOST opportunity cannot change `probability` (fixed 100 / 0): 422 `probability_locked` (sending the current value is fine)
 - `POST opportunities/{id}/stage {stage,note?,winLossReason?}` — `winLossReason` required for WON/LOST (400); same stage 422 `stage_unchanged` (also what the losers of concurrent identical requests get: the deal closes once, one `opportunity.won`); probability is reset to the stage default. Reopening a closed deal (WON/LOST → any other stage, incl. WON↔LOST) needs permission `opportunities.reopen` (ADMIN, EXECUTIVE, SALES_MANAGER; else 403) and `note` as the reason (400); a WON deal with a non-cancelled contract cannot be reopened: 422 `opportunity_has_contract`
-- `activities` GET(entityType, entityId, customerId) / POST / DELETE {id}
-- `tasks` GET(assignee=me|{id}, status, entityType, entityId, overdue) / POST / PUT {id} / `POST tasks/{id}/complete` / `POST tasks/{id}/status {status}`
+- `activities` GET(entityType, entityId, customerId, from, to (UTC, ≤ 120 days), mine, status, activityType) / GET {id} / POST / PUT {id} (rowVersion) / DELETE {id} · `POST activities/{id}/complete|cancel {outcome?, rowVersion?}` (PLANNED only, else 422 `activity_not_planned`) — body adds `status` (PLANNED|DONE, default DONE), `location`, `reminderMinutes` (PLANNED only)
+- `tasks` GET(assignee=me|{id}, status, entityType, entityId, overdue, dueFrom, dueTo) / POST / PUT {id} / `POST tasks/{id}/complete` / `POST tasks/{id}/status {status}`
 
 ## Sales documents (agent 3)
 - `products` GET(productLine, isActive) / GET {id} (incl. modules) / POST / PUT {id} / DELETE {id} · `products/{id}/modules` POST · `product-modules/{id}` PUT / DELETE
@@ -202,6 +202,17 @@ Details: `docs/modules/marketing.md`. Permissions: campaigns.view / campaigns.ma
 - `GET marketing/campaigns/{id}/stats` → `{audience, queued, sent, skipped, skippedByReason[], failed, excludedFromAudience[], uniqueOpens, uniqueClicks, totalOpens, totalClicks, openRate, ctr, clickToOpenRate, unsubscribes, unsubscribeRate, leadsCreated, leadsConverted, returningLeads, conversionRate, budget, actualCost, messageCost, totalCost, currency, costPerLead, budgetUsedPercent, variants[], links[{key, url, isAuto, totalClicks, uniqueClicks}]}`
 - Public (no auth): `GET /api/public/m/o/{token}` (1×1 GIF) · `GET /api/public/m/c/{token}` (302 to the stored campaign link, 404 otherwise)
 - Automation trigger events: `campaign.sent`, `campaign.link_clicked` (entity type CAMPAIGN; payload has leadId/contactId/customerId, context loads lead/contact; `link_clicked` also `autoTracked`). The workflow limit `maxRunsPerEntityPerDay` counts these per recipient (lead, else contact, else campaign recipient), not per campaign.
+
+## Workspace (calendar, notifications, sessions, search, admin settings)
+Details: `docs/modules/workspace.md`.
+- `GET notifications/history?type&read&from&to&search` (paged) · `GET notifications/types` → `[{type,total,unread}]` · `POST notifications/{id}/unread` · `POST notifications/history/read-all?type&from&to&search` → `{updated}`
+- `GET|PUT notifications/preferences` → `[{type, group, inApp, email, isCustomized}]`; PUT body `[{type, inApp, email}]`
+- `GET auth/sessions` → `[{id, createdAt, lastUsedAt, expiresAt, ipAddress, userAgent, firstIpAddress, isCurrent}]` · `DELETE auth/sessions/{id}` · `POST auth/sessions/revoke-others` → `{revoked}` (422 `current_session_unknown` without a `sid` claim)
+- `users/{id}/sessions` GET / DELETE {sid} / `POST …/revoke-all` → `{revoked}` (`users.manage`)
+- `GET search?q&limit=5&groups=` → `{query, groups:[{key, total, items:[{id, title, subtitle, status, link}]}]}` (groups: leads, customers, contacts, opportunities, quotations, contracts, projects, tickets, products)
+- `GET settings/reminders` (signed in) / `PUT` (`settings.manage`) `{paymentDueDays[], notifyAccountants, defaultActivityReminderMinutes}` → `{value, updatedAt, updatedBy}`
+- `settings/lead-scoring` GET → `{config, defaults, isDefault, updatedAt, updatedBy}` / PUT `{weights{criterion:int}, hotThreshold, warmThreshold, qualifiedThreshold, needKeywords[], decisionTitles[], conBaseIndustryKeywords[], landCoreIndustryKeywords[]}` · `POST …/reset` · `POST …/preview {config, input}` → `{score, grade, qualification, priority, reasons[]}` · `POST …/rescore` → `{scanned, changed, gradeCounts}` (`settings.manage`)
+- `settings/retention` GET / PUT `{auditLogDays?, integrationLogDays?, messageLogDays?, notificationDays?, autoPurgeEnabled}` (400 below the minimums) · `POST …/preview` / `POST …/purge` (422 `retention_settings_invalid` if the stored settings are invalid) → `{dryRun, ranAt, total, targets:[{category, table, days, cutoff, rows}]}` (`settings.manage`)
 
 ## AI Agent Center
 Staff only (customer accounts get 403). Details: `docs/modules/ai-agents.md`. Errors are problem+json; business errors carry `code`.

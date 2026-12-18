@@ -49,9 +49,9 @@ public sealed record TwoFactorRequiredResponse(bool RequiresTwoFactor = true);
 public enum LoginOutcome { Success, RequiresTwoFactor, Failed }
 
 /// <summary>Result of credential verification. Access tokens are issued by the API layer (IJwtTokenService).</summary>
-public sealed record LoginResult(LoginOutcome Outcome, long UserId = 0, string? RefreshToken = null);
+public sealed record LoginResult(LoginOutcome Outcome, long UserId = 0, string? RefreshToken = null, Guid? SessionId = null);
 
-public sealed record RefreshResult(long UserId, string RefreshToken);
+public sealed record RefreshResult(long UserId, string RefreshToken, Guid? SessionId = null);
 
 // ---------------- Users ----------------
 public sealed record UserListQuery(int Page = 1, int PageSize = 20, string? Search = null, string? SortBy = null, bool SortDesc = false,

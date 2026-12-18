@@ -213,13 +213,14 @@ LEFT JOIN crm.Leads d ON d.Id = l.DuplicateOfLeadId";
         }
 
         var interactions = await CountPriorRegistrationsAsync(conn, tx, id, n.NormalizedPhone, n.NormalizedEmail, n.TaxCode, ct);
+        var scoring = _services.GetService<ILeadScoringConfigProvider>() is { } scoringProvider ? await scoringProvider.GetAsync(ct) : null;
         var score = LeadScorer.Score(new LeadScoringInput
         {
             ProductLine = productLine, Industry = n.Industry, CompanySize = n.CompanySize, EmployeeCount = n.EmployeeCount, RequestType = old.RequestType,
             CompanyName = n.CompanyName, TaxCode = n.TaxCode, Email = n.NormalizedEmail, Phone = n.NormalizedPhone ?? n.Phone, Website = n.Website,
             Needs = input.Needs, Message = input.Message, Budget = input.Budget, HasDecisionMaker = input.HasDecisionMaker, JobTitle = n.JobTitle,
             InteractionCount = interactions, MarketingConsent = input.MarketingConsent
-        });
+        }, scoring);
         var now = _clock.UtcNow;
         var rows = await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE crm.Leads SET FullName=@FullName, Phone=@Phone, NormalizedPhone=@NormalizedPhone, Email=@Email, NormalizedEmail=@NormalizedEmail,
@@ -263,13 +264,14 @@ SELECT COUNT(*) FROM crm.Leads WHERE IsDeleted = 0 AND Id < @id
         await using var tx = await conn.BeginTransactionAsync(ct);
         var l = await GetScopedAsync(conn, tx, id, ct);
         var interactions = await CountPriorRegistrationsAsync(conn, tx, id, l.NormalizedPhone, l.Email, l.TaxCode, ct);
+        var scoring = _services.GetService<ILeadScoringConfigProvider>() is { } scoringProvider ? await scoringProvider.GetAsync(ct) : null;
         var score = LeadScorer.Score(new LeadScoringInput
         {
             ProductLine = l.ProductLine, Industry = l.Industry, CompanySize = l.CompanySize, EmployeeCount = l.EmployeeCount, RequestType = l.RequestType,
             CompanyName = l.CompanyName, TaxCode = l.TaxCode, Email = l.Email, Phone = l.NormalizedPhone ?? l.Phone, Website = l.Website, Needs = l.Needs,
             Message = l.Message, Budget = l.Budget, HasDecisionMaker = l.HasDecisionMaker, JobTitle = l.JobTitle, InteractionCount = interactions,
             MarketingConsent = l.MarketingConsent
-        });
+        }, scoring);
         var now = _clock.UtcNow;
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE crm.Leads SET Score=@Score, Grade=@Grade, Qualification=@Qualification, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority,

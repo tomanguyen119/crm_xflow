@@ -39,6 +39,7 @@ docs/                           conventions, API contract, module docs
 | Integration hub | signed website API, idempotency, rate limits, webhook events, two-way sync (CRM → website callbacks) | `intg` |
 | Automation & messaging | outbox dispatcher, workflow engine, scheduler (stale/overdue/expiring), email/Zalo/SMS adapters, consent/unsubscribe/frequency cap | `wf`, `mkt` |
 | Reporting & discovery | dashboards, report exports, lead discovery campaigns/connectors/review queue | read models, `discovery` |
+| Workspace | activity calendar & reminders (appointments, payment due), notification center & preferences, sign-in sessions, global search, lead-scoring and data-retention settings (see docs/modules/workspace.md) | `crm.Activities`, `core.NotificationPreferences`, `core.Settings` |
 
 Modules talk only through the contracts in `Core/Contracts/ModuleContracts.cs` (`ILeadIntakeService`, `ITaskWriter`,
 `INotificationWriter`, `IMessageService`, `IEventPublisher`, `IDomainEventHandler`, ...). Each module registers itself in
@@ -75,6 +76,12 @@ PBKDF2 password hashing (ASP.NET Identity hasher), lockout, refresh-token rotati
 security-stamp revocation, RBAC (15 roles, 45 permissions) + data scopes, customer users restricted to their own customer,
 AES-256-GCM for stored secrets, API keys stored as SHA-256 hashes, HMAC request signing, rate limiting, parameterised SQL
 only, security headers, upload allowlist + size limit + optional ClamAV, audit trail.
+Sign-in sessions: each refresh-token family is a session and access tokens carry its id (`sid` claim); users can list and sign out
+their sessions (or all others), administrators with `users.manage` can do so for any user; a revoked session's access tokens are
+rejected within `Jwt:StampCacheSeconds` and every revoke is audited. Data retention: administrators set retention periods for the
+audit log (≥ 365 days), integration and message logs and notifications (≥ 30 days); purges (manual or scheduled) delete only
+operational log rows past their period, never business records, show a dry-run count first and are audited (`retention.purged`).
+Notification e-mails are opt-in per type and go through the outbox and the messaging consent/dedupe pipeline.
 
 ## 9. Scalability
 Stateless API instances behind a load balancer; workers use DB leases (`LockedUntil`) so they can scale out safely;

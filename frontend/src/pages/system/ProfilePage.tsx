@@ -13,6 +13,7 @@ import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { Field, Input } from '@/components/ui/form';
 import { Badge, BoolBadge } from '@/components/ui/Badge';
 import { LanguageSwitch } from '@/components/layout/LanguageSwitch';
+import { MySessionsCard } from '@/components/workspace/SessionsPanel';
 
 /** Role name: from GET roles when the user may read it (users.view), else the translated seeded role, else the code. */
 function useRoleNames() {
@@ -94,6 +95,7 @@ export default function ProfilePage() {
           )}
         </Card>
       </div>
+      <MySessionsCard />
     </div>
   );
 }

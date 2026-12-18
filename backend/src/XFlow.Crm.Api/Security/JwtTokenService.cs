@@ -22,6 +22,9 @@ public interface IJwtTokenService
 {
     /// <summary>Loads the user's roles/permissions/data scope from the database and issues a signed access token.</summary>
     Task<IssuedAccessToken> IssueAsync(long userId, CancellationToken ct = default);
+
+    /// <summary>Same, bound to a sign-in session (refresh-token family): the token carries it as "sid" and stops working when the session is revoked.</summary>
+    Task<IssuedAccessToken> IssueAsync(long userId, Guid? sessionId, CancellationToken ct = default) => IssueAsync(userId, ct);
 }
 
 public sealed class JwtTokenService : IJwtTokenService
@@ -30,7 +33,9 @@ public sealed class JwtTokenService : IJwtTokenService
     private readonly JwtOptions _opt;
     public JwtTokenService(IDbConnectionFactory db, JwtOptions opt) { _db = db; _opt = opt; }
 
-    public async Task<IssuedAccessToken> IssueAsync(long userId, CancellationToken ct = default)
+    public Task<IssuedAccessToken> IssueAsync(long userId, CancellationToken ct = default) => IssueAsync(userId, null, ct);
+
+    public async Task<IssuedAccessToken> IssueAsync(long userId, Guid? sessionId, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         var user = await conn.QuerySingleOrDefaultAsync<(long Id, string Email, string FullName, string UserType, long? DepartmentId, long? CustomerId, Guid SecurityStamp, string PreferredLanguage)>(
@@ -58,6 +63,7 @@ JOIN sec.Permissions p ON p.Id=rp.PermissionId WHERE ur.UserId=@userId", new { u
             new("lang", user.PreferredLanguage),
             new(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
         };
+        if (sessionId is not null) claims.Add(new(XFlow.Crm.Infrastructure.Workspace.SessionClaims.SessionId, sessionId.Value.ToString()));
         if (user.DepartmentId is not null) claims.Add(new(CrmClaims.Department, user.DepartmentId.ToString()!));
         if (user.CustomerId is not null) claims.Add(new(CrmClaims.Customer, user.CustomerId.ToString()!));
         claims.AddRange(roles.Select(r => new Claim(ClaimTypes.Role, r.Code)));

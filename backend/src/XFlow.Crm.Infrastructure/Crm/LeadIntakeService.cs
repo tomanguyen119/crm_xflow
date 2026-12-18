@@ -141,13 +141,14 @@ WHERE IsDeleted = 0
         var (productLine, productId) = await ResolveProductAsync(conn, tx, cmd, ct);
 
         // ---- scoring ---------------------------------------------------------------------------------
+        var scoring = _services.GetService<ILeadScoringConfigProvider>() is { } scoringProvider ? await scoringProvider.GetAsync(ct) : null;
         var score = LeadScorer.Score(new LeadScoringInput
         {
             ProductLine = productLine, Industry = n.Industry, CompanySize = n.CompanySize, EmployeeCount = n.EmployeeCount,
             RequestType = n.RequestType, CompanyName = n.CompanyName, TaxCode = n.TaxCode, Email = n.NormalizedEmail, Phone = n.NormalizedPhone ?? n.Phone,
             Website = n.Website, Needs = cmd.Needs, Message = cmd.Message, Budget = cmd.Budget, JobTitle = n.JobTitle,
             InteractionCount = priorRegistrations, MarketingConsent = cmd.MarketingConsent
-        });
+        }, scoring);
 
         // ---- assignment ------------------------------------------------------------------------------
         long? ownerId = isDuplicate

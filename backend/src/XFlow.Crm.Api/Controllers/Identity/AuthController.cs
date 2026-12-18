@@ -29,9 +29,9 @@ public sealed class AuthController : ControllerBase
         return new ObjectResult(problem) { StatusCode = 401, ContentTypes = { "application/problem+json" } };
     }
 
-    private async Task<LoginResponse> BuildAsync(long userId, string refreshToken, CancellationToken ct)
+    private async Task<LoginResponse> BuildAsync(long userId, string refreshToken, Guid? sessionId, CancellationToken ct)
     {
-        var token = await _tokens.IssueAsync(userId, ct);
+        var token = await _tokens.IssueAsync(userId, sessionId, ct);
         var user = await _auth.GetUserAsync(userId, ct);
         return new LoginResponse(token.Token, token.ExpiresAt, refreshToken, user);
     }
@@ -46,7 +46,7 @@ public sealed class AuthController : ControllerBase
         return result.Outcome switch
         {
             LoginOutcome.RequiresTwoFactor => Ok(new TwoFactorRequiredResponse()),
-            LoginOutcome.Success => Ok(await BuildAsync(result.UserId, result.RefreshToken!, ct)),
+            LoginOutcome.Success => Ok(await BuildAsync(result.UserId, result.RefreshToken!, result.SessionId, ct)),
             _ => Unauthorized401("invalid_credentials", "Email hoặc mật khẩu không đúng / Invalid e-mail or password.")
         };
     }
@@ -58,7 +58,7 @@ public sealed class AuthController : ControllerBase
         try
         {
             var r = await _auth.RefreshAsync(req.RefreshToken, UserAgent, ct);
-            return Ok(await BuildAsync(r.UserId, r.RefreshToken, ct));
+            return Ok(await BuildAsync(r.UserId, r.RefreshToken, r.SessionId, ct));
         }
         catch (UnauthorizedAccessException)
         {
@@ -85,7 +85,7 @@ public sealed class AuthController : ControllerBase
     public async Task<LoginResponse> ChangePassword([FromBody] ChangePasswordRequest req, CancellationToken ct)
     {
         var r = await _auth.ChangePasswordAsync(Me, req, UserAgent, ct);
-        return await BuildAsync(r.UserId, r.RefreshToken, ct);
+        return await BuildAsync(r.UserId, r.RefreshToken, r.SessionId, ct);
     }
 
     [HttpPut("me/language")]

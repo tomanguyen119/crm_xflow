@@ -42,7 +42,7 @@ public static class DiscoveryFit
     }
 
     public static DiscoveryEvaluation Evaluate(CampaignFitContext campaign, DiscoveredCompany company, CompanyEnrichment? enrichment,
-        string? phone, string? email, string? website, string? taxCode, string? province)
+        string? phone, string? email, string? website, string? taxCode, string? province, LeadScoringConfig? scoring = null)
     {
         var (industry, industrySource) = GuessIndustry(company, enrichment);
         var needs = enrichment is { Verified: true }
@@ -62,7 +62,7 @@ public static class DiscoveryFit
             Phone = phone,
             Website = website,
             Needs = needs,
-        });
+        }, scoring);
 
         var reasons = score.Reasons.ToList();
         // Campaign targeting notes (explanations only; points come from LeadScorer)

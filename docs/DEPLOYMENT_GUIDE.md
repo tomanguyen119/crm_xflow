@@ -38,6 +38,7 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` — honoured only in `Development`; in any other environment the API refuses to start with it |
 | `Network__PrivateAllowlist__{i}__target`, `Network__PrivateAllowlist__{i}__purposes__{j}` | on-premise | private hosts/networks that outbound integrations may reach, per purpose — see 1.1 |
 | `Delivery__SlaRecalcInlineLimit`, `Delivery__SlaRecalcBatchSize` | – | defaults 200 / 100: open tickets re-timed inside a holiday change request; above the limit the work is queued for the outbox worker in batches |
+| `Workspace__ReminderScanIntervalMinutes`, `Workspace__RetentionIntervalHours` | – | defaults 1 / 6: appointment and payment-due reminder scan, and the data-retention job (it purges only when *Automatic purge* is on in System > Reminders & retention). Both run on the worker instance (`Workers__Enabled=true`) |
 
 Provider credentials (SMTP, Zalo, SMS, e-sign, Google Places ...) are **not** environment variables: administrators enter
 them in the application (stored encrypted in `core.Settings` / `discovery.Sources`).
@@ -253,6 +254,8 @@ server {
 * **Provider keys (Google Places, SMTP, Zalo, SMS)**: rotate at the provider, then update them in the admin UI. Restrict the Google API key to the *Places API (New)* and to the server's egress IP.
 * **SQL login password**: change the login password, update `ConnectionStrings__Crm`, restart the API.
 
+* **Sign-in sessions**: on suspicion of a stolen token, sign the user's sessions out (Users > sessions button, or the user's own profile > Sign-in sessions) and reset the password; access tokens of a revoked session stop working within `Jwt__StampCacheSeconds` (default 60 s).
+
 ## 7. Scaling and background workers
 
 * The API is stateless (JWT auth; files on `Storage__RootPath`), so it scales horizontally behind a load balancer. With more than one instance, `Storage__RootPath` must be a shared volume (NFS/SMB/Azure Files) and the instances must share the same `Jwt__SigningKey` and `Security__DataEncryptionKey`.
@@ -265,7 +268,7 @@ server {
 
 * Logs go to stdout/stderr (`docker compose logs`, IIS: enable `stdoutLogEnabled` only for troubleshooting or configure the Windows Event Log provider). Ship container logs with the Docker logging driver (e.g. `json-file` with rotation `max-size=50m,max-file=5`, or Loki / Elasticsearch / Azure Monitor).
 * Levels: `Logging__LogLevel__Default=Information`, `Microsoft.AspNetCore=Warning`. Unhandled errors are logged with the request `traceId`, which is also returned in every error response (`problem+json`) – ask users for it.
-* Business audit trail: `core.AuditLogs` (who changed what, from which IP). Keep it for at least 1 year; archive older rows.
+* Business audit trail: `core.AuditLogs` (who changed what, from which IP). Keep it for at least 1 year; archive older rows. Retention periods for the audit log (minimum 365 days), integration logs, message logs and notifications are set in System > Reminders & retention; use *Preview row counts* before a purge, take a backup first if the rows must be archived, and note that every purge is itself audited (`retention.purged`).
 * Health: `GET /health` (API, also proxied by the web container) – use it for the load balancer, Docker `HEALTHCHECK` and an external uptime monitor.
 * Alert on: health check failures, HTTP 5xx rate, outbox backlog (`SELECT COUNT(*) FROM wf.DomainEvents WHERE Status IN ('PENDING','FAILED')`), failed message deliveries (`mkt.MessageDeliveryLogs.Status='FAILED'`), failed integration sync (`intg.IntegrationSyncLogs.Status='DEAD'`), failed discovery runs (`discovery.CampaignRuns.Status='FAILED'`), SQL Server disk space and backup job failures, certificate expiry.
 
@@ -281,6 +284,7 @@ server {
 - [ ] `Workers__Enabled=true` on exactly one instance; `Storage__RootPath` on a persistent (shared) volume
 - [ ] Full / differential / log backups scheduled, copied off-site, restore tested; storage folder and encryption key backed up
 - [ ] Monitoring: `/health` uptime check, log shipping, alerts listed in section 8
+- [ ] Data retention periods reviewed (System > Reminders & retention) and matched to the organisation's record-keeping policy
 - [ ] Website integration applications: API keys generated, HMAC enabled, IP allowlists where possible
 - [ ] Provider credentials (SMTP/Zalo/SMS/Google Places) entered in the admin UI and tested; discovery sources reviewed for provider terms
 - [ ] CI pipeline green on the release commit; image tag recorded for rollback
