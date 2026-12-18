@@ -17,6 +17,8 @@ public static class ReportingModule
     {
         // ---- dashboards & reports
         services.AddScoped<IReportingService, ReportingService>();
+        services.AddScoped<IAnalyticsReportService, AnalyticsReportService>();
+        services.AddScoped<XFlow.Crm.Infrastructure.Projects.ProjectCostService>();   // project budget vs actual cost (project report)
 
         // ---- lead discovery
         services.Configure<DiscoveryOptions>(configuration.GetSection("Discovery"));

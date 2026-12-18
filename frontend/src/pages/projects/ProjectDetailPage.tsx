@@ -26,6 +26,7 @@ import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
 import { ProjectDocumentsPanel } from '@/components/delivery/ProjectDocumentsPanel';
 import { ProjectMeetingsPanel } from '@/components/delivery/ProjectMeetingsPanel';
+import { ProjectCostsPanel } from './ProjectCostsPanel';
 import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
@@ -113,6 +114,7 @@ export default function ProjectDetailPage() {
         { key: 'meetings', label: t('projectMeetings.tab') },
         { key: 'comments', label: t('projects.tabComments') },
         { key: 'files', label: t('projectDocuments.tab') },
+        { key: 'costs', label: t('reportsX.costs.tab'), hidden: !can(P.ProjectsCostsView) },
       ]} />
       <div className="mt-4">
         {tab === 'overview' && (
@@ -211,6 +213,7 @@ export default function ProjectDetailPage() {
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`projects/${id}`} canUpload={updateTasks} canReview={updateTasks} /></Card>}
         {tab === 'comments' && <Card><ProjectDiscussion base={`projects/${id}`} queryKey={['projects', id]} allowInternal taskTitle={taskTitle} /></Card>}
         {tab === 'files' && <ProjectDocumentsPanel projectId={id} phases={phases} projectManagerId={p.projectManagerId} />}
+        {tab === 'costs' && can(P.ProjectsCostsView) && <ProjectCostsPanel projectId={id} />}
         {tab === 'meetings' && <ProjectMeetingsPanel projectId={id} customerId={p.customerId} projectManagerId={p.projectManagerId} members={members} />}
       </div>
       <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />

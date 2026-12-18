@@ -17,6 +17,7 @@ export const P = {
   MessagingManage: 'messaging.manage',
   DiscoveryView: 'discovery.view', DiscoveryManage: 'discovery.manage',
   ProjectsView: 'projects.view', ProjectsManage: 'projects.manage', ProjectsTasksUpdate: 'projects.tasks.update', ProjectsTemplatesManage: 'projects.templates.manage',
+  ProjectsCostsView: 'projects.costs.view', ProjectsCostsManage: 'projects.costs.manage',
   TicketsView: 'tickets.view', TicketsManage: 'tickets.manage', TicketsAssign: 'tickets.assign', ChangeRequestsManage: 'change_requests.manage', ChangeRequestsApprove: 'change_requests.approve',
   SlaManage: 'sla.manage', KbManage: 'kb.manage',
   PortalAccess: 'portal.access', PortalApprove: 'portal.approve', PortalTickets: 'portal.tickets',

@@ -33,10 +33,11 @@ public sealed class ReportingService : IReportingService
     private readonly ICurrentUser _user;
     private readonly IClock _clock;
     private readonly ILogger<ReportingService> _log;
+    private readonly IAnalyticsReportService _analytics;
 
-    public ReportingService(IDbConnectionFactory db, ICurrentUser user, IClock clock, ILogger<ReportingService> log)
+    public ReportingService(IDbConnectionFactory db, ICurrentUser user, IClock clock, ILogger<ReportingService> log, IAnalyticsReportService analytics)
     {
-        _db = db; _user = user; _clock = clock; _log = log;
+        _db = db; _user = user; _clock = clock; _log = log; _analytics = analytics;
     }
 
     // ------------------------------------------------------------------ helpers
@@ -283,7 +284,9 @@ GROUP BY m.Channel, m.Status ORDER BY m.Channel, m.Status;" : "");
         var byRequestType = (await grid.ReadAsync<KeyCountRow>()).ToList();
         var byProductLine = (await grid.ReadAsync<KeyCountRow>()).ToList();
         var delivery = withDelivery ? (await grid.ReadAsync<DeliveryRow>()).ToList() : null;
-        return new MarketingDashboard(period, total, bySource, byWebsite, byUtm, byRequestType, byProductLine, delivery);
+        // CPL / cost per won deal / e-mail open and click rates, same definitions as the marketing report
+        var efficiency = await _analytics.GetMarketingEfficiencyAsync(f, ct);
+        return new MarketingDashboard(period, total, bySource, byWebsite, byUtm, byRequestType, byProductLine, delivery, efficiency);
     }
 
     // ------------------------------------------------------------------ tabular reports

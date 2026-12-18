@@ -10,6 +10,8 @@ import { FilterItem } from '@/components/ui/FilterBar';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 import { UserSelect } from '@/components/shared/pickers';
 import { DashboardRenderer } from './DashboardRenderer';
+import { MarketingEfficiencyTiles } from './MarketingEfficiencyTiles';
+import type { MarketingEfficiency } from '@/types/analyticsReports';
 
 type Kind = 'executive' | 'sales' | 'marketing';
 
@@ -34,7 +36,11 @@ export default function DashboardPage({ kind }: { kind: Kind }) {
           </div>
         )}
       />
-      {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : <DashboardRenderer data={q.data} />}
+      {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : kind === 'marketing' ? (() => {
+        // CPL / cost per won / open-click rates get their own tiles (linking to the marketing report) instead of a generic KPI group
+        const { efficiency, ...rest } = (q.data ?? {}) as { efficiency?: MarketingEfficiency | null };
+        return <><MarketingEfficiencyTiles data={efficiency} /><DashboardRenderer data={rest} /></>;
+      })() : <DashboardRenderer data={q.data} />}
     </div>
   );
 }

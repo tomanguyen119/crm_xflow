@@ -13,9 +13,11 @@ public sealed class ReportQuery
     public DateTime? To { get; set; }
     public long? OwnerUserId { get; set; }
     public string? ProductLine { get; set; }
+    /// <summary>Analytics reports only (marketing / projects / tickets / renewals).</summary>
+    public long? CustomerId { get; set; }
     public string? Format { get; set; }
 
-    public ReportFilter ToFilter() => new(From, To, OwnerUserId, string.IsNullOrWhiteSpace(ProductLine) ? null : ProductLine.Trim().ToUpperInvariant());
+    public ReportFilter ToFilter() => new(From, To, OwnerUserId, string.IsNullOrWhiteSpace(ProductLine) ? null : ProductLine.Trim().ToUpperInvariant(), CustomerId);
 }
 
 [ApiController]

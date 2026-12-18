@@ -3,8 +3,9 @@ using XFlow.Crm.Core.Domain;
 
 namespace XFlow.Crm.Core.Reporting;
 
-/// <summary>Common dashboard/report filter. <c>To</c> is inclusive (a date without time means the whole day).</summary>
-public sealed record ReportFilter(DateTime? From = null, DateTime? To = null, long? OwnerUserId = null, string? ProductLine = null)
+/// <summary>Common dashboard/report filter. <c>To</c> is inclusive (a date without time means the whole day).
+/// <c>CustomerId</c> is used by the analytics reports (marketing / projects / tickets / renewals).</summary>
+public sealed record ReportFilter(DateTime? From = null, DateTime? To = null, long? OwnerUserId = null, string? ProductLine = null, long? CustomerId = null)
 {
     /// <summary>Resolves the period: default = first day of the current month (UTC) .. now. Returns [from, toExclusive).</summary>
     public (DateTime From, DateTime ToExclusive) Period(DateTime utcNow)
