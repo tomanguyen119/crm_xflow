@@ -38,7 +38,7 @@ public sealed class DnsNetworkGuard : IDiscoveryNetworkGuard
 /// visibly published on that page (with the page URL) and keyword signals. No login, no form submission, no CAPTCHA
 /// handling, no crawling beyond the homepage.
 /// </summary>
-public sealed class WebsiteAnalyzerConnector : IDiscoveryEnrichmentConnector
+public sealed class WebsiteAnalyzerConnector : IDiscoveryEnrichmentConnector, ITestableDiscoveryConnector
 {
     public const string HttpClientName = "discovery-web";
     public const string UserAgent = "xFlowCRM-Discovery/1.0";
@@ -119,6 +119,16 @@ public sealed class WebsiteAnalyzerConnector : IDiscoveryEnrichmentConnector
             _log.LogInformation("Website analysis of {Host} failed: {Message}", homepage.Host, ex.Message);
             return CompanyEnrichment.NotVerified("Không truy cập được website");
         }
+    }
+
+    /// <summary>Test: analyses the homepage of the given website (robots.txt and SSRF rules apply).</summary>
+    public async Task<ConnectorTestResult> TestAsync(DiscoverySourceSettings settings, string? input, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(input)) throw XFlow.Crm.Core.Common.ValidationException.For("input", "Enter a website address to analyse.");
+        var e = await EnrichAsync(new DiscoveredCompany { ExternalId = "test", Name = input.Trim(), Website = input.Trim() }, settings, ct);
+        return new ConnectorTestResult(e.Verified, e.Verified ? $"Đã phân tích: {e.Title ?? e.FinalUrl}" : e.Note ?? "Không phân tích được website", null, 0,
+            e.Verified ? new[] { new DiscoveredCompany { ExternalId = e.FinalUrl ?? input.Trim(), Name = e.Title ?? input.Trim(), Website = e.FinalUrl,
+                Email = e.Emails.FirstOrDefault()?.Value, Phone = e.Phones.FirstOrDefault()?.Value, TaxCode = e.TaxCode?.Value } } : Array.Empty<DiscoveredCompany>());
     }
 
     private static async Task<(bool Disallowed, string? Text)> FetchRobotsAsync(HttpClient client, Uri homepage, int maxBytes, CancellationToken ct)

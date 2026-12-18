@@ -396,3 +396,34 @@ await crm.SendEventAsync(Guid.NewGuid().ToString(), "trial.activated", new { ext
 - [ ] Checkbox đồng ý marketing mặc định không tích, gửi kèm `consentText`.
 - [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
 - [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.
+
+## 12. Kết nối nguồn dữ liệu AI Lead Discovery (Discovery > Sources)
+
+Mỗi nguồn là một connector riêng (`IDiscoveryConnector`). Màn hình **Discovery > Nguồn dữ liệu** (quyền `discovery.manage`) cho phép
+bật/tắt, nhập cấu hình và khóa bí mật (lưu mã hóa AES-GCM bằng `Security:DataEncryptionKey`, chỉ hiển thị dạng `********1234`, không ghi
+vào audit log), đặt **giới hạn yêu cầu/phút** và **hạn mức yêu cầu/ngày** (ngày Việt Nam), bấm **Kiểm tra kết nối** (gọi thật tới nhà
+cung cấp với cấu hình đang nhập, kể cả khóa chưa lưu, và hiển thị nguyên văn lỗi của nhà cung cấp + mã HTTP) và xem **Thống kê & nhật ký**
+(lượt gọi, yêu cầu tính hạn mức, kết quả, lỗi theo ngày; nhật ký từng yêu cầu). Nguồn chưa có khóa hiển thị “Chưa cấu hình”, không bật
+được và chiến dịch dùng nó dừng với lỗi `source_not_configured` — hệ thống không bao giờ sinh dữ liệu giả.
+
+| Nguồn | Nhà cung cấp & cách lấy khóa | Cấu hình | Khóa bí mật |
+|---|---|---|---|
+| `GOOGLE_PLACES` | Google Cloud: bật **Places API (New)**, tạo API key giới hạn theo API + IP máy chủ | `languageCode`, `regionCode`, `pageSize`, `costPerRequest` | `apiKey` |
+| `SEARCH_ENGINE` | `provider=GOOGLE_CSE`: tạo Programmable Search Engine (tìm trên toàn web) lấy **cx**, bật *Custom Search JSON API* lấy API key (100 truy vấn/ngày miễn phí, sau đó tính phí theo Google; Google đã thông báo hạn chế API này với khách hàng mới – kiểm tra tình trạng hiện hành trên Google Cloud trước khi chọn). `provider=BING`: Bing Web Search API v7 (`Ocp-Apim-Subscription-Key`; Microsoft đã thông báo ngừng Bing Search API năm 2025 – chỉ dùng nếu tài khoản còn hiệu lực hoặc có endpoint tương thích, khai báo qua `endpoint`). `provider=BRAVE`: Brave Search API (header `X-Subscription-Token`, có gói miễn phí) | `provider`, `searchEngineId` (cx, bắt buộc với Google), `querySuffix` (mặc định “công ty”), `pageSize`, `maxPagesPerQuery`, `language`, `country`, `excludeDomains` (danh bạ/báo/tuyển dụng không phải website doanh nghiệp), `endpoint` (tùy chọn), `costPerRequest` | `apiKey` |
+| `BUSINESS_REGISTRY` | `provider=VIETQR`: API tra cứu doanh nghiệp theo MST của VietQR `GET https://api.vietqr.io/v2/business/{mst}` (header `x-client-id`/`x-api-key` khi tài khoản VietQR yêu cầu). `provider=GENERIC`: bất kỳ API dữ liệu doanh nghiệp VN trả phí trả JSON (khai báo đường dẫn và tên trường) | `provider`, `baseUrl` (https), `verifyTaxCodes` (tự xác minh MST tìm được từ website/nguồn khác), GENERIC: `lookupPath` (`/companies/{taxCode}`), `searchPath` (`/companies?q={query}&province={province}&page={page}&size={pageSize}`), `itemsPath`, `itemPath`, `apiKeyHeader`, `apiKeyPrefix`, `firstPage`, `fieldName`, `fieldTaxCode`, `fieldAddress`, `fieldProvince`, `fieldPhone`, `fieldEmail`, `fieldWebsite`, `fieldIndustry`, `fieldEmployees`, `fieldStatus`, `fieldUrl` | `apiKey` (GENERIC bắt buộc), `clientId` (VietQR) |
+| `FILE_IMPORT` | File CSV/XLSX do người dùng tải lên (danh bạ có bản quyền, danh sách hội viên hiệp hội, dữ liệu đối tác) | `maxRows` (≤ 5000, mặc định 2000), `maxRowsWithWebsiteCheck` (mặc định 200) | — |
+| `WEBSITE_ANALYZER` | Trang chủ công khai của doanh nghiệp (tuân thủ robots.txt) | `timeoutSeconds`, `maxBytes` | — |
+
+Lưu ý tuân thủ: chỉ dùng API có giấy phép; không scrape các trang (ví dụ trang tra cứu MST, danh bạ) có điều khoản cấm thu thập tự động —
+vì vậy `masothue.com`, `trangvangvietnam.com`… nằm trong `excludeDomains` mặc định và chỉ được tra cứu qua API của nhà cung cấp. Kiểm tra
+điều khoản lưu trữ dữ liệu của từng nhà cung cấp trước khi bật.
+
+**Hạn mức**: trước mỗi yêu cầu CRM kiểm tra `DailyQuota` (tổng yêu cầu trong ngày) và `RateLimitPerMinute`. Hết hạn mức ngày → lần chạy
+dừng với lý do `SOURCE_QUOTA`, chiến dịch vẫn RUNNING và chạy tiếp vào ngày hôm sau; vượt giới hạn/phút (phải chờ > 5 giây) →
+`SOURCE_RATE_LIMIT`. Kiểm tra kết nối khi hết hạn mức trả 422 `source_quota_exceeded` / `source_rate_limited`. Nên đặt hạn mức thấp hơn
+hạn mức của nhà cung cấp (ví dụ 100/ngày cho gói miễn phí Google Custom Search).
+
+**Nhập file**: trong trang chiến dịch bấm **Nhập từ file** → chọn file → CRM gợi ý ghép cột theo tiêu đề (tên công ty, MST, địa chỉ,
+tỉnh/thành, điện thoại, email, website, ngành nghề, số nhân sự, URL nguồn), xem trước 50 dòng đầu với lỗi từng ô và kết quả kiểm tra trùng
+(khách hàng, lead, kết quả discovery trước đó, dòng lặp trong file) → **Nhập**. Dòng lỗi bị loại và liệt kê theo số dòng; dòng hợp lệ
+thành kết quả chờ duyệt (nguồn `FILE_IMPORT`), nhập lại cùng file không tạo trùng.

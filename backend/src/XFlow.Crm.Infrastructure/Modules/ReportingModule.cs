@@ -28,12 +28,20 @@ public static class ReportingModule
         services.AddScoped<DiscoveryImporter>();
         services.AddScoped<IDiscoveryRunner, DiscoveryRunner>();
         services.AddSingleton<IDiscoveryNetworkGuard, DnsNetworkGuard>();
+        services.AddScoped<IDiscoverySourceUsage, DiscoverySourceUsage>();          // quotas, rate limits, request log (1010)
+        services.AddScoped<IDiscoveryFileImportService, DiscoveryFileImportService>();
 
         // connectors (add new directory / partner-data connectors here + a discovery.Sources row)
         services.AddSingleton<IDiscoveryConnector, GooglePlacesConnector>();
         services.AddSingleton<IDiscoveryConnector, WebsiteAnalyzerConnector>();
+        services.AddSingleton<IDiscoveryConnector, BusinessRegistryConnector>();
+        services.AddSingleton<IDiscoveryConnector, SearchEngineConnector>();
+        services.AddSingleton<IDiscoveryConnector, FileImportConnector>();
 
         services.AddHttpClient(GooglePlacesConnector.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+        services.AddHttpClient(BusinessRegistryConnector.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(20));
+        // Google Custom Search takes the key as a query parameter: no request URL logging for this client
+        services.AddHttpClient(SearchEngineConnector.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(20)).RemoveAllLoggers();
         services.AddHttpClient(WebsiteAnalyzerConnector.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(sp =>
             {

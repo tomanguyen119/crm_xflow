@@ -11,6 +11,8 @@ public sealed class DiscoveryOptions
     public int WorkerIntervalSeconds { get; set; } = 60;
     /// <summary>Raw provider payloads are purged after this many days (provider terms usually limit caching).</summary>
     public int RawRetentionDays { get; set; } = 30;
+    /// <summary>Connector request log rows (discovery.SourceRequestLogs) are deleted after this many days (min 7).</summary>
+    public int RequestLogRetentionDays { get; set; } = 180;
     /// <summary>Time zone used for cron schedules and for the daily limit day boundary.</summary>
     public string TimeZone { get; set; } = "Asia/Ho_Chi_Minh";
     /// <summary>A run holds a lock on its campaign for at most this long (protects against crashed runs).</summary>
@@ -136,6 +138,7 @@ public sealed class ResultRow
     public string? DuplicateEntityType { get; set; } public long? DuplicateEntityId { get; set; } public string? DuplicateReason { get; set; }
     public long? LeadId { get; set; } public string? LeadCode { get; set; } public long? ReviewedBy { get; set; } public DateTime? ReviewedAt { get; set; }
     public string? RejectReason { get; set; } public string? ImportError { get; set; }
+    public bool? RegistryVerified { get; set; } public string? RegistryName { get; set; } public string? RegistryNote { get; set; }
     // campaign facts needed for import
     public string ProductLine { get; set; } public long? DefaultOwnerUserId { get; set; }
 
@@ -143,7 +146,8 @@ public sealed class ResultRow
 r.Phone, r.Website, r.WebsiteDomain, r.Email, r.EmailSourceUrl, r.PhoneSourceUrl, r.TaxCode, r.IndustryGuess, r.IndustrySource, r.BusinessStatus,
 r.WebsiteTitle, r.WebsiteDescription, r.WebsiteSignalsJson, r.WebsiteVerified, r.WebsiteCheckNote, r.SourceUrl, r.CollectedAt, r.Confidence, {raw} AS RawJson,
 r.FitScore, r.FitGrade, r.FitReasonsJson, r.SuggestedPitch, r.Status, r.DuplicateEntityType, r.DuplicateEntityId, r.DuplicateReason, r.LeadId,
-l.Code AS LeadCode, r.ReviewedBy, r.ReviewedAt, r.RejectReason, r.ImportError, dc.ProductLine, dc.DefaultOwnerUserId
+l.Code AS LeadCode, r.ReviewedBy, r.ReviewedAt, r.RejectReason, r.ImportError, r.RegistryVerified, r.RegistryName, r.RegistryNote,
+dc.ProductLine, dc.DefaultOwnerUserId
 FROM discovery.Results r
 JOIN discovery.Campaigns dc ON dc.Id = r.CampaignId
 LEFT JOIN crm.Leads l ON l.Id = r.LeadId";
@@ -156,14 +160,15 @@ public sealed record ResultDto(
     string? BusinessStatus, string? WebsiteTitle, string? WebsiteDescription, IReadOnlyList<string> WebsiteSignals, bool WebsiteVerified, string? WebsiteCheckNote,
     string? SourceUrl, DateTime CollectedAt, decimal Confidence, int FitScore, string FitGrade, IReadOnlyList<ScoreReason> FitReasons, string? SuggestedPitch,
     string Status, string? DuplicateEntityType, long? DuplicateEntityId, string? DuplicateReason, long? LeadId, string? LeadCode, long? ReviewedBy,
-    DateTime? ReviewedAt, string? RejectReason, string? ImportError, JsonElement? Raw)
+    DateTime? ReviewedAt, string? RejectReason, string? ImportError, JsonElement? Raw,
+    bool? RegistryVerified = null, string? RegistryName = null, string? RegistryNote = null)
 {
     public static ResultDto From(ResultRow r) => new(r.Id, r.CampaignId, r.CampaignCode, r.SourceCode, r.ExternalId, r.CompanyName, r.Address, r.Province,
         r.Phone, r.PhoneSourceUrl, r.Website, r.Email, r.EmailSourceUrl, r.TaxCode, r.IndustryGuess, r.IndustrySource, r.BusinessStatus, r.WebsiteTitle,
         r.WebsiteDescription, DiscoveryJson.List(r.WebsiteSignalsJson), r.WebsiteVerified, r.WebsiteCheckNote, r.SourceUrl, r.CollectedAt, r.Confidence,
         r.FitScore, r.FitGrade, DiscoveryJson.Reasons(r.FitReasonsJson), r.SuggestedPitch, r.Status, r.DuplicateEntityType, r.DuplicateEntityId,
         r.DuplicateReason, r.LeadId, r.LeadCode, r.ReviewedBy, r.ReviewedAt, r.RejectReason, r.ImportError,
-        r.RawJson is null ? null : JsonDocument.Parse(r.RawJson).RootElement.Clone());
+        r.RawJson is null ? null : JsonDocument.Parse(r.RawJson).RootElement.Clone(), r.RegistryVerified, r.RegistryName, r.RegistryNote);
 }
 
 public sealed record ApproveResultRequest(long? OwnerUserId);

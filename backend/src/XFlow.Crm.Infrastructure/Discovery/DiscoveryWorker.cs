@@ -59,6 +59,9 @@ ORDER BY NextRunAt", new { now }, cancellationToken: ct))).ToList();
                     "UPDATE discovery.Results SET RawJson = NULL WHERE RawJson IS NOT NULL AND CollectedAt < @cutoff",
                     new { cutoff = now.AddDays(-Math.Max(1, _opt.RawRetentionDays)) }, cancellationToken: ct));
                 if (purged > 0) _log.LogInformation("Purged raw provider payload of {Count} discovery results", purged);
+                var logs = await conn.ExecuteAsync(new CommandDefinition("DELETE TOP (5000) FROM discovery.SourceRequestLogs WHERE CreatedAt < @cutoff",
+                    new { cutoff = now.AddDays(-Math.Max(7, _opt.RequestLogRetentionDays)) }, cancellationToken: ct));
+                if (logs > 0) _log.LogInformation("Purged {Count} discovery source request log rows", logs);
                 _lastPurge = now;
             }
         }

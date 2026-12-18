@@ -15,6 +15,8 @@ import { StatusBadge } from '@/components/ui/Badge';
 import { QueryView } from '@/components/ui/states';
 import { useUserName } from '@/components/shared/pickers';
 import { CampaignDialog } from './CampaignDialog';
+import { FileImportButton } from './FileImportDialog';
+import { discoverySourceName } from './SourceConnectorPanel';
 import type { CampaignDto } from './campaignForm';
 
 export interface GroupStat { key: string | null; found: number; valid: number; potential: number; imported: number }
@@ -32,7 +34,7 @@ export interface CampaignRun {
 /** GET discovery/campaigns/{id} (backend CampaignDetailDto). */
 export interface CampaignDetail { campaign: CampaignDto; stats: CampaignStats; recentRuns: CampaignRun[] }
 
-const sourceName = (code: string | null | undefined) => (code ? tx(`discovery.sourceName.${code}`, { defaultValue: code }) : '—');
+const sourceName = (code: string | null | undefined) => discoverySourceName(code);
 const pct = (part: number, whole: number) => (whole > 0 ? `${formatNumber(Math.round((1000 * part) / whole) / 10)}%` : '—');
 
 function Kpi({ label, value, sub, testId }: { label: string; value: ReactNode; sub?: ReactNode; testId?: string }) {
@@ -84,6 +86,7 @@ export function CampaignDetailPage() {
             actions={<>
               <Link to={`/discovery/results?campaignId=${c.id}`}><Button variant="secondary" icon={<ListChecks className="h-4 w-4" />}>{t('discoveryUi.viewResults')}</Button></Link>
               {manage && <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>{t('common.edit')}</Button>}
+              {manage && <FileImportButton campaign={c} />}
               {manage && (c.status === 'RUNNING'
                 ? <Button variant="secondary" icon={<Pause className="h-4 w-4" />} loading={pause.isPending} onClick={() => pause.mutate()}>{t('discovery.pause')}</Button>
                 : <Button icon={<Play className="h-4 w-4" />} loading={run.isPending} onClick={() => run.mutate()}>{t('discovery.run')}</Button>)}
@@ -114,8 +117,8 @@ export function CampaignDetailPage() {
               </div>
               <Card title={t('discoveryUi.recentRuns')} bodyClassName="p-0">
                 <DataTable<CampaignRun> rows={recentRuns} columns={[
-                  { key: 'startedAt', header: t('discoveryUi.startedAt'), render: (r) => <div><div>{formatDateTime(r.startedAt)}</div><div className="text-xs text-slate-500">{tx(`discoveryUi.trigger.${r.triggerType}`, { defaultValue: r.triggerType })}</div></div> },
-                  { key: 'status', header: t('common.status'), render: (r) => <div><StatusBadge group="discoveryStatus" code={r.status} />{r.stopReason && <div className="mt-0.5 text-xs text-slate-500">{tx(`discoveryUi.stopReason.${r.stopReason}`, { defaultValue: r.stopReason })}</div>}</div> },
+                  { key: 'startedAt', header: t('discoveryUi.startedAt'), render: (r) => <div><div>{formatDateTime(r.startedAt)}</div><div className="text-xs text-slate-500">{tx(`discoveryUi.trigger.${r.triggerType}`, { defaultValue: tx(`discoveryX.trigger.${r.triggerType}`, { defaultValue: r.triggerType }) })}</div></div> },
+                  { key: 'status', header: t('common.status'), render: (r) => <div><StatusBadge group="discoveryStatus" code={r.status} />{r.stopReason && <div className="mt-0.5 text-xs text-slate-500">{tx(`discoveryUi.stopReason.${r.stopReason}`, { defaultValue: tx(`discoveryX.stopReason.${r.stopReason}`, { defaultValue: r.stopReason }) })}</div>}</div> },
                   { key: 'foundCount', header: t('discoveryUi.found'), align: 'right', render: (r) => formatNumber(r.foundCount) },
                   { key: 'newCount', header: t('discoveryUi.new'), align: 'right', render: (r) => formatNumber(r.newCount) },
                   { key: 'duplicateCount', header: t('discoveryUi.duplicates'), align: 'right', render: (r) => formatNumber(r.duplicateCount) },

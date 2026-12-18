@@ -21,22 +21,23 @@ import { UserSelect } from '@/components/shared/pickers';
 import { CampaignDialog } from './CampaignDialog';
 import type { CampaignDto } from './campaignForm';
 import { confidencePct, ResultDetail, type DiscoveryResult } from './ResultDetail';
+import { discoveryConfigLabel, discoverySourceName, limitValue, SourceLimitsFields, SourceTestPanel, SourceUsageButton, SourceUsageLine, type SourceOps } from './SourceConnectorPanel';
 
 export { CampaignDetailPage } from './CampaignDetailPage';
 
 const CAMPAIGN_STATUSES = ['DRAFT', 'RUNNING', 'PAUSED', 'COMPLETED'];
 
 /** GET discovery/sources item (backend DiscoverySourceDto); secrets come back masked. */
-interface Source {
+interface Source extends SourceOps {
   code: string; name?: string; sourceType?: string; role?: string; isActive?: boolean; config?: Record<string, string | null>; secrets?: Record<string, string>;
   hasConnector?: boolean; isConfigured?: boolean; configurationIssue?: string | null; termsNote?: string | null; updatedAt?: string | null;
 }
 
 /** Secrets each connector reads (GooglePlacesConnector: apiKey); keys already stored are listed too. */
-const KNOWN_SECRETS: Record<string, string[]> = { GOOGLE_PLACES: ['apiKey'] };
+const KNOWN_SECRETS: Record<string, string[]> = { GOOGLE_PLACES: ['apiKey'], SEARCH_ENGINE: ['apiKey'], BUSINESS_REGISTRY: ['apiKey', 'clientId'] };
 
-const sourceName = (code: string | null | undefined, fallback?: string) => (code ? tx(`discovery.sourceName.${code}`, { defaultValue: fallback ?? code }) : '—');
-const configLabel = (k: string) => tx(`discovery.configKey.${k}`, { defaultValue: k });
+const sourceName = discoverySourceName;
+const configLabel = discoveryConfigLabel;
 
 function SourceCard({ src }: { src: Source }) {
   const { t } = useTranslation();
@@ -45,19 +46,26 @@ function SourceCard({ src }: { src: Source }) {
   const secretKeys = [...new Set([...(KNOWN_SECRETS[src.code] ?? []), ...Object.keys(src.secrets ?? {})])];
   const [secrets, setSecrets] = useState<Record<string, string>>({});
   const [newKey, setNewKey] = useState('');
+  const [rate, setRate] = useState(src.rateLimitPerMinute != null ? String(src.rateLimitPerMinute) : '');
+  const [quota, setQuota] = useState(src.dailyQuota != null ? String(src.dailyQuota) : '');
   const save = useApiMutation({
     fn: () => {
       const changedSecrets = Object.fromEntries(Object.entries(secrets).filter(([, v]) => v.trim()));
-      return api.put(`discovery/sources/${src.code}`, { isActive: active, config: vals, secrets: Object.keys(changedSecrets).length ? changedSecrets : null });
+      return api.put(`discovery/sources/${src.code}`, {
+        isActive: active, config: vals, secrets: Object.keys(changedSecrets).length ? changedSecrets : null,
+        rateLimitPerMinute: limitValue(rate), dailyQuota: limitValue(quota),
+      });
     },
     invalidate: [['discovery/sources']],
   });
   return (
     <Card title={<span className="flex flex-wrap items-center gap-2">{sourceName(src.code, src.name)}<BoolBadge value={!!src.isConfigured} yes={t('common.configured')} no={t('common.notConfigured')} /></span>}
       actions={<Button size="sm" loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button>}>
-      <p className="mb-2 text-xs text-slate-500">{[src.name, src.role ? tx(`discovery.sourceRole.${src.role}`, { defaultValue: src.role }) : null].filter(Boolean).join(' · ')}</p>
+      <p className="mb-2 text-xs text-slate-500">{[src.name, src.role ? tx(`discovery.sourceRole.${src.role}`, { defaultValue: tx(`discoveryX.sourceRole.${src.role}`, { defaultValue: src.role }) }) : null].filter(Boolean).join(' · ')}</p>
       {src.configurationIssue && <p className="mb-2 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-800">{src.configurationIssue}</p>}
       {src.hasConnector === false && <p className="mb-2 rounded-md bg-amber-50 px-2 py-1.5 text-xs text-amber-800">{t('discovery.noConnector')}</p>}
+      {src.searchIssue && !src.configurationIssue && <p className="mb-2 rounded-md bg-slate-50 px-2 py-1.5 text-xs text-slate-600">{t('discoveryX.searchIssue', { issue: src.searchIssue })}</p>}
+      <div className="mb-2 flex items-center justify-between gap-2"><SourceUsageLine src={src} /><SourceUsageButton src={src} /></div>
       <Checkbox label={t('common.enabled')} checked={active} onChange={(e) => setActive(e.target.checked)} />
       <div className="mt-3 space-y-2">
         {Object.keys(vals).map((k) => (
@@ -75,6 +83,9 @@ function SourceCard({ src }: { src: Source }) {
             <Input type="password" autoComplete="new-password" value={secrets[k] ?? ''} onChange={(e) => setSecrets({ ...secrets, [k]: e.target.value })} />
           </Field>
         ))}
+        <div className="pt-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('discoveryX.limits')}</div>
+        <SourceLimitsFields rate={rate} quota={quota} onRate={setRate} onQuota={setQuota} />
+        <SourceTestPanel src={src} config={vals} secrets={secrets} />
         {src.termsNote && <p className="pt-1 text-[11px] text-slate-500"><span className="font-medium">{t('discovery.terms')}:</span> {src.termsNote}</p>}
       </div>
     </Card>

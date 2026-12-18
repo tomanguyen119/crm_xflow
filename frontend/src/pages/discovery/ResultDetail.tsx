@@ -6,6 +6,7 @@ import { tx } from '@/lib/i18n-helpers';
 import { Badge, BoolBadge, GradeBadge, StatusBadge } from '@/components/ui/Badge';
 import { InfoGrid } from '@/components/ui/Card';
 import { JsonView } from '@/components/shared/JsonView';
+import { discoverySourceName } from './SourceConnectorPanel';
 
 export interface FitReason { criterion: string; points: number; maxPoints: number; explanation: string }
 
@@ -18,9 +19,10 @@ export interface DiscoveryResult {
   confidence?: number; fitScore?: number; fitGrade?: string; fitReasons?: FitReason[]; suggestedPitch?: string | null;
   status: string; collectedAt?: string; duplicateEntityType?: string | null; duplicateEntityId?: number | null; duplicateReason?: string | null;
   leadId?: number | null; leadCode?: string | null; reviewedAt?: string | null; rejectReason?: string | null; importError?: string | null; raw?: unknown;
+  registryVerified?: boolean | null; registryName?: string | null; registryNote?: string | null;
 }
 
-const sourceName = (code: string | null | undefined) => (code ? tx(`discovery.sourceName.${code}`, { defaultValue: code }) : '—');
+const sourceName = (code: string | null | undefined) => discoverySourceName(code);
 const criterion = (c: string) => tx(`leads.criteria.${c}`, { defaultValue: c });
 const dupRoute = (r: DiscoveryResult) => (r.duplicateEntityId ? ({ LEAD: 'leads', CUSTOMER: 'customers' } as Record<string, string>)[r.duplicateEntityType ?? ''] : undefined);
 const ext = (url: string | null | undefined, text?: ReactNode) =>
@@ -91,7 +93,14 @@ export function ResultDetail({ r, campaignName }: { r: DiscoveryResult; campaign
         { label: t('discovery.foundAt'), value: formatDateTime(r.collectedAt) },
         { label: t('common.address'), value: [r.address, r.province].filter(Boolean).join(', ') || '—' },
         { label: t('discoveryUi.taxCode'), value: r.taxCode || '—' },
-        { label: t('discoveryUi.industryGuess'), value: r.industryGuess ? `${r.industryGuess}${r.industrySource ? ` (${tx(`discoveryUi.industrySource.${r.industrySource}`, { defaultValue: r.industrySource })})` : ''}` : '—' },
+        ...(r.registryVerified != null || r.registryNote ? [{ label: t('discoveryX.registry'), value: (
+          <span data-testid="registry-check">
+            {r.registryVerified != null && <BoolBadge value={r.registryVerified} yes={t('discoveryX.registryVerified')} no={t('discoveryX.registryNotFound')} />}
+            {r.registryName && <span className="ml-1">{t('discoveryX.registryName')}: {r.registryName}</span>}
+            {r.registryNote && <span className="block text-xs text-slate-500">{r.registryNote}</span>}
+          </span>
+        ) }] : []),
+        { label: t('discoveryUi.industryGuess'), value: r.industryGuess ? `${r.industryGuess}${r.industrySource ? ` (${(r.industrySource === 'SOURCE_DATA' ? t('discoveryX.industrySourceData') : tx(`discoveryUi.industrySource.${r.industrySource}`, { defaultValue: r.industrySource }))})` : ''}` : '—' },
         { label: t('discoveryUi.businessStatus'), value: r.businessStatus || '—' },
         { label: t('common.phone'), value: r.phone ? <span>{r.phone}{r.phoneSourceUrl && <span className="ml-1 text-xs">({ext(r.phoneSourceUrl, t('discoveryUi.evidence'))})</span>}</span> : '—' },
         { label: t('common.email'), value: r.email ? <span>{r.email}{r.emailSourceUrl && <span className="ml-1 text-xs">({ext(r.emailSourceUrl, t('discoveryUi.evidence'))})</span>}</span> : '—' },

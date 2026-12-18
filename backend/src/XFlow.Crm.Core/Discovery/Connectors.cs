@@ -41,6 +41,8 @@ public sealed record DiscoveredCompany
     public string? Email { get; init; }
     public string? TaxCode { get; init; }
     public int? EmployeeCount { get; init; }
+    /// <summary>Industry as published by the source (business register, uploaded file); null when the source has none.</summary>
+    public string? Industry { get; init; }
     public IReadOnlyList<string> Types { get; init; } = Array.Empty<string>();
     public string? PrimaryTypeLabel { get; init; }
     public string? BusinessStatus { get; init; }
@@ -91,6 +93,12 @@ public interface IDiscoveryConnector
 /// <summary>Finds companies (Places API, business directory, partner data feed...).</summary>
 public interface IDiscoverySearchConnector : IDiscoveryConnector
 {
+    /// <summary>
+    /// Returns null when the source can be used as a campaign search source with these settings. Defaults to
+    /// <see cref="IDiscoveryConnector.CheckConfiguration"/>; connectors whose provider may only support lookups override it.
+    /// </summary>
+    string? CheckSearchConfiguration(DiscoverySourceSettings settings) => CheckConfiguration(settings);
+
     /// <param name="pageSize">Upper bound of companies wanted from this page.</param>
     Task<DiscoverySearchPage> SearchAsync(DiscoverySearchQuery query, int pageSize, DiscoverySourceSettings settings, CancellationToken ct);
 }
@@ -101,9 +109,39 @@ public interface IDiscoveryEnrichmentConnector : IDiscoveryConnector
     Task<CompanyEnrichment> EnrichAsync(DiscoveredCompany company, DiscoverySourceSettings settings, CancellationToken ct);
 }
 
+/// <summary>Result of a "test connection" call: a real request to the provider with the given settings.</summary>
+public sealed record ConnectorTestResult(bool Success, string Message, int? HttpStatus, int BillableRequests, IReadOnlyList<DiscoveredCompany> Sample);
+
+/// <summary>Connectors that can make a cheap real request to check credentials and reachability.</summary>
+public interface ITestableDiscoveryConnector : IDiscoveryConnector
+{
+    /// <param name="input">Optional user input (search text, tax code or URL depending on the connector).</param>
+    Task<ConnectorTestResult> TestAsync(DiscoverySourceSettings settings, string? input, CancellationToken ct);
+}
+
+/// <summary>Looks up an enterprise in a business register by tax code (mã số thuế).</summary>
+public interface IBusinessRegistryConnector : IDiscoveryConnector
+{
+    /// <summary>Returns the registered company, or null when the register has no enterprise with this tax code.</summary>
+    Task<DiscoveredCompany?> LookupByTaxCodeAsync(string taxCode, DiscoverySourceSettings settings, CancellationToken ct);
+}
+
 /// <summary>Raised by connectors for provider errors (invalid key, quota exceeded...). The run is recorded as FAILED with this message.</summary>
 public sealed class DiscoverySourceException : Exception
 {
-    public DiscoverySourceException(string sourceCode, string message, Exception? inner = null) : base(message, inner) => SourceCode = sourceCode;
+    public DiscoverySourceException(string sourceCode, string message, Exception? inner = null, int? httpStatus = null) : base(message, inner)
+    {
+        SourceCode = sourceCode; HttpStatus = httpStatus;
+    }
     public string SourceCode { get; }
+    public int? HttpStatus { get; }
+}
+
+/// <summary>Raised before a request when the source's daily quota is used up or its rate limit cannot be honoured by a short wait.</summary>
+public sealed class DiscoveryQuotaException : Exception
+{
+    public DiscoveryQuotaException(string sourceCode, bool dailyQuota, string message) : base(message) { SourceCode = sourceCode; DailyQuota = dailyQuota; }
+    public string SourceCode { get; }
+    /// <summary>True = daily quota exhausted; false = rate limit per minute.</summary>
+    public bool DailyQuota { get; }
 }
