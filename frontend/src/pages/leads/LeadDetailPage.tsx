@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowRightLeft, Copy, Pencil, RefreshCw, Trash2, UserPlus, Workflow } from 'lucide-react';
+import { ArrowRightLeft, Copy, GitMerge, Pencil, RefreshCw, Trash2, UserPlus, Workflow } from 'lucide-react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
@@ -23,6 +23,8 @@ import { useUserName } from '@/components/shared/pickers';
 import { LeadFormDialog } from './LeadFormDialog';
 import { QualificationBadge } from './LeadQualification';
 import { AssignDialog, ConvertDialog, DuplicatesDialog, StatusDialog } from './LeadActions';
+import { LeadEnrichmentCard, LeadMergeDialog, LeadNurturePanel } from '@/pages/nurture/LeadNurturePanels';
+import { LeadNurturePerms } from '@/lib/permissions';
 
 function parseReasons(lead: Lead & { scoreReasonsJson?: string | null }): ScoreReason[] {
   if (lead.scoreReasons?.length) return lead.scoreReasons;
@@ -82,7 +84,7 @@ export default function LeadDetailPage() {
   const nav = useNavigate();
   const userName = useUserName();
   const q = useApiQuery<Lead>(['leads', leadId], `leads/${leadId}`);
-  const [dialog, setDialog] = useState<null | 'edit' | 'assign' | 'status' | 'convert' | 'dups' | 'delete'>(null);
+  const [dialog, setDialog] = useState<null | 'edit' | 'assign' | 'status' | 'convert' | 'dups' | 'delete' | 'merge'>(null);
   const rescore = useApiMutation({ fn: () => api.post<Lead | { score: number }>(`leads/${leadId}/rescore`), invalidate: [['leads']], success: (r) => t('leads.rescored', { score: (r as { score?: number })?.score ?? '' }) });
   const remove = useApiMutation({ fn: () => api.del(`leads/${leadId}`), invalidate: [['leads']], success: t('common.deleted'), onSuccess: () => nav('/leads') });
   const close = () => setDialog(null);
@@ -101,10 +103,12 @@ export default function LeadDetailPage() {
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<Workflow className="h-4 w-4" />} onClick={() => setDialog('status')} disabled={lead.status === 'CONVERTED'}>{t('leads.changeStatus')}</Button>}
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" />} loading={rescore.isPending} onClick={() => rescore.mutate()}>{t('leads.rescore')}</Button>}
               <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setDialog('dups')}>{t('leads.duplicates')}</Button>
+              {can(LeadNurturePerms.LeadsMerge) && !lead.mergedIntoLeadId && <Button variant="secondary" icon={<GitMerge className="h-4 w-4" />} onClick={() => setDialog('merge')}>{t('leadNurture.merge')}</Button>}
               {can(P.LeadsConvert) && canConvertLead(lead.status) && <Button icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setDialog('convert')}>{t('leads.convert')}</Button>}
               {can(P.LeadsDelete) && <Button variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => setDialog('delete')} aria-label={t('common.delete')} />}
             </>}
           />
+          {lead.mergedIntoLeadId && <p className="mb-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800">{t('leadNurture.mergedInto')} <Link className="font-medium underline" to={`/leads/${lead.mergedIntoLeadId}`}>#{lead.mergedIntoLeadId}</Link></p>}
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
             <div className="space-y-4 xl:col-span-2">
               <Card title={t('leads.info')}>
@@ -121,6 +125,7 @@ export default function LeadDetailPage() {
                   { label: t('leads.province'), value: lead.province },
                   { label: t('common.address'), value: lead.address },
                   { label: t('leads.website'), value: lead.website },
+                  ...(lead.companyDomain ? [{ label: t('leadNurture.companyDomain'), value: lead.companyDomain }] : []),
                   { label: t('leads.productLine'), value: label('productLine', lead.productLine) },
                   { label: t('leads.product'), value: lead.productName ?? (lead.productId ? `#${lead.productId}` : null) },
                   { label: t('leads.budget'), value: lead.budget ? formatMoney(lead.budget) : null },
@@ -145,6 +150,8 @@ export default function LeadDetailPage() {
             </div>
             <div className="space-y-4">
               <ScoreCard lead={lead} />
+              {can(LeadNurturePerms.NurtureView) && <LeadNurturePanel leadId={lead.id} />}
+              <LeadEnrichmentCard leadId={lead.id} />
               <Card title={t('leads.utm')}>
                 <InfoGrid cols={1} items={[
                   { label: t('leads.sourceChannel'), value: label('sourceChannel', lead.sourceChannel) },
@@ -165,6 +172,7 @@ export default function LeadDetailPage() {
           <StatusDialog open={dialog === 'status'} onClose={close} lead={lead} />
           <ConvertDialog open={dialog === 'convert'} onClose={close} lead={lead} />
           <DuplicatesDialog open={dialog === 'dups'} onClose={close} lead={lead} />
+          <LeadMergeDialog open={dialog === 'merge'} onClose={close} lead={lead} />
           <ConfirmDialog open={dialog === 'delete'} onClose={close} danger loading={remove.isPending} onConfirm={() => remove.mutate()} />
         </div>
       )}

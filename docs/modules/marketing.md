@@ -1,5 +1,7 @@
 # Module: Marketing campaigns & segments (agent 8)
 
+Nurture sequences (multi-step drips per lead) and lead intake enrichment / merge / assignment rules: see `lead-nurture.md`.
+
 Saved, rule-based audiences over leads, contacts and customers; email/SMS campaigns sent through the shared `MessageService`;
 open/click tracking; per-campaign statistics with UTM lead attribution.
 

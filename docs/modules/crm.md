@@ -31,7 +31,8 @@ registered, no notification is written and everything else still works.
    `Qualification` (migration 0455) = QUALIFIED when score ≥ 45, the lead has a phone or e-mail and is not a support request, else
    UNQUALIFIED; recomputed on intake, edit and rescore, returned in lead list/detail, filterable (`?qualification=`), shown on the lead
    list (column + filter) and the lead score card. It is the scorer's verdict and independent of the workflow status `QUALIFIED`.
-6. **Assignment** (`LeadAssignmentService`, `sp_getapplock 'crm:lead-assignment'`): explicit owner → round-robin among active STAFF users
+6. **Assignment** (`LeadAssignmentService`, `sp_getapplock 'crm:lead-assignment'`): explicit owner → configurable assignment rules
+   (`lead-nurture.md`) → round-robin among active STAFF users
    with role SALES_STAFF/SALES_MANAGER having skill `SALES_{PRODUCTLINE}` (fallback: active SALES_STAFF) choosing fewest open leads
    (NEW/CONTACTED/NURTURING/QUALIFIED), tie → least recently assigned (never assigned first) → lowest id → `DefaultOwnerUserId` → unassigned.
 7. **Follow-up task** – `CALL` task, `SourceKey = lead-intake:{leadId}`, due +4h (HIGH) / +24h, assigned to the owner.

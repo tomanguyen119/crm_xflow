@@ -23,6 +23,7 @@ export interface Lead extends Audited {
   marketingConsent?: boolean; status: string; score?: number | null; grade?: string | null; qualification?: string | null; scoreReasons?: ScoreReason[]; scoredAt?: string | null;
   priority?: string; ownerUserId?: number | null; ownerName?: string | null; customerId?: number | null; contactId?: number | null;
   duplicateOfLeadId?: number | null; convertedOpportunityId?: number | null; convertedAt?: string | null; unqualifiedReason?: string | null;
+  companyDomain?: string | null; assignmentRuleId?: number | null; mergedIntoLeadId?: number | null; mergedAt?: string | null;
   lastActivityAt?: string | null; registeredAt?: string;
 }
 

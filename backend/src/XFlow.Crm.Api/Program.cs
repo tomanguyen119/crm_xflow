@@ -43,6 +43,7 @@ builder.Services.AddAutomationModule(cfg);
 builder.Services.AddReportingModule(cfg);
 builder.Services.AddDeliveryModule(cfg);
 builder.Services.AddMarketingModule(cfg);
+builder.Services.AddLeadNurtureModule(cfg);
 builder.Services.AddAiModule(cfg);
 builder.Services.AddCustomerSuccessModule(cfg);
 builder.Services.AddWorkspaceModule(cfg);

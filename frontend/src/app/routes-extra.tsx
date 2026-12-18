@@ -1,5 +1,5 @@
 import { lazy, type ComponentType } from 'react';
-import { P } from '@/lib/permissions';
+import { LeadNurturePerms, P } from '@/lib/permissions';
 import type { AppRoute } from './App';
 import { DISCOVERY_VIEW } from './menu';
 
@@ -19,6 +19,7 @@ const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 /** One component for both chat routes, so the turn being streamed survives the switch from /ai to /ai/c/:id after the conversation is created. */
 const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
+const nurture = () => import('@/pages/nurture/NurturePages') as unknown as Promise<Mod>;
 const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -44,6 +45,9 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/marketing/segments', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentsPage') },
   { path: '/marketing/segments/:id', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentEditorPage') },
   { path: '/marketing/tags', perm: P.SegmentsManage, element: named(() => import('@/pages/marketing/TagsPage') as unknown as Promise<Mod>, 'TagsPage') },
+  { path: '/marketing/nurture', perm: LeadNurturePerms.NurtureView, element: named(nurture, 'NurtureSequencesPage') },
+  { path: '/marketing/nurture/:id', perm: LeadNurturePerms.NurtureView, element: named(nurture, 'NurtureSequencePage') },
+  { path: '/settings/lead-assignment', perm: LeadNurturePerms.LeadRulesManage, element: page(() => import('@/pages/nurture/AssignmentRulesPage')) },
   { path: '/ai', perm: P.AiUse, element: AiChat },
   { path: '/ai/c/:id', perm: P.AiUse, element: AiChat },
   { path: '/ai/actions', perm: P.AiUse, element: named(aiPages, 'AiActionsPage') },
