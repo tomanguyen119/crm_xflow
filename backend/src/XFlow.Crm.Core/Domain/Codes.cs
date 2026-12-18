@@ -76,7 +76,8 @@ public static class EventTypes
         "project.customer_commented", "project.data_submitted", "project.meeting_scheduled", "project.meeting_completed", "project.task_overdue",
         "ticket.created", "ticket.status_changed", "ticket.assigned", "ticket.sla_warning", "ticket.sla_breached",
         "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
-        CampaignSent, CampaignLinkClicked
+        CampaignSent, CampaignLinkClicked,
+        "renewal.succeeded", "renewal.expired", "contract.service_expiring"
     };
 }
 

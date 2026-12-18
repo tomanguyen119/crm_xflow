@@ -20,6 +20,7 @@ import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { QueryView } from '@/components/ui/states';
 import { Tabs } from '@/components/ui/Tabs';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
+import { ServiceTermsPanel } from '@/components/renewals/ServiceTermsPanel';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { RecordPaymentDialog } from '@/pages/payments/RecordPaymentDialog';
@@ -203,6 +204,7 @@ export default function ContractDetailPage() {
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },
               { key: 'payments', label: t('contracts.payments'), count: c.payments?.length },
+              { key: 'terms', label: t('renewals.terms.title') },
               ...(can(P.ActivitiesManage) ? [{ key: 'activities', label: t('customers.activities') }] : []),
               { key: 'files', label: t('customers.files') },
             ]} />
@@ -235,6 +237,7 @@ export default function ContractDetailPage() {
                 ]} />
               </Card>
             )}
+            {tab === 'terms' && <ServiceTermsPanel contractId={c.id} contractActive={active} />}
             {tab === 'activities' && <ActivityTimeline entityType="CONTRACT" entityId={c.id} customerId={c.customerId} />}
             {tab === 'files' && <FilesPanel entityType="CONTRACT" entityId={c.id} canUpload={can(P.ContractsUpdate)} />}
             <ConfirmDialog open={dialog === 'submit' || dialog === 'approve'} onClose={close} loading={act.isPending} message={dialog === 'approve' ? `${t('contracts.approve')}?` : `${t('contracts.submit')}?`} onConfirm={() => (dialog === 'submit' || dialog === 'approve') && act.mutate(dialog)} />

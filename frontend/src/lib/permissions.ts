@@ -11,6 +11,7 @@ export const P = {
   QuotationsApprove: 'quotations.approve', QuotationsSend: 'quotations.send',
   ContractsView: 'contracts.view', ContractsCreate: 'contracts.create', ContractsUpdate: 'contracts.update',
   ContractsApprove: 'contracts.approve', ContractsSign: 'contracts.sign',
+  RenewalsView: 'renewals.view', RenewalsManage: 'renewals.manage', RenewalsTermsManage: 'renewals.terms.manage',
   PaymentsView: 'payments.view', PaymentsRecord: 'payments.record', PaymentsConfirm: 'payments.confirm', ReceivablesView: 'receivables.view',
   IntegrationManage: 'integration.manage',
   AutomationView: 'automation.view', AutomationManage: 'automation.manage', AutomationApprove: 'automation.approve',
