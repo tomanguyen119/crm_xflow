@@ -467,7 +467,7 @@ ORDER BY pl.EffectiveFrom DESC, pl.Id DESC",
     {
         new Validator().When(productId <= 0, "productId", "productId is required.").OneOf("itemType", itemType, SalesItemTypes.All).ThrowIfInvalid();
         await using var conn = await _db.OpenAsync(ct);
-        return await LookupPriceAsync(conn, null, productId, moduleId, itemType, currency ?? "VND", onDate ?? _clock.UtcNow.AddHours(7), ct)
+        return await LookupPriceAsync(conn, null, productId, moduleId, itemType, currency ?? "VND", onDate ?? VietnamTime.Today(_clock), ct)
                ?? throw new NotFoundException("Active price", $"product {productId}, module {moduleId?.ToString() ?? "-"}, {itemType}");
     }
 }

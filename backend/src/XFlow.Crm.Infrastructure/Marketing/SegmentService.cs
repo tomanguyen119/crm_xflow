@@ -136,7 +136,7 @@ FROM mkt.Segments WHERE Id=@id AND IsDeleted=0", new { id }, tx, cancellationTok
 
     private async Task<SegmentPreview> PreviewAsync(SqlConnection c, SegmentDefinition def, string? channel, int? sampleSize, CancellationToken ct)
     {
-        var compiled = SegmentRuleCompiler.Compile(def, _clock.UtcNow.Date);
+        var compiled = SegmentRuleCompiler.Compile(def, VietnamTime.Today(_clock));
         string? ch = null;
         if (!string.IsNullOrWhiteSpace(channel))
         {
@@ -212,7 +212,7 @@ WHERE SegmentId=@id AND IsDeleted=0 AND Status IN ('DRAFT','SCHEDULED','SENDING'
         if (errors.Count > 0) throw new ValidationException("Segment is invalid", errors);
         // compile once to validate every rule (throws ValidationException with per-rule errors)
         var def = new SegmentDefinition(input.EntityType, input.Match, input.Rules);
-        var compiled = SegmentRuleCompiler.Compile(def, _clock.UtcNow.Date);
+        var compiled = SegmentRuleCompiler.Compile(def, VietnamTime.Today(_clock));
         var stored = new SegmentDefinition(compiled.EntityType, string.IsNullOrWhiteSpace(input.Match) ? "ALL" : input.Match.Trim().ToUpperInvariant(),
             (input.Rules ?? new List<SegmentRule>()).Select(r => new SegmentRule(r.Field!.Trim(), r.Op!.Trim().ToLowerInvariant(), r.Value)).ToList());
         return (name!, description, compiled.EntityType, JsonSerializer.Serialize(stored, Json));

@@ -429,7 +429,7 @@ UPDATE mkt.Campaigns SET AudienceCount=0, AudienceBuiltAt=NULL, AudienceMatched=
         if (r.SegmentId is null) throw new BusinessRuleException("segment_required", "Select a segment before building the audience.");
         var segment = await SegmentService.LoadAsync(c, tx, r.SegmentId.Value, ct);
         var def = new SegmentDefinition(segment.EntityType, segment.Match, segment.Rules);
-        var compiled = SegmentRuleCompiler.Compile(def, _clock.UtcNow.Date);
+        var compiled = SegmentRuleCompiler.Compile(def, VietnamTime.Today(_clock));
         var rows = await AudienceQuery.AllAsync(c, tx, compiled, _opt.MaxAudience, ct);
         if (rows.Count > _opt.MaxAudience)
             throw new BusinessRuleException("audience_too_large", $"The segment matches more than {_opt.MaxAudience} people (Marketing:MaxAudience). Narrow it down.");

@@ -86,7 +86,7 @@ public sealed class ProjectHealthTool : AgentToolBase
                 done = leaf.Count(t => t.Status == ProjectTaskStatuses.Done),
                 inProgress = leaf.Count(t => t.Status == ProjectTaskStatuses.InProgress),
                 waitingCustomer = leaf.Count(t => t.Status == ProjectTaskStatuses.WaitingCustomer),
-                overdue = leaf.Count(t => t.Status != ProjectTaskStatuses.Done && t.DueDate < DateTime.UtcNow.Date)
+                overdue = leaf.Count(t => t.Status != ProjectTaskStatuses.Done && t.DueDate < VietnamTime.Today(DateTime.UtcNow))
             },
             pendingApprovals = approvals.Where(x => Equals(Get(x, "Status"), "PENDING")).Select(x => new { id = Get(x, "Id"), title = Get(x, "Title"), type = Get(x, "ApprovalType") }),
             members = members.Select(x => new { userId = Get(x, "UserId"), name = Get(x, "FullName"), role = Get(x, "ProjectRole") })
@@ -118,7 +118,7 @@ public sealed class ProjectScheduleTool : AgentToolBase
         var id = a.RequiredLong("projectId");
         var g = await _projects.GetGanttAsync(id, ct);
         var bars = (_critical ? g.Bars.Where(b => b.IsCritical) : g.Bars.Where(b => b.IsDelayed)).OrderBy(b => b.Start).ToList();
-        var today = DateTime.UtcNow.Date;
+        var today = VietnamTime.Today(DateTime.UtcNow);
         var rows = bars.Select(b => new
         {
             b.Id, b.Title, b.PhaseCode, b.Start, b.End, b.BaselineEnd, b.Progress, b.Status, b.IsCritical, b.TotalFloatDays, b.AssigneeName,

@@ -212,7 +212,7 @@ ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 8 ELSE 0 END + CASE WHEN Product
         if (contractId is null) return ("UNDECIDED", "Không tìm thấy hợp đồng hiệu lực.");
         var cover = await c.QuerySingleAsync<(DateTime? WarrantyEnd, DateTime? MaintenanceEnd)>(
             "SELECT CAST(WarrantyEndDate AS DATETIME2), CAST(MaintenanceEndDate AS DATETIME2) FROM sales.Contracts WHERE Id=@contractId", new { contractId }, tx);
-        var today = _clock.UtcNow.Date;
+        var today = VietnamTime.Today(_clock);
         if (type is "BUG" or "BUSINESS_ERROR" or "SUPPORT" or "HOWTO" or "MAINTENANCE")
         {
             if (cover.WarrantyEnd >= today) return ("IN_SCOPE", $"Trong thời hạn bảo hành (đến {cover.WarrantyEnd:dd/MM/yyyy}).");
@@ -441,7 +441,7 @@ OUTPUT INSERTED.Id VALUES (@id, @cust, @projectId, @title, @description, @Estima
         if (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM prj.Projects WHERE Id=@ProjectId AND CustomerId=@cust AND IsDeleted=0", new { r.ProjectId, cust = t.CustomerId }, tx) == 0)
             throw ValidationException.For("projectId", "Project not found for this customer.");
         var taskId = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.ProjectTasks (ProjectId, PhaseId, SortOrder, Title, Description, AssigneeUserId, StartDate, DueDate, Priority, IsCustomerVisible, CreatedBy)
-OUTPUT INSERTED.Id SELECT @ProjectId, @PhaseId, ISNULL(MAX(SortOrder),0)+1, CONCAT('[', @code, '] ', @title), @desc, @AssigneeUserId, CAST(SYSUTCDATETIME() AS DATE), @DueDate,
+OUTPUT INSERTED.Id SELECT @ProjectId, @PhaseId, ISNULL(MAX(SortOrder),0)+1, CONCAT('[', @code, '] ', @title), @desc, @AssigneeUserId, " + VietnamTime.SqlToday + @", @DueDate,
   CASE WHEN @priority IN ('CRITICAL','HIGH') THEN 'HIGH' WHEN @priority='LOW' THEN 'LOW' ELSE 'MEDIUM' END, 1, @uid FROM prj.ProjectTasks WHERE ProjectId=@ProjectId",
             new { r.ProjectId, r.PhaseId, code = t.Code, title = t.Title, desc = $"Từ ticket {t.Code}", r.AssigneeUserId, r.DueDate, priority = t.Priority, uid = _user.UserId }, tx);
         await c.ExecuteAsync("UPDATE sup.Tickets SET LinkedProjectTaskId=@taskId, ProjectId=@ProjectId WHERE Id=@id", new { taskId, r.ProjectId, id }, tx);

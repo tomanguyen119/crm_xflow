@@ -168,9 +168,10 @@ WHERE Recipient=@recipient AND Purpose='MARKETING' AND CreatedAt >= @sinceWeek A
                 var limit = await _sms.GetDailyLimitAsync(ct);
                 if (limit is not null)
                 {
-                    var today = _clock.UtcNow.Date;
+                    // the provider's daily quota counts Vietnamese calendar days (00:00 ICT), not UTC days
+                    var dayStart = VietnamTime.StartOfTodayUtc(_clock.UtcNow);
                     var sentToday = await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"SELECT COUNT(*) FROM mkt.MessageDeliveryLogs
-WHERE Channel='SMS' AND CreatedAt >= @today AND Status IN ('QUEUED','SENT','DELIVERED')", new { today }, tx, cancellationToken: ct));
+WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','DELIVERED')", new { dayStart }, tx, cancellationToken: ct));
                     if (sentToday >= limit) blockReason = BlockReasons.DailyLimit;
                 }
             }

@@ -63,6 +63,8 @@ public sealed class ReceivableRow
     public string Status { get; set; } = "";
     public bool IsOverdue { get; set; }
     public long? OwnerUserId { get; set; }
+    /// <summary>Status of the contract (SIGNED, IN_PROGRESS, COMPLETED or LIQUIDATED – unsigned contracts have no receivables).</summary>
+    public string ContractStatus { get; set; } = "";
 }
 
 public sealed class ReceivableTotals

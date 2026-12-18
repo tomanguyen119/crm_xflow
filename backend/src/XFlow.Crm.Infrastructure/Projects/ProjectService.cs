@@ -76,7 +76,7 @@ public sealed class ProjectService
         if (q.CustomerId is not null) { where.Add("p.CustomerId = @customerId"); p.Add("customerId", q.CustomerId); }
         if (q.ProjectManagerId is not null) { where.Add("p.ProjectManagerId = @pm"); p.Add("pm", q.ProjectManagerId); }
         if (q.ProductLine is not null) { where.Add("p.ProductLine = @line"); p.Add("line", q.ProductLine); }
-        if (q.DelayedOnly == true) where.Add("EXISTS (SELECT 1 FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < CAST(SYSUTCDATETIME() AS DATE))");
+        if (q.DelayedOnly == true) where.Add($"EXISTS (SELECT 1 FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday})");
         p.Add("offset", pr.Offset); p.Add("take", pr.SafePageSize);
         var w = string.Join(" AND ", where);
         await using var c = await _db.OpenAsync(ct);
@@ -85,7 +85,7 @@ SELECT COUNT(*) FROM prj.Projects p JOIN crm.Customers cu ON cu.Id = p.CustomerI
 SELECT p.Id, p.Code, p.Name, p.CustomerId, cu.Name AS CustomerName, p.ContractId, ct.Code AS ContractCode, p.ProductLine, p.Status,
        CAST(p.StartDate AS DATETIME2) AS StartDate, CAST(p.PlannedEndDate AS DATETIME2) AS PlannedEndDate, p.ProjectManagerId, u.FullName AS ProjectManagerName,
        p.ProgressPercent, p.HealthStatus,
-       (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < CAST(SYSUTCDATETIME() AS DATE)
+       (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status NOT IN ('DONE','CANCELLED') AND t.DueDate < {VietnamTime.SqlToday}
             {(IsCustomer ? "AND t.IsCustomerVisible=1" : "")}) AS OverdueTasks,
        (SELECT COUNT(*) FROM prj.ProjectTasks t WHERE t.ProjectId=p.Id AND t.IsDeleted=0 AND t.Status='WAITING_CUSTOMER') AS WaitingCustomerTasks
 FROM prj.Projects p JOIN crm.Customers cu ON cu.Id = p.CustomerId
@@ -191,7 +191,7 @@ ORDER BY ISNULL(ph.SortOrder, 999), t.SortOrder, t.Id", new { projectId, cust = 
         var productLine = r.ProductLine;
         if (productLine is null && r.ProductId is not null)
             productLine = await c.ExecuteScalarAsync<string?>("SELECT ProductLine FROM crm.Products WHERE Id=@ProductId", new { r.ProductId }, tx);
-        var start = DateOnly.FromDateTime(r.StartDate ?? _clock.UtcNow.AddHours(7));
+        var start = DateOnly.FromDateTime(r.StartDate ?? VietnamTime.Today(_clock));
         start = _calendar.NextWorkingDay(start);
 
         var id = await c.ExecuteScalarAsync<long>(@"
@@ -361,7 +361,7 @@ WHEN MATCHED THEN UPDATE SET ProjectRole='PM' WHEN NOT MATCHED THEN INSERT (Proj
             if (accepted == 0) throw new BusinessRuleException("acceptance_required", "The customer has not confirmed acceptance (nghiệm thu) yet.");
         }
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        await c.ExecuteAsync(@"UPDATE prj.Projects SET Status=@Status, ActualEndDate=CASE WHEN @Status='COMPLETED' THEN CAST(SYSUTCDATETIME() AS DATE) ELSE ActualEndDate END,
+        await c.ExecuteAsync($@"UPDATE prj.Projects SET Status=@Status, ActualEndDate=CASE WHEN @Status='COMPLETED' THEN {VietnamTime.SqlToday} ELSE ActualEndDate END,
 UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Status, uid = _user.UserId }, tx);
         await _audit.WriteAsync(c, tx, "STATUS", "PROJECT", id, new { p.Status }, new { r.Status, r.Note }, ct);
         await _events.PublishAsync(c, tx, new DomainEventMessage(ProjectEvents.ProjectStatusChanged, "PROJECT", id, new { projectId = id, from = p.Status, to = r.Status, customerId = p.CustomerId }), ct);
@@ -512,13 +512,13 @@ WHERE Id=@taskId AND ProjectId=@projectId AND IsDeleted=0 AND (@rv IS NULL OR Ro
             if (approved == 0) throw new BusinessRuleException("customer_approval_required", "This task requires the customer's confirmation before it can be completed.");
         }
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        await c.ExecuteAsync(@"
+        await c.ExecuteAsync($@"
 UPDATE prj.ProjectTasks SET
   Status = ISNULL(@Status, Status),
   ProgressPercent = CASE WHEN @Status='DONE' THEN 100 ELSE ISNULL(@ProgressPercent, ProgressPercent) END,
   ChecklistJson = ISNULL(@ChecklistJson, ChecklistJson),
-  ActualStartDate = CASE WHEN ActualStartDate IS NULL AND (@Status IN ('IN_PROGRESS','IN_REVIEW','DONE') OR @ProgressPercent > 0) THEN CAST(SYSUTCDATETIME() AS DATE) ELSE ActualStartDate END,
-  ActualEndDate = CASE WHEN @Status='DONE' THEN CAST(SYSUTCDATETIME() AS DATE) WHEN @Status IS NOT NULL THEN NULL ELSE ActualEndDate END,
+  ActualStartDate = CASE WHEN ActualStartDate IS NULL AND (@Status IN ('IN_PROGRESS','IN_REVIEW','DONE') OR @ProgressPercent > 0) THEN {VietnamTime.SqlToday} ELSE ActualStartDate END,
+  ActualEndDate = CASE WHEN @Status='DONE' THEN {VietnamTime.SqlToday} WHEN @Status IS NOT NULL THEN NULL ELSE ActualEndDate END,
   UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
 WHERE Id=@taskId", new { taskId, r.Status, r.ProgressPercent, r.ChecklistJson, uid = _user.UserId }, tx);
         await RecalculateAsync(c, tx, projectId);
@@ -560,7 +560,7 @@ WHERE t.ProjectId=@projectId AND d.PredecessorId=@predecessorId AND d.SuccessorI
     /// <summary>Recomputes project progress (duration-weighted over leaf tasks) and health (delays on critical path → RED).</summary>
     private static async Task RecalculateAsync(SqlConnection c, IDbTransaction tx, long projectId)
     {
-        await c.ExecuteAsync(@"
+        await c.ExecuteAsync($@"
 WITH leaf AS (
   SELECT t.ProgressPercent, t.Status, t.DueDate,
          CAST(CASE WHEN t.StartDate IS NULL OR t.DueDate IS NULL THEN 1 ELSE DATEDIFF(DAY, t.StartDate, t.DueDate) + 1 END AS DECIMAL(18,2)) AS W
@@ -570,8 +570,8 @@ WITH leaf AS (
 UPDATE prj.Projects SET
   ProgressPercent = ISNULL((SELECT CAST(SUM(W * ProgressPercent) / NULLIF(SUM(W),0) AS DECIMAL(5,2)) FROM leaf), 0),
   HealthStatus = CASE
-     WHEN (SELECT COUNT(*) FROM leaf WHERE Status<>'DONE' AND DueDate < DATEADD(DAY,-5,CAST(SYSUTCDATETIME() AS DATE))) > 0 THEN 'RED'
-     WHEN (SELECT COUNT(*) FROM leaf WHERE Status<>'DONE' AND DueDate < CAST(SYSUTCDATETIME() AS DATE)) > 0 THEN 'AMBER'
+     WHEN (SELECT COUNT(*) FROM leaf WHERE Status<>'DONE' AND DueDate < DATEADD(DAY,-5,{VietnamTime.SqlToday})) > 0 THEN 'RED'
+     WHEN (SELECT COUNT(*) FROM leaf WHERE Status<>'DONE' AND DueDate < {VietnamTime.SqlToday}) > 0 THEN 'AMBER'
      ELSE 'GREEN' END
 WHERE Id=@projectId", new { projectId }, tx);
         // parent tasks roll up their children
@@ -603,7 +603,7 @@ JOIN prj.ProjectTasks t ON t.Id=d.SuccessorId WHERE t.ProjectId=@projectId AND t
             }
             catch (InvalidOperationException ex) { _log.LogWarning(ex, "Critical path not computed for project {ProjectId}", projectId); }
         }
-        var today = DateTime.UtcNow.Date;
+        var today = VietnamTime.Today(_clock);
         var bars = scheduled.Select(t =>
         {
             var start = t.StartDate ?? t.DueDate!.Value;

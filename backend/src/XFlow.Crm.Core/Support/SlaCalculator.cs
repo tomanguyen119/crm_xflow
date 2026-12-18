@@ -18,12 +18,7 @@ public sealed class SlaCalculator
         _holidays = new HashSet<DateOnly>(holidays ?? Array.Empty<DateOnly>());
     }
 
-    public static TimeZoneInfo FindVietnam()
-    {
-        foreach (var id in new[] { "Asia/Ho_Chi_Minh", "SE Asia Standard Time" })
-            try { return TimeZoneInfo.FindSystemTimeZoneById(id); } catch (TimeZoneNotFoundException) { }
-        return TimeZoneInfo.CreateCustomTimeZone("ICT", TimeSpan.FromHours(7), "ICT", "ICT");
-    }
+    public static TimeZoneInfo FindVietnam() => Common.VietnamTime.Zone;
 
     private bool IsBusinessDay(DateTime local) =>
         local.DayOfWeek is not (DayOfWeek.Saturday or DayOfWeek.Sunday) && !_holidays.Contains(DateOnly.FromDateTime(local));

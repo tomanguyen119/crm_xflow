@@ -7,12 +7,6 @@ using XFlow.Crm.Core.Sales;
 
 namespace XFlow.Crm.Infrastructure.Sales;
 
-internal static class SalesTime
-{
-    /// <summary>Business date in Vietnam (UTC+7, no DST).</summary>
-    public static DateTime Today(IClock clock) => clock.UtcNow.AddHours(7).Date;
-}
-
 /// <summary>Side effects of sales documents on CRM records (opportunity stage, customer status), in the caller's transaction.</summary>
 public static class SalesCrmSync
 {

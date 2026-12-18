@@ -2,8 +2,10 @@ using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using XFlow.Crm.Core.Automation;
+using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Domain;
+using XFlow.Crm.Core.Sales;
 using XFlow.Crm.Infrastructure.Data;
 
 namespace XFlow.Crm.Infrastructure.Automation;
@@ -45,7 +47,8 @@ public sealed class ScheduledScanner : IScheduledScanner
     public async Task<ScanResult> RunAsync(DateTime now, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        var today = now.Date;
+        // reminders, due dates and expiry dates are Vietnamese calendar days (00:00–07:00 ICT is still "yesterday" in UTC)
+        var today = VietnamTime.Today(now);
         var r = new ScanResult(
             await StaleOpportunitiesAsync(conn, now, ct),
             await OverduePaymentsAsync(conn, today, ct),
@@ -79,7 +82,8 @@ WHERE IsDeleted=0 AND Stage NOT IN ('WON','LOST') AND COALESCE(LastActivityAt, U
     {
         var rows = await conn.QueryAsync<(long PaymentScheduleId, long ContractId, DateTime DueDate, decimal RemainingAmount)>(new CommandDefinition(@"
 SELECT PaymentScheduleId, ContractId, DueDate, RemainingAmount FROM sales.vReceivables
-WHERE Status IN ('PENDING','PARTIAL') AND DueDate < @today AND RemainingAmount > 0", new { today }, cancellationToken: ct));
+WHERE Status IN ('PENDING','PARTIAL') AND DueDate < @today AND RemainingAmount > 0 AND ContractStatus IN @payable",
+            new { today, payable = ContractStatuses.Payable }, cancellationToken: ct));
         var n = 0;
         foreach (var r in rows)
         {
@@ -93,11 +97,15 @@ WHERE Status IN ('PENDING','PARTIAL') AND DueDate < @today AND RemainingAmount >
 
     private async Task<int> ExpiringAsync(SqlConnection conn, DateTime today, string column, string eventType, CancellationToken ct)
     {
-        // column is one of two fixed names (never user input)
+        // column is one of two fixed names (never user input). Maintenance that has already been renewed by a signed RENEWAL contract
+        // (ParentContractId = this contract) is not expiring: the renewal contract carries its own reminders.
+        var renewed = column == "MaintenanceEndDate" ? @"
+  AND NOT EXISTS (SELECT 1 FROM sales.Contracts r WHERE r.ParentContractId = c.Id AND r.ContractType = 'RENEWAL' AND r.IsDeleted = 0
+                  AND r.Status IN ('SIGNED','IN_PROGRESS','COMPLETED'))" : "";
         var rows = await conn.QueryAsync<(long Id, DateTime EndDate)>(new CommandDefinition($@"
-SELECT Id, {column} AS EndDate FROM sales.Contracts
-WHERE IsDeleted=0 AND Status IN ('SIGNED','IN_PROGRESS','COMPLETED') AND {column} IS NOT NULL
-  AND {column} BETWEEN @from AND @to",
+SELECT c.Id, c.{column} AS EndDate FROM sales.Contracts c
+WHERE c.IsDeleted=0 AND c.Status IN ('SIGNED','IN_PROGRESS','COMPLETED') AND c.{column} IS NOT NULL
+  AND c.{column} BETWEEN @from AND @to{renewed}",
             new { from = today.AddDays(-ReminderBuckets.ExpiryLookbackDays), to = today.AddDays(ReminderBuckets.ExpiryThresholds[0]) }, cancellationToken: ct));
         var n = 0;
         foreach (var (id, end) in rows)
