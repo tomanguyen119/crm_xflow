@@ -6,9 +6,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **439 / 439 pass**, 0 skip, ~35 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **459 / 459 pass**, 0 skip, ~35 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **51 / 51 pass** (9 file) |
+| Frontend unit | Vitest | **86 / 86 pass** (13 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 29 màn hình nhân viên, Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
@@ -31,18 +31,20 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | CRM | 34 | Tiếp nhận lead đa kênh, chống trùng (SĐT/email/MST/domain), phân công round-robin theo kỹ năng & tải; vòng đời lead; pipeline 12 giai đoạn, lý do thắng/thua |
 | Sales | 57 | Báo giá → phê duyệt (ngưỡng) → hợp đồng → ký → lịch thanh toán → xác nhận; `contract.deployment_ready` phát **đúng một lần** khi đủ điều kiện; webhook ngân hàng HMAC, đối soát, giao dịch không khớp; PDF |
 | Integration hub | 51 | API key + HMAC, lệch giờ, IP allowlist, rate limit, idempotency, nhật ký; đồng bộ hai chiều chống vòng lặp; webhook callback có ký + retry |
-| Automation & messaging | 92 | Outbox dispatcher (lease, retry backoff, FAILED sau 5 lần); engine (điều kiện, delay/resume, tạo task, phân công, thông báo, cập nhật trường whitelist, webhook ký + chống SSRF); chặn vòng lặp sự kiện; lịch nhắc gia hạn 90/60/30/7/0/−7 ngày; consent, huỷ đăng ký, giới hạn tần suất; SMTP thật với server giả lập |
-| Marketing | 35 | Biên dịch rule phân khúc → SQL tham số hoá (từ chối injection); ngưỡng phê duyệt; gửi qua worker, bỏ qua do consent/huỷ đăng ký; chạy lại idempotent; redirect click chỉ tới link đã lưu; tự ghi lại link http(s) + chèn pixel mở (bỏ qua huỷ đăng ký/mailto/tel/tương đối); thống kê |
+| Automation & messaging | 93 | Outbox dispatcher (lease, retry backoff, FAILED sau 5 lần); engine (điều kiện, delay/resume, tạo task, phân công, thông báo, cập nhật trường whitelist, webhook ký + chống SSRF); chặn vòng lặp sự kiện; lịch nhắc gia hạn 90/60/30/7/0/−7 ngày; consent, huỷ đăng ký, giới hạn tần suất; SMTP thật với server giả lập |
+| Marketing | 40 | Biên dịch rule phân khúc → SQL tham số hoá (từ chối injection); ngưỡng phê duyệt; gửi qua worker, bỏ qua do consent/huỷ đăng ký; chạy lại idempotent; redirect click chỉ tới link đã lưu; tự ghi lại link http(s) + chèn pixel mở (bỏ qua huỷ đăng ký/mailto/tel/tương đối); thống kê |
 | Reporting | 7 | Dashboard/ báo cáo với tổng chính xác, theo phạm vi dữ liệu, xuất xlsx, phân quyền |
 | Discovery | 24 | Nguồn chưa cấu hình → 422; robots.txt, giới hạn ngày/ngân sách, chống trùng với KH/lead; duyệt kết quả tạo lead |
 | Delivery (dự án, cổng KH, hỗ trợ) | 8 (+4 CPM trong Core) | Tạo dự án từ hợp đồng idempotent; Gantt/đường găng; chặn vòng phụ thuộc; cô lập dữ liệu giữa khách hàng; bình luận nội bộ ẩn; cổng nghiệm thu + quyền `portal.approve`; upload/duyệt dữ liệu; vòng đời ticket; SLA breach phát một lần; CR miễn phí cần IN_SCOPE; KB; dashboard giao hàng |
-| AI Agent Center | 25 | Vòng lặp tool với client giả lập; agent không đọc được dữ liệu ngoài phạm vi người dùng; quyền theo từng agent; hành động đề xuất chỉ chạy sau xác nhận có quyền; từ chối; vượt ngân sách token; giới hạn số vòng; xử lý `refusal`/`max_tokens` |
-| Hạ tầng | 3 | Fixture, problem+json, OpenAPI sinh được cho mọi controller |
+| AI Agent Center | 38 | Vòng lặp tool với client giả lập; agent không đọc được dữ liệu ngoài phạm vi người dùng; quyền theo từng agent; hành động đề xuất chỉ chạy sau xác nhận có quyền; từ chối; vượt ngân sách token; giới hạn số vòng; xử lý `refusal`/`max_tokens`; ngân sách token tổ chức; cổng kiểm chứng (sửa một lần rồi giữ lại câu trả lời không có nguồn); SSE tiến trình, huỷ khi client ngắt |
+| Hạ tầng | 4 | Fixture, problem+json, OpenAPI sinh được cho mọi controller |
 
 ## 3. Lỗi phát hiện và đã sửa trong quá trình kiểm thử
 
 | Lỗi | Phát hiện bởi | Sửa |
 |---|---|---|
+| Lỗi nghiệp vụ trả `Content-Type: application/json` thay vì `application/problem+json` như tài liệu | Rà soát khi thêm SSE cho AI | Bộ xử lý lỗi ghi `application/problem+json`; test `Business_errors_are_rfc7807_problem_json` |
+| Token của node workflow `ai_generate` không được ghi lại nên vượt ngân sách AI toàn tổ chức | Rà soát ngân sách token tổ chức | Bảng `ai.UsageLedger` (migration `0920`), node kiểm tra ngân sách trước khi gọi; test `AiUsageLedgerTests` |
 | Endpoint danh sách bỏ qua `?page=` (luôn trả trang 1) và bỏ qua `pageSize` khi có `page`, vì MVC dùng tên tham số `page` làm tiền tố bind | Rà soát khi thêm lọc hành động AI; tái hiện trên `/api/v1/leads` | Quy ước bind chung `PageRequestBindingConvention` + test hồi quy `PagingBindingTests` |
 | CI frontend lỗi trên Node 20 (`undici`/`jsdom` cần Node ≥ 22) | Lần chạy CI đầu tiên trên GitHub | CI và image web dùng Node 22; `engines.node >= 22` trong `package.json` |
 | Đường găng tính theo ngày lịch → công việc nối qua cuối tuần bị coi là có float, chỉ 3/15 việc hiển thị trên đường găng | Chạy thật + ảnh chụp Gantt | CPM tính theo ngày làm việc; thêm 4 unit test |

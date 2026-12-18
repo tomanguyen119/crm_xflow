@@ -401,9 +401,14 @@ JOIN sec.Roles r ON r.Id=ur.RoleId WHERE r.Code=@role AND u.IsActive=1 AND u.IsD
                 var key = n.Str("outputKey")!;
                 if (test) return new NodeOutcome("SKIPPED", $"Test run: AI generation skipped (vars.{key} left empty)", n.Next);
                 var gen = _sp.GetService<IAiTextGenerator>() ?? throw new InvalidOperationException("No IAiTextGenerator registered");
+                var ledger = _sp.GetService<Ai.AiUsageLedger>();
+                if (ledger is not null && await ledger.OrgBudgetBlockReasonAsync(ct) is { } blocked)
+                    return new NodeOutcome("FAILED", blocked, null, Fail: true);
                 try
                 {
                     var r = await gen.GenerateAsync(new AiTextRequest(Render(n.Str("prompt"), ctx)!, Render(n.Str("system"), ctx), n.Int("maxTokens") ?? 1024), ct);
+                    if (ledger is not null)
+                        await ledger.RecordAsync(Ai.AiUsageLedger.SourceWorkflow, r.Model, r.InputTokens, r.OutputTokens, "WORKFLOW_EXECUTION", exec.Id, ct);
                     state.Vars[key] = r.Text;
                     return new NodeOutcome("OK", $"Generated {r.Text.Length} chars with {r.Model} into vars.{key}", n.Next);
                 }

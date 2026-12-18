@@ -33,7 +33,7 @@ public sealed class AppExceptionHandler : IExceptionHandler
         problem.Extensions["traceId"] = ctx.TraceIdentifier;
         if (ex is ValidationException v && v.Errors.Count > 0) problem.Extensions["errors"] = v.Errors;
         ctx.Response.StatusCode = status;
-        await ctx.Response.WriteAsJsonAsync(problem, ct);
+        await ctx.Response.WriteAsJsonAsync(problem, (System.Text.Json.JsonSerializerOptions?)null, "application/problem+json", ct);
         return true;
     }
 }

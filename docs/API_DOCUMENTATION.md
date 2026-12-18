@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **298 endpoint** trong 50 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **299 endpoint** trong 50 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -49,6 +49,7 @@
 | GET | `/api/v1/ai/conversations` |  |
 | GET | `/api/v1/ai/conversations/{id}` |  |
 | POST | `/api/v1/ai/conversations/{id}/messages` |  |
+| POST | `/api/v1/ai/conversations/{id}/messages/stream` |  |
 | POST | `/api/v1/ai/conversations/{id}/status` |  |
 
 ## AuditLogs

@@ -174,10 +174,12 @@ Runtime settings are stored in `core.Settings` (key `ai.agents`) through the exi
 
 **What counts against the budgets.** Usage = input + output + cache-read + cache-write tokens of `ai.Messages` rows created since
 00:00 UTC (the caller's rows for the per-user budget, all rows for the organisation budget; index `IX_AiMessages_Day`). These rows
-are the only AI token usage the system records: the `ai_generate` workflow node calls the model through `IAiTextGenerator` and
-receives token counts but does not store them anywhere (only "Generated N chars with model" in the node log), the AI provider test
-of the messaging settings does not store them either, and the management digest uses no model at all. So workflow generations are
-**not** counted against either budget. `GET /api/v1/ai/usage` → `{usedToday, dailyBudget, remaining, maxToolIterations, orgUsed,
+are the agents' usage. Model calls made outside conversations are recorded in `ai.UsageLedger` (migration `0920`, class
+`AiUsageLedger`): the `ai_generate` workflow node (source `WORKFLOW`, `RefType=WORKFLOW_EXECUTION`, `RefId` = execution id) and the
+AI provider test of the messaging settings (source `PROVIDER_TEST`). Ledger tokens count against the **organisation** budget only
+(they belong to no user's conversations). Before calling the model the `ai_generate` node checks the organisation budget; when it is
+used up the node fails with the budget message and the model is not called. The management digest uses no model.
+`GET /api/v1/ai/usage` → `{usedToday, dailyBudget, remaining, maxToolIterations, orgUsed,
 orgLimit, orgRemaining}` (`orgLimit` 0 = unlimited and then `orgRemaining` is `null`); the same object is returned as `budget` in every
 turn result.
 
@@ -249,4 +251,3 @@ valid next turn.
   model does not).
 * The budgets are checked before each model call, not reserved: one call that starts just under a cap can overshoot it by that
   call's tokens, and concurrent turns of different users can each start just under the organisation cap.
-* `ai_generate` workflow generations are not recorded, so they do not count against the budgets.

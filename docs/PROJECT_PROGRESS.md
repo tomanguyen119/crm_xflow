@@ -24,9 +24,9 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 
 ## Số liệu
 
-- Backend có 18 migration, 77 bảng và 298 endpoint API.
-- 439 test backend, 51 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
-- Phát triển song song bởi 9 nhóm công việc (agent):
+- Backend có 20 migration, 78 bảng và 299 endpoint API.
+- 459 test backend, 86 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;
   - reporting/discovery/triển khai, marketing, AI;
   - delivery do điều phối viên thực hiện.
@@ -42,7 +42,8 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
    (`POST …/messages/stream`: status / tool_result / answer / error), client ngắt kết nối thì lượt bị huỷ gọn (`CANCELLED`); migration `0910`.
    Còn lại: câu trả lời không stream từng token (cố ý, phải qua cổng kiểm chứng trước); kiểm tra số liệu vẫn là heuristic (số do mô hình tự
    tính từ dữ liệu thật cũng bị coi là không có nguồn); ngân sách được kiểm tra trước mỗi lần gọi mô hình chứ không giữ chỗ, nên một lần gọi
-   có thể vượt trần một ít; token của node workflow `ai_generate` không được ghi lại nên không tính vào ngân sách; chưa gọi Anthropic API thật.
+   có thể vượt trần một ít; chưa gọi Anthropic API thật. Token của node workflow `ai_generate` và lần thử nhà cung cấp AI được ghi vào
+   `ai.UsageLedger` (migration `0920`) và tính vào ngân sách tổ chức; node bị chặn khi ngân sách tổ chức đã hết.
 4. **Marketing:** đã xử lý — email chiến dịch tự động theo dõi click/mở (mọi link http(s) tuyệt đối được ghi lại thành link có chữ ký, pixel tự chèn;
    migration `0610`), giới hạn `maxRunsPerEntityPerDay` của workflow theo sự kiện chiến dịch tính theo từng người nhận (lead/liên hệ; migration `0510`).
    Link trong comment điều kiện của Outlook (`<!--[if mso]>`, nút VML) nay cũng được theo dõi, dùng chung link với nút HTML cùng URL; pixel

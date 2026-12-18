@@ -117,10 +117,10 @@ public sealed class AgentConversationService
 
     private async Task<BudgetDto> BudgetAsync(SqlConnection c, AgentPolicy policy, CancellationToken ct)
     {
-        // every model call of the agents is stored in ai.Messages with its usage; nothing else in the system records AI token usage
+        // agent model calls are stored in ai.Messages with their usage; other AI calls (workflow node, provider test) in ai.UsageLedger
         var row = await c.QuerySingleAsync<(long Used, long OrgUsed)>(new CommandDefinition(@"
 SELECT ISNULL(SUM(CASE WHEN UserId=@u THEN CAST(InputTokens AS BIGINT) + OutputTokens + CacheReadTokens + CacheWriteTokens END), 0) AS Used,
-       ISNULL(SUM(CAST(InputTokens AS BIGINT) + OutputTokens + CacheReadTokens + CacheWriteTokens), 0) AS OrgUsed
+       ISNULL(SUM(CAST(InputTokens AS BIGINT) + OutputTokens + CacheReadTokens + CacheWriteTokens), 0) + " + AiUsageLedger.LedgerTodaySql + @" AS OrgUsed
 FROM ai.Messages WHERE CreatedAt >= @today", new { u = _user.UserId, today = _clock.UtcNow.Date }, cancellationToken: ct));
         long orgLimit = Math.Max(0, policy.DailyTokenBudgetOrg);
         return new BudgetDto(row.Used, policy.DailyTokenBudgetPerUser, Math.Max(0, policy.DailyTokenBudgetPerUser - row.Used), policy.MaxToolIterations,

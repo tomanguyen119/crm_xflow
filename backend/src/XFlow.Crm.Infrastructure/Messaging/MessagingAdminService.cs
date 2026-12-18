@@ -72,10 +72,13 @@ public sealed class MessagingAdminService
     private readonly IAiTextGenerator _ai;
     private readonly EntityContextLoader _loader;
     private readonly UnsubscribeKey _unsubKey;
+    private readonly Ai.AiUsageLedger? _aiUsage;
 
     public MessagingAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IProviderSettingsStore settings, IEmailProvider email,
-        IZaloProvider zalo, ISmsProvider sms, IAiTextGenerator ai, EntityContextLoader loader, UnsubscribeKey unsubKey)
+        IZaloProvider zalo, ISmsProvider sms, IAiTextGenerator ai, EntityContextLoader loader, UnsubscribeKey unsubKey,
+        Ai.AiUsageLedger? aiUsage = null)
     {
+        _aiUsage = aiUsage;
         _db = db; _audit = audit; _user = user; _settings = settings; _email = email; _zalo = zalo; _sms = sms; _ai = ai; _loader = loader; _unsubKey = unsubKey;
     }
 
@@ -332,6 +335,8 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
             try
             {
                 var r = await _ai.GenerateAsync(new AiTextRequest(input.Message ?? "Trả lời đúng một từ: OK", null, 32), ct);
+                if (_aiUsage is not null)
+                    await _aiUsage.RecordAsync(Ai.AiUsageLedger.SourceProviderTest, r.Model, r.InputTokens, r.OutputTokens, null, null, ct);
                 return new ProviderTestResult("OK", "ANTHROPIC", r.Model, null, null, r.Text);
             }
             catch (AiNotConfiguredException ex) { return new ProviderTestResult(DeliveryStatuses.Blocked, "ANTHROPIC", null, ex.Message, null); }

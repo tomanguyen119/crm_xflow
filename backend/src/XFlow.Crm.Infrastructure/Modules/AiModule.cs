@@ -22,6 +22,7 @@ public static class AiModule
         services.AddHttpClient(AnthropicChatClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10));
 
         services.AddScoped<AgentPolicyStore>();
+        services.AddScoped<AiUsageLedger>();
         services.AddScoped<AgentActionService>();
         services.AddScoped<AgentConversationService>();
         services.AddScoped<ManagementDigestService>();

@@ -12,11 +12,11 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 77 trong 11 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 78 trong 11 schema. **View:** `sales.vReceivables`
 
 ## Mục lục
 
-- **ai** (5 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
+- **ai** (6 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
 - **core** (4 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
 - **crm** (11 bảng) — CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
 - **discovery** (4 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
@@ -130,8 +130,10 @@ Index: `UX_AiInsights` (InsightType, UserId, ForDate) UNIQUE
 | UnverifiedNumbersJson | nvarchar(max) | NULL |  |  |  |
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 | CreatedBy | bigint | NULL |  |  |  |
+| WithheldText | nvarchar(max) | NULL |  |  |  |
+| UnverifiedCitationsJson | nvarchar(max) | NULL |  |  |  |
 
-Index: `IX_AiMessages_Conversation` (ConversationId, Id); `IX_AiMessages_UserDay` (UserId, CreatedAt)
+Index: `IX_AiMessages_Conversation` (ConversationId, Id); `IX_AiMessages_Day` (CreatedAt); `IX_AiMessages_UserDay` (UserId, CreatedAt)
 
 ### ai.ToolCalls
 
@@ -152,6 +154,22 @@ Index: `IX_AiMessages_Conversation` (ConversationId, Id); `IX_AiMessages_UserDay
 | CreatedBy | bigint | NULL |  |  |  |
 
 Index: `IX_AiToolCalls_Conversation` (ConversationId, Id)
+
+### ai.UsageLedger
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| Source | varchar(30) | NOT NULL |  |  |  |
+| UserId | bigint | NULL |  | sec.Users |  |
+| Model | nvarchar(100) | NULL |  |  |  |
+| InputTokens | int | NOT NULL |  |  |  |
+| OutputTokens | int | NOT NULL |  |  |  |
+| RefType | varchar(40) | NULL |  |  |  |
+| RefId | bigint | NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_AiUsageLedger_Day` (CreatedAt)
 
 
 ## Schema `core`
