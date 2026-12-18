@@ -24,8 +24,8 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 
 ## Số liệu
 
-- Backend có 26 migration, 79 bảng và 304 endpoint API.
-- 607 test backend, 131 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- Backend có 29 migration, 83 bảng và 309 endpoint API.
+- 644 test backend, 131 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
 - Rà soát độc lập (bảo mật, nghiệp vụ, giao diện) tìm 29 lỗi có test chứng minh; tất cả đã sửa.
 - Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;
@@ -53,6 +53,17 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 5. **Giao diện:** đã xử lý — mọi ô nhập ID dạng số được thay bằng ô chọn có tìm kiếm (`EntityPicker`); hộp hành động AI lọc `agentType` phía server.
 6. **Dự án:** đã xử lý — dự án tạo từ hợp đồng được tự gán PM (ưu tiên kỹ năng dòng sản phẩm, ít dự án đang quản lý nhất); trưởng bộ phận vẫn có thể đổi.
 7. **Phân trang API:** đã xử lý — quy ước bind chung `PageRequestBindingConvention` cho mọi endpoint danh sách (`?page=&pageSize=` luôn có hiệu lực), có test hồi quy.
+8. **Hoàn tiền thanh toán:** đã xử lý — đề nghị / duyệt (tách bạch người đề nghị và người duyệt) / từ chối, đảo phân bổ vào đợt thanh toán
+   (đợt mới nhất trước), trạng thái `REFUNDED`, doanh thu và công nợ tính ròng, mất/khôi phục điều kiện triển khai có thông báo (migration `0320`).
+   Còn lại: khoản thanh toán cũ chưa có dòng phân bổ (không suy được từ audit) được đảo theo các đợt đã thanh toán gần nhất, và phần hoàn tiền
+   của chúng không hiện ở cột `refundedAmount` của công nợ (cột `paidAmount` vẫn đúng); người đề nghị được tự từ chối (huỷ) đề nghị của mình;
+   tiền hoàn ra ngoài (chuyển khoản trả khách) vẫn làm thủ công, hệ thống chỉ ghi nhận; giao diện màn hình hoàn tiền do nhóm frontend làm.
+9. **Địa chỉ nội bộ khi cài on-premise:** đã xử lý — `Network:PrivateAllowlist` (host/CIDR theo mục đích INTEGRATION_CALLBACK, AI, WEBHOOK,
+   MESSAGING, SMTP; kiểm tra khi khởi động; xem `DEPLOYMENT_GUIDE.md` §1.1). Còn lại: cờ cũ `Messaging:AllowPrivateSmtpHosts` vẫn cho SMTP tới
+   mọi địa chỉ (chỉ cảnh báo trong log) — nên bỏ ở bản sau khi các bản cài đặt đã chuyển sang danh sách mới.
+10. **SLA khi đổi ngày nghỉ lễ:** đã xử lý — thêm/dời/xoá ngày nghỉ tính lại hạn còn chưa tới của ticket đang mở theo giờ làm việc, giữ nguyên
+   thời gian còn lại; nhiều ticket thì xếp hàng qua outbox (migration `0120`, `0870`). Còn lại: lịch dự án (ngày kế hoạch đã lưu) không tự tính lại;
+   các API instance khác nhận lịch mới trong tối đa 5 phút (bộ nhớ đệm), ticket tạo ở instance đó trong khoảng này có thể dùng lịch cũ.
 
 ## Nhật ký mốc chính
 

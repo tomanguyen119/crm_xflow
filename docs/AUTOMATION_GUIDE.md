@@ -32,6 +32,12 @@ Mỗi node (trừ `end`) phải có `next`; `condition` có thể có `else` (kh
 | `opportunity`, `quotation`, `contract`, `payment`, `receivable` (đợt thanh toán), `task` | theo sự kiện | `contract.code`, `contract.maintenanceEndDate`, `payment.code`, `receivable.installmentName`, `receivable.remainingAmount` |
 | `owner` | người phụ trách thực thể | `owner.fullName`, `owner.email` |
 | `event` | luôn có | `event.type`, `event.payload.daysRemaining` |
+
+Sự kiện hoàn tiền và điều kiện triển khai dùng được làm trigger (danh sách đầy đủ ở `GET /api/v1/automation/meta`): `payment.refund_requested`,
+`payment.refunded` (payload `paymentId, refundId, contractId, amount, fullyRefunded, paymentCode, contractCode, customerName, currency` và các
+object `refund`, `payment`, `contract`, `customer`), `payment.refund_rejected`, `contract.deployment_condition_lost`,
+`contract.deployment_condition_restored`. Context `payment` có `payment.refundedAmount`; `contract` có `contract.deploymentReadyAt`,
+`contract.deploymentConditionLostAt`. Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
 | `vars` | kết quả node trước | `vars.summary` (ai_generate), `vars.e1_status` |
 | Bí danh phẳng cho mẫu tin | | `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
 

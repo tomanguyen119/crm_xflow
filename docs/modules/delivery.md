@@ -1,7 +1,7 @@
 # Module: Delivery — Dự án triển khai, Cổng khách hàng, Hỗ trợ (Projects · Customer Portal · Support)
 
 Code: `Core/Projects`, `Core/Support`, `Infrastructure/Projects`, `Infrastructure/Support`, `Infrastructure/Delivery`, `Api/Controllers/Delivery`.
-Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`). Registration: `Modules/DeliveryModule.cs`.
+Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`), `0870_Sla_Holiday_Recalculation.sql` (tính lại SLA khi đổi ngày nghỉ lễ). Registration: `Modules/DeliveryModule.cs`.
 
 ## 1. Khởi tạo dự án từ hợp đồng
 - Sales phát `contract.deployment_ready` khi hợp đồng **đã ký** và **đợt thanh toán điều kiện triển khai đã được xác nhận**.
@@ -13,6 +13,7 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
   - tự gán PM (`Delivery:AutoAssignProjectManager`, mặc định bật): người có vai trò PROJECT_MANAGER, ưu tiên kỹ năng đúng dòng sản phẩm (ví dụ `HRONLINE`), rồi ít dự án đang phụ trách nhất, rồi trình độ; ghi audit `AUTO_ASSIGN_PM` kèm lý do và gửi thông báo cho PM. Nếu chưa có PM nào thì để trống, trưởng bộ phận triển khai gán tay.
 - Tạo thủ công: `POST /api/v1/projects` (có thể chọn `templateCode`). Nếu gắn `contractId` thì hợp đồng phải **sẵn sàng triển khai** (SIGNED/IN_PROGRESS và mọi đợt điều kiện triển khai đã PAID), nếu không → 422 `deployment_not_ready`.
 - `POST /api/v1/projects/from-contract/{contractId}` (quyền `projects.manage`): 404 nếu không có hợp đồng, 422 `deployment_not_ready` nếu chưa sẵn sàng, trả 200 kèm dự án (dự án đã có thì trả lại dự án đó). Luồng sự kiện chỉ ghi log khi chưa sẵn sàng.
+- Hoàn tiền làm mất điều kiện triển khai (`contract.deployment_condition_lost`): `DeploymentConditionHandler` gửi thông báo `PROJECT_DEPLOYMENT_CONDITION_LOST` cho PM của dự án gắn với hợp đồng (dự án không tự dừng; chưa có dự án/PM thì không gửi). Khi điều kiện được đáp ứng lại (`contract.deployment_condition_restored`): gọi tạo dự án idempotent (không tạo dự án thứ hai) rồi thông báo `PROJECT_DEPLOYMENT_CONDITION_RESTORED`.
 - Hợp đồng chuyển SIGNED → IN_PROGRESS là thay đổi trạng thái thật: audit `CONTRACT_IN_PROGRESS` và sự kiện `contract.status_changed` (`fromStatus`, `toStatus`, `reason`).
 
 ## 2. WBS, Gantt, đường găng
@@ -50,6 +51,9 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Khách khai báo mức ảnh hưởng; nhân viên đặt độ ưu tiên.
 - SLA: chọn chính sách cụ thể nhất (hợp đồng > dòng sản phẩm > loại ticket > độ ưu tiên). Thời hạn phản hồi/xử lý tính theo **giờ làm việc** T2–T6 08:00–17:30 giờ Việt Nam (`SlaCalculator`).
 - Giờ làm việc bỏ qua ngày nghỉ lễ do quản trị viên khai báo (`core.PublicHolidays`).
+- **Tính lại SLA khi đổi ngày nghỉ lễ** (`Infrastructure/Support/SlaHolidayRecalculator.cs`): mỗi lần thêm/đổi ngày/xoá ngày nghỉ (đổi tên thì không) ghi một phiên bản lịch `core.HolidayChanges` (migration 0120: ngày thêm, ngày bỏ, danh sách sau thay đổi). Ticket được tính lại: chưa xoá, trạng thái khác RESOLVED/WAITING_CONFIRMATION/CLOSED/WAITING_CUSTOMER, chính sách theo giờ làm việc, có hạn phản hồi (chưa phản hồi) hoặc hạn xử lý **chưa tới** và rơi vào hoặc sau ngày bị thay đổi (chỉ tính các ngày từ hôm nay). Mỗi hạn giữ nguyên thời gian SLA còn lại tại thời điểm thay đổi: còn lại = phút làm việc từ bây giờ tới hạn theo lịch cũ; hạn mới = bây giờ + còn lại theo lịch mới (`SlaCalculator.MoveDeadline`). Thời gian đã dùng, thời gian tạm dừng, hạn đã qua và cờ vi phạm không đổi; chính sách 24/7 không bị ảnh hưởng. Mỗi hạn đổi ghi `sup.TicketHistory`; audit `SLA_RECALCULATED` (entity `HOLIDAY_CHANGE`, số ticket) và log số lượng.
+  - Tối đa `Delivery:SlaRecalcInlineLimit` (mặc định 200) ticket được cập nhật ngay trong request; nhiều hơn (hoặc còn thay đổi trước đó đang chờ) thì xếp hàng sự kiện `sla.recalculation_requested` (`{holidayChangeId, addedDate, removedDate, reason}`), handler outbox xử lý theo lô `Delivery:SlaRecalcBatchSize` (mặc định 100) ticket/transaction, đúng thứ tự các thay đổi; response trả `slaRecalculationDeferred: true`. Bảng `sup.SlaHolidayRecalculations` theo dõi PENDING/DONE; `sup.Tickets.SlaHolidayChangeId` ghi phiên bản lịch mà hạn của ticket dựa vào nên chạy lại không áp dụng hai lần.
+  - Ticket đang dừng đồng hồ lưu số phút còn lại (`SlaResolutionRemainingMinutes`) lúc dừng; khi tiếp tục, hạn mới = lúc tiếp tục + số phút đó theo lịch hiện tại, nên ngày nghỉ thêm/bớt trong lúc dừng không làm thay đổi thời gian còn lại.
 - SLA tạm dừng khi WAITING_CUSTOMER và tiếp tục khi khách trả lời: hạn xử lý mới = thời điểm tiếp tục + đúng thời gian còn lại lúc tạm dừng, tính theo đồng hồ của chính chính sách (24/7 hoặc giờ làm việc).
 - Mở lại ticket đã RESOLVED: khoảng thời gian đã giải quyết không bị tính, hạn mới = lúc mở lại + thời gian còn lại lúc giải quyết.
 - Đổi độ ưu tiên: tính lại hạn và xoá cờ vi phạm nếu hạn mới chưa bị vượt; lần quét sau có thể đánh dấu vi phạm lại theo hạn mới.
