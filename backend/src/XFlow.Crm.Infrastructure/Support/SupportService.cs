@@ -13,7 +13,8 @@ using XFlow.Crm.Infrastructure.Delivery;
 namespace XFlow.Crm.Infrastructure.Support;
 
 public sealed record TicketListQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Status = null, string? Priority = null,
-    string? TicketType = null, long? CustomerId = null, long? AssigneeUserId = null, bool? SlaRiskOnly = null, bool? OpenOnly = null);
+    string? TicketType = null, long? CustomerId = null, long? AssigneeUserId = null, bool? SlaRiskOnly = null, bool? OpenOnly = null,
+    string? ProductLine = null, string? StatusGroup = null);
 
 public sealed record CreateTicketRequest(long? CustomerId, long? ContractId, long? ProjectId, long? ProductId, string? SoftwareVersion,
     string TicketType, string Title, string Description, string? Impact, string? Priority, string? RequesterName);
@@ -93,6 +94,8 @@ FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDelete
         if (q.Priority is not null) { where.Add("t.Priority=@priority"); p.Add("priority", q.Priority); }
         if (q.TicketType is not null) { where.Add("t.TicketType=@type"); p.Add("type", q.TicketType); }
         if (q.AssigneeUserId is not null) { where.Add("t.AssigneeUserId=@assignee"); p.Add("assignee", q.AssigneeUserId); }
+        if (q.ProductLine is not null) { where.Add("t.ProductLine=@line"); p.Add("line", q.ProductLine); }
+        if (!string.IsNullOrWhiteSpace(q.StatusGroup)) where.Add(Projects.DeliveryFilters.TicketGroupSql(q.StatusGroup.Trim().ToUpperInvariant()));   // dashboard drill-down
         if (q.SlaRiskOnly == true) where.Add("t.Status NOT IN ('RESOLVED','WAITING_CONFIRMATION','CLOSED') AND (t.ResolutionBreached=1 OR t.ResponseBreached=1 OR t.ResolutionDueAt < DATEADD(HOUR, 4, SYSUTCDATETIME()))");
         p.Add("offset", pr.Offset); p.Add("take", pr.SafePageSize);
         var w = string.Join(" AND ", where);

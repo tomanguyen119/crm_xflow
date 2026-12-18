@@ -3,7 +3,7 @@ using XFlow.Crm.Core.Common;
 namespace XFlow.Crm.Infrastructure.Projects;
 
 public sealed record ProjectListQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Status = null, long? CustomerId = null,
-    long? ProjectManagerId = null, string? ProductLine = null, bool? DelayedOnly = null);
+    long? ProjectManagerId = null, string? ProductLine = null, bool? DelayedOnly = null, string? Bucket = null);
 
 public sealed record ProjectListItem(long Id, string Code, string Name, long CustomerId, string CustomerName, long? ContractId, string? ContractCode,
     string? ProductLine, string Status, DateTime? StartDate, DateTime? PlannedEndDate, long? ProjectManagerId, string? ProjectManagerName,

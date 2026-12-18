@@ -13,6 +13,7 @@ public sealed class DeliveryDashboardController : ControllerBase
     private readonly DeliveryDashboardService _svc;
     public DeliveryDashboardController(DeliveryDashboardService svc) => _svc = svc;
 
+    /// <param name="section">projects | support (omit for both); a section the caller has no permission for is refused.</param>
     [HttpGet("delivery")]
-    public Task<DeliveryDashboard> Delivery(CancellationToken ct) => _svc.GetAsync(ct);
+    public Task<DeliveryDashboard> Delivery([FromQuery] string? section, CancellationToken ct) => _svc.GetAsync(section, ct);
 }

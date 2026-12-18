@@ -82,7 +82,7 @@ export function formatMonth(value: unknown): string {
 export interface KpiTile { key: string; value: number; kind: MetricKind; alert: boolean }
 export interface KpiGroup { key: string; tiles: KpiTile[] }
 
-const ALERT = new Set(['receivables.overdue', 'receivables.overdueInstallments', 'tasks.overdue']);
+const ALERT = new Set(['receivables.overdue', 'receivables.overdueInstallments', 'tasks.overdue', 'delivery.lateProjects']);
 
 // ---------------------------------------------------------------- charts
 

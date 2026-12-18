@@ -5,6 +5,9 @@ using XFlow.Crm.Core.Domain;
 using XFlow.Crm.Core.Reporting;
 using XFlow.Crm.Infrastructure.Data;
 using XFlow.Crm.Infrastructure.Foundation;
+using XFlow.Crm.Infrastructure.Projects;
+using XFlow.Crm.Core.Projects;
+using XFlow.Crm.Core.Support;
 
 namespace XFlow.Crm.Infrastructure.Reporting;
 
@@ -124,8 +127,35 @@ FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("
         var tasks = await grid.ReadSingleAsync<TaskKpis>();
         var maintenance = await grid.ReadSingleAsync<int>();
         var receivables = withReceivables ? await grid.ReadSingleAsync<ReceivableKpis>() : null;
+        grid.Dispose();   // free the connection's reader before the delivery queries
+        var delivery = await DeliveryKpisAsync(conn, ct);
         _log.LogDebug("Executive dashboard computed for user {UserId}", _user.UserId);
-        return new ExecutiveDashboard(period, leads, customers, opps, revenue, receivables, quotes, awaitingSign, tasks, maintenance);
+        return new ExecutiveDashboard(period, leads, customers, opps, revenue, receivables, quotes, awaitingSign, tasks, maintenance, delivery);
+    }
+
+    /// <summary>
+    /// Projects in progress / late and open tickets, with the same definitions and visibility as the project and support dashboards
+    /// (<see cref="DeliveryFilters"/>; projects: ALL scope or PM/member; tickets: ALL scope or own assignments). Null without the module permission.
+    /// </summary>
+    private async Task<DeliveryKpis?> DeliveryKpisAsync(Microsoft.Data.SqlClient.SqlConnection conn, CancellationToken ct)
+    {
+        var seeProjects = _user.Has(ProjectPermissions.View);
+        var seeTickets = _user.Has(SupportPermissions.TicketsView);
+        if (!seeProjects && !seeTickets) return null;
+        var k = new DeliveryKpis();
+        if (seeProjects)
+        {
+            var (scope, p) = ProjectService.StaffAccessFilter(_user, "p");
+            var r = await conn.QuerySingleAsync<(int InProgress, int Late)>(new CommandDefinition($@"
+SELECT ISNULL(SUM(CASE WHEN {DeliveryFilters.ProjectActive} THEN 1 ELSE 0 END),0), ISNULL(SUM(p.IsLate),0)
+FROM (SELECT p.Status, CASE WHEN {DeliveryFilters.ProjectLate} THEN 1 ELSE 0 END AS IsLate FROM prj.Projects p WHERE p.IsDeleted=0 AND {scope}) p", p, cancellationToken: ct));
+            k.ProjectsInProgress = r.InProgress; k.LateProjects = r.Late;
+        }
+        if (seeTickets)
+            k.OpenTickets = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND (@all=1 OR t.AssigneeUserId=@uid)",
+                new { all = _user.DataScope == DataScope.All ? 1 : 0, uid = _user.UserId ?? -1 }, cancellationToken: ct));
+        return k;
     }
 
     // ------------------------------------------------------------------ sales

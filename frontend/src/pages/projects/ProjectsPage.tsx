@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/lib/auth';
 import { ProductLines, ProjectStatuses } from '@/lib/codes';
@@ -16,6 +16,8 @@ import { Checkbox, EnumSelect } from '@/components/ui/form';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { UserSelect } from '@/components/shared/pickers';
 import { ProjectFormDialog } from './ProjectFormDialog';
+import { filtersFromSearch } from '@/lib/drilldown';
+import { PROJECT_DRILL_KEYS, ProjectBucketSelect } from '@/components/delivery/DrillFilters';
 
 export function ProgressBar({ value, tone = 'brand' }: { value: number; tone?: 'brand' | 'accent' }) {
   const v = Math.max(0, Math.min(100, Number(value) || 0));
@@ -31,7 +33,8 @@ export default function ProjectsPage() {
   const { t } = useTranslation();
   const { can } = useAuth();
   const navigate = useNavigate();
-  const lp = useListParams();
+  const { search } = useLocation();
+  const lp = useListParams({ filters: filtersFromSearch(search, PROJECT_DRILL_KEYS) });
   const list = usePaged<ProjectListItem>('projects', lp.query);
   const [creating, setCreating] = useState(false);
   const f = lp.params.filters;
@@ -43,6 +46,7 @@ export default function ProjectsPage() {
           <FilterItem label={t('common.status')} className="w-48"><EnumSelect group="projectStatus" codes={ProjectStatuses} placeholder={t('common.all')} value={f.status ?? ''} onChange={(e) => lp.setFilter('status', e.target.value)} /></FilterItem>
           <FilterItem label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} placeholder={t('common.all')} value={f.productLine ?? ''} onChange={(e) => lp.setFilter('productLine', e.target.value)} /></FilterItem>
           <FilterItem label={t('projects.pm')} className="w-48"><UserSelect value={f.projectManagerId ? Number(f.projectManagerId) : null} onChange={(v) => lp.setFilter('projectManagerId', v ? String(v) : '')} placeholder={t('common.all')} /></FilterItem>
+          <FilterItem label={t('deliveryDash.bucket')} className="w-48"><ProjectBucketSelect value={f.bucket ?? ''} onChange={(v) => lp.setFilter('bucket', v)} /></FilterItem>
           <FilterItem label={'\u00a0'} className="w-auto"><Checkbox label={t('projects.delayedOnly')} checked={f.delayedOnly === 'true'} onChange={(e) => lp.setFilter('delayedOnly', e.target.checked ? 'true' : '')} /></FilterItem>
         </FilterBar>
         <DataTable<ProjectListItem> rows={list.data?.items} loading={list.isLoading} fetching={list.isFetching} error={list.error} onRetry={() => void list.refetch()}

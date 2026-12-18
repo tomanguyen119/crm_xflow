@@ -32,6 +32,7 @@ import { ProjectGanttTab } from '@/pages/projects/ProjectDetailPage';
 import { orderTasks } from '@/pages/projects/ProjectTaskDialogs';
 import { KbArticleView, KbList, TicketSla } from '@/pages/support/SupportPages';
 import { TicketFormDialog } from '@/pages/support/TicketForm';
+import { PortalMilestonesCard, PortalProjectProgressLine, usePortalProjectOverview } from '@/components/portal/PortalProjectOverview';
 
 function Stat({ icon: Icon, label, value, tone = 'brand', to }: { icon: typeof Wallet; label: string; value: ReactNode; tone?: 'brand' | 'warning' | 'accent'; to?: string }) {
   const body = (
@@ -46,6 +47,7 @@ function Stat({ icon: Icon, label, value, tone = 'brand', to }: { icon: typeof W
 export function PortalDashboardPage() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['portal', 'dashboard'], queryFn: () => api.get<PortalDashboard>('portal/dashboard') });
+  const overview = usePortalProjectOverview();
   if (q.isLoading) return <LoadingState />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const d = q.data;
@@ -69,6 +71,7 @@ export function PortalDashboardPage() {
                     <Link to={`/portal/projects/${p.id}`} className="font-medium text-slate-900 hover:text-brand-700">{p.name}</Link>
                     <div className="text-xs text-slate-500">{p.code} · {p.projectManagerName ?? '—'} · {formatDate(p.startDate)} → {formatDate(p.plannedEndDate)}</div>
                     {p.customerSummary && <p className="mt-1 text-sm text-slate-600">{p.customerSummary}</p>}
+                    <PortalProjectProgressLine progress={overview.data?.projects.find((x) => x.projectId === p.id)} />
                   </div>
                   <StatusBadge group="projectStatus" code={p.status} />
                   <StatusBadge group="health" code={p.healthStatus} />
@@ -78,6 +81,7 @@ export function PortalDashboardPage() {
             </ul>
           )}
         </Card>
+        <div className="space-y-4">
         <Card title={t('portal.pendingApprovals')} bodyClassName="p-0">
           {d.pendingApprovals.length === 0 ? <EmptyState message={t('portal.noPending')} /> : (
             <ul className="divide-y divide-slate-100">
@@ -90,6 +94,8 @@ export function PortalDashboardPage() {
             </ul>
           )}
         </Card>
+        <PortalMilestonesCard overview={overview.data} />
+        </div>
         <PortalUpcomingMeetingsCard className="xl:col-span-3" />
         <Card title={t('portal.contracts')} bodyClassName="p-0" className="xl:col-span-2">
           <DataTable rows={d.contracts} columns={[
@@ -179,6 +185,7 @@ export function PortalProjectDetailPage() {
                 <DataTable rows={orderTasks(tasks)} rowKey={(r) => r.task.id} columns={[
                   { key: 'title', header: t('projects.taskTitle'), render: (r) => <span style={{ paddingLeft: r.depth * 16 }} className={clsx(r.depth === 0 && 'font-medium')}>{r.task.title}</span> },
                   { key: 'due', header: t('projects.due'), render: (r) => `${formatDate(r.task.startDate)} → ${formatDate(r.task.dueDate)}` },
+                  { key: 'assignee', header: t('deliveryDash.portal.assignee'), render: (r) => r.task.assigneeName ?? '—' },
                   { key: 'status', header: t('common.status'), render: (r) => <StatusBadge group="projectTaskStatus" code={r.task.status} /> },
                   { key: 'progress', header: t('projects.progress'), render: (r) => <ProgressBar value={r.task.progressPercent} /> },
                   { key: 'discuss', header: '', align: 'right', render: (r) => <TaskCommentsButton onClick={() => setDiscussTask(r.task)} /> },

@@ -31,6 +31,7 @@ public static class DeliveryModule
         services.AddScoped<PortalService>();
         services.AddScoped<ProjectMeetingService>();
         services.AddScoped<DeliveryDashboardService>();
+        services.AddScoped<PortalProjectOverviewService>();
         services.AddScoped<IDomainEventHandler, DeploymentReadyHandler>();
         services.AddScoped<IDomainEventHandler, DeploymentConditionHandler>();
         services.AddScoped<SlaHolidayRecalculator>();

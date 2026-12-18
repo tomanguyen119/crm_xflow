@@ -76,7 +76,7 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
 - `GET /api/public/unsubscribe?token=` (signed, no auth)
 
 ## Reporting & lead discovery (agent 7)
-- `dashboard/executive` · `dashboard/sales?from&to&ownerUserId` · `dashboard/marketing?from&to` (all from real data); collected revenue is net of confirmed refunds (payments CONFIRMED or REFUNDED, amount − refundedAmount)
+- `dashboard/executive` (adds `delivery { projectsInProgress, lateProjects, openTickets }`, null without projects.view/tickets.view) · `dashboard/sales?from&to&ownerUserId` · `dashboard/marketing?from&to` (all from real data); collected revenue is net of confirmed refunds (payments CONFIRMED or REFUNDED, amount − refundedAmount)
 - `reports/{name}?from&to&format=json|xlsx` (name: sales-by-owner, sales-by-product, revenue-by-month, leads-by-source, receivables, pipeline)
 - `discovery/sources` GET / PUT {code} (config, masked keys) · `discovery/campaigns` GET / GET {id} / POST / PUT {id} / `POST discovery/campaigns/{id}/run` / `POST .../pause`
 - `discovery/results` GET(campaignId, status) / GET {id} / `POST discovery/results/{id}/approve {ownerUserId?}` (→ lead via ILeadIntakeService) / `POST discovery/results/{id}/reject {reason}`
@@ -88,7 +88,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 ### Projects (staff) — `projects.view` / `projects.manage` / `projects.tasks.update`
 | Method | Route | Notes |
 |---|---|---|
-| GET | /api/v1/projects?page&pageSize&search&status&customerId&projectManagerId&productLine&delayedOnly | paged `ProjectListItem` |
+| GET | /api/v1/projects?page&pageSize&search&status&customerId&projectManagerId&productLine&delayedOnly&bucket | paged `ProjectListItem`; `bucket` ACTIVE/LATE/COMPLETED_ON_TIME (dashboard drill-down, other → 400) |
 | GET | /api/v1/projects/{id} | `{ project, phases, members, tasks, approvals }` |
 | POST | /api/v1/projects | `{ name, customerId, contractId?, productId?, productLine?, scope?, startDate?, projectManagerId?, budget?, templateCode? }` → 201. With `contractId` the contract must be deployment-ready (SIGNED/IN_PROGRESS and every deployment-trigger installment paid): else 422 `deployment_not_ready`; the contract then moves SIGNED→IN_PROGRESS (`contract.status_changed` + audit). A start date on a weekend/public holiday moves to the next working day |
 | POST | /api/v1/projects/from-contract/{contractId} | `projects.manage`; idempotent (returns the existing project); 404 unknown contract; 422 `deployment_not_ready`; always 200 with the project. Also runs automatically on `contract.deployment_ready` |
@@ -131,6 +131,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | Method | Route | Permission |
 |---|---|---|
 | GET | /api/v1/portal/dashboard | portal.access — `{ customerName, projects, pendingApprovals, openTickets, ticketsWaitingForYou, contracts, openReceivables }` |
+| GET | /api/v1/portal/dashboard/projects | portal.access — `{ projects[{projectId,code,name,status,progressPercent,currentPhaseCode,currentPhaseName,tasksTotal,tasksInProgress,tasksDone,tasksWaitingCustomer,tasksOverdue}], upcomingMilestones[{kind: MILESTONE/APPROVAL,id,projectId,projectName,title,approvalType,date,isOverdue}] }` (customer-visible tasks only) |
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
 | GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
 | GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404. GET returns the latest version of each submission (`versionNo`, `versionCount`, `canResubmit`) |
@@ -152,7 +153,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 ### Support (staff)
 | Method | Route | Permission |
 |---|---|---|
-| GET | /api/v1/tickets?page&pageSize&search&status&priority&ticketType&customerId&assigneeUserId&slaRiskOnly&openOnly | tickets.view |
+| GET | /api/v1/tickets?page&pageSize&search&status&priority&ticketType&customerId&assigneeUserId&slaRiskOnly&openOnly&productLine&statusGroup | tickets.view — `statusGroup` PROCESSING/SLA_OVERDUE (other → 400) |
 | GET | /api/v1/tickets/{id} | `{ ticket, comments, history, changeRequests }` |
 | POST/PUT | /api/v1/tickets[/{id}] | tickets.manage |
 | POST | /api/v1/tickets/{id}/assign `{ assigneeUserId }` | tickets.assign |
@@ -171,6 +172,7 @@ Automation trigger events: project.created, project.status_changed, project.appr
 
 ### Delivery dashboard
 `GET /api/v1/dashboard/delivery` (projects.view and/or tickets.view; staff only) → `{ activeProjects, projectsByStatus[{key,count}], projectsByHealth, delayedProjects[{id,code,name,customerName,status,progressPercent,healthStatus,plannedEndDate,overdueTasks}], pendingCustomerApprovals, pendingDataReviews, openTickets, openTicketsByPriority, ticketsAtSlaRisk, ticketsResolvedLast30Days, slaBreachesLast30Days, slaComplianceLast30Days (null when nothing resolved), averageCsatLast90Days, averageResolutionHoursLast30Days }`. ALL-scope users see everything; others see projects they manage/are members of and tickets assigned to them.
+`?section=projects|support` (400 otherwise; 403 without that section's permission) computes one part only. The response also carries `projects { inProgress, late, averageProgress, completed, completedOnTime, onTimeRate, acceptanceApproved, acceptanceDecided, acceptanceRate, pendingAcceptance, byStatus, byProductLine, workload[{userId,fullName,openTasks,overdueTasks,projects}] }` and `support { new, processing, slaOverdue, open, averageFirstResponseHoursLast30Days, averageResolutionHoursLast30Days, averageCsatLast90Days, csatResponsesLast90Days, openByProductLine, openByType, openByPriority, scopeAssigneeUserId }` (null when not permitted / not requested). Drill-down filters with the same definitions: `GET /api/v1/projects?bucket=ACTIVE|LATE|COMPLETED_ON_TIME`, `GET /api/v1/tickets?statusGroup=…&productLine=…`.
 
 ## Marketing campaigns
 Details: `docs/modules/marketing.md`. Permissions: campaigns.view / campaigns.manage / campaigns.approve / segments.manage.

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, BookOpen, Eye, GitPullRequest, ListPlus, Pencil, Plus, Radar, Scale, Trash2, UserCheck } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -27,6 +27,8 @@ import { FilesPanel } from '@/components/shared/FilesPanel';
 import { TicketDiscussion } from '@/components/delivery/TicketDiscussion';
 import { SlaClock, useDuration } from '@/components/delivery/SlaClock';
 import { TicketFormDialog } from './TicketForm';
+import { filtersFromSearch } from '@/lib/drilldown';
+import { TICKET_DRILL_KEYS, TicketGroupSelect } from '@/components/delivery/DrillFilters';
 
 /** First response + resolution clocks of a ticket. */
 export function TicketSla({ t: tk, compact }: { t: TicketListItem; compact?: boolean }) {
@@ -45,7 +47,8 @@ export function TicketsPage() {
   const { t } = useTranslation();
   const { can } = useAuth();
   const navigate = useNavigate();
-  const lp = useListParams({ filters: { openOnly: 'true' } });
+  const { search } = useLocation();
+  const lp = useListParams({ filters: filtersFromSearch(search, TICKET_DRILL_KEYS, { openOnly: 'true' }) });
   const list = usePaged<TicketListItem>('tickets', lp.query);
   const [creating, setCreating] = useState(false);
   const f = lp.params.filters;
@@ -57,6 +60,8 @@ export function TicketsPage() {
           <FilterItem label={t('common.status')} className="w-44"><EnumSelect group="ticketStatus" codes={TicketStatuses} placeholder={t('common.all')} value={f.status ?? ''} onChange={(e) => lp.setFilter('status', e.target.value)} /></FilterItem>
           <FilterItem label={t('tickets.priority')} className="w-36"><EnumSelect group="ticketPriority" codes={TicketPriorities} placeholder={t('common.all')} value={f.priority ?? ''} onChange={(e) => lp.setFilter('priority', e.target.value)} /></FilterItem>
           <FilterItem label={t('tickets.type')} className="w-44"><EnumSelect group="ticketType" codes={TicketTypes} placeholder={t('common.all')} value={f.ticketType ?? ''} onChange={(e) => lp.setFilter('ticketType', e.target.value)} /></FilterItem>
+          <FilterItem label={t('projects.productLine')} className="w-40"><EnumSelect group="productLine" codes={ProductLines} placeholder={t('common.all')} value={f.productLine ?? ''} onChange={(e) => lp.setFilter('productLine', e.target.value)} /></FilterItem>
+          <FilterItem label={t('deliveryDash.ticketGroup')} className="w-44"><TicketGroupSelect value={f.statusGroup ?? ''} onChange={(v) => lp.setFilter('statusGroup', v)} /></FilterItem>
           <FilterItem label={t('tickets.assignee')} className="w-48"><UserSelect value={f.assigneeUserId ? Number(f.assigneeUserId) : null} onChange={(v) => lp.setFilter('assigneeUserId', v ? String(v) : '')} placeholder={t('common.all')} /></FilterItem>
           <FilterItem label={'\u00a0'} className="w-auto">
             <div className="flex gap-3">
