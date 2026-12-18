@@ -1,0 +1,168 @@
+using Dapper;
+using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging;
+using XFlow.Crm.Core.Automation;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Core.Domain;
+using XFlow.Crm.Infrastructure.Data;
+
+namespace XFlow.Crm.Infrastructure.Automation;
+
+public sealed class AutomationOptions
+{
+    public int StaleOpportunityDays { get; set; } = 7;
+    public int DispatchIntervalSeconds { get; set; } = 2;
+    public int ScanIntervalMinutes { get; set; } = 5;
+    public int TaskOverdueLookbackDays { get; set; } = 30;
+}
+
+public sealed record ScanResult(int OpportunityStale, int PaymentOverdue, int MaintenanceExpiring, int WarrantyExpiring, int QuotationExpired, int TaskOverdue)
+{
+    public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue;
+}
+
+public interface IScheduledScanner
+{
+    /// <summary>Publishes time-based events (each at most once per entity and bucket) as of <paramref name="now"/> (UTC).</summary>
+    Task<ScanResult> RunAsync(DateTime now, CancellationToken ct = default);
+}
+
+/// <summary>
+/// Time-based triggers. Every emitted event is de-duplicated through wf.ScheduledEventMarks (EventType, EntityType, EntityId, Bucket),
+/// so running the scan any number of times publishes each reminder once.
+/// </summary>
+public sealed class ScheduledScanner : IScheduledScanner
+{
+    private readonly IDbConnectionFactory _db;
+    private readonly IEventPublisher _events;
+    private readonly IAuditWriter _audit;
+    private readonly AutomationOptions _opt;
+    private readonly ILogger<ScheduledScanner> _log;
+
+    public ScheduledScanner(IDbConnectionFactory db, IEventPublisher events, IAuditWriter audit, AutomationOptions opt, ILogger<ScheduledScanner> log)
+    { _db = db; _events = events; _audit = audit; _opt = opt; _log = log; }
+
+    public async Task<ScanResult> RunAsync(DateTime now, CancellationToken ct = default)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        var today = now.Date;
+        var r = new ScanResult(
+            await StaleOpportunitiesAsync(conn, now, ct),
+            await OverduePaymentsAsync(conn, today, ct),
+            await ExpiringAsync(conn, today, "MaintenanceEndDate", EventTypes.MaintenanceExpiring, ct),
+            await ExpiringAsync(conn, today, "WarrantyEndDate", EventTypes.WarrantyExpiring, ct),
+            await ExpiredQuotationsAsync(conn, today, ct),
+            await OverdueTasksAsync(conn, now, ct));
+        if (r.Total > 0) _log.LogInformation("Scheduler published {Count} events: {@Result}", r.Total, r);
+        return r;
+    }
+
+    private async Task<int> StaleOpportunitiesAsync(SqlConnection conn, DateTime now, CancellationToken ct)
+    {
+        if (_opt.StaleOpportunityDays <= 0) return 0;
+        var rows = await conn.QueryAsync<(long Id, DateTime LastAt)>(new CommandDefinition(@"
+SELECT Id, COALESCE(LastActivityAt, UpdatedAt, CreatedAt) AS LastAt FROM crm.Opportunities
+WHERE IsDeleted=0 AND Stage NOT IN ('WON','LOST') AND COALESCE(LastActivityAt, UpdatedAt, CreatedAt) < @cutoff",
+            new { cutoff = now.AddDays(-_opt.StaleOpportunityDays) }, cancellationToken: ct));
+        var n = 0;
+        foreach (var (id, lastAt) in rows)
+        {
+            if (ReminderBuckets.StalePeriod(lastAt, now, _opt.StaleOpportunityDays) is not { } period) continue;
+            var days = (int)(now - lastAt).TotalDays;
+            if (await EmitAsync(conn, EventTypes.OpportunityStale, EntityTypes.Opportunity, id, $"{lastAt:yyyyMMddHHmm}:{period}",
+                    new { daysInactive = days, lastActivityAt = lastAt, period }, ct)) n++;
+        }
+        return n;
+    }
+
+    private async Task<int> OverduePaymentsAsync(SqlConnection conn, DateTime today, CancellationToken ct)
+    {
+        var rows = await conn.QueryAsync<(long PaymentScheduleId, long ContractId, DateTime DueDate, decimal RemainingAmount)>(new CommandDefinition(@"
+SELECT PaymentScheduleId, ContractId, DueDate, RemainingAmount FROM sales.vReceivables
+WHERE Status IN ('PENDING','PARTIAL') AND DueDate < @today AND RemainingAmount > 0", new { today }, cancellationToken: ct));
+        var n = 0;
+        foreach (var r in rows)
+        {
+            var days = (today - r.DueDate.Date).Days;
+            if (ReminderBuckets.OverdueBucket(days) is not { } bucket) continue;
+            if (await EmitAsync(conn, EventTypes.PaymentOverdue, EntityTypes.PaymentSchedule, r.PaymentScheduleId, $"{r.DueDate:yyyyMMdd}:{bucket}",
+                    new { daysOverdue = days, bucket, dueDate = r.DueDate.ToString("yyyy-MM-dd"), remainingAmount = r.RemainingAmount, contractId = r.ContractId }, ct)) n++;
+        }
+        return n;
+    }
+
+    private async Task<int> ExpiringAsync(SqlConnection conn, DateTime today, string column, string eventType, CancellationToken ct)
+    {
+        // column is one of two fixed names (never user input)
+        var rows = await conn.QueryAsync<(long Id, DateTime EndDate)>(new CommandDefinition($@"
+SELECT Id, {column} AS EndDate FROM sales.Contracts
+WHERE IsDeleted=0 AND Status IN ('SIGNED','IN_PROGRESS','COMPLETED') AND {column} IS NOT NULL
+  AND {column} BETWEEN @from AND @to",
+            new { from = today.AddDays(-ReminderBuckets.ExpiryLookbackDays), to = today.AddDays(ReminderBuckets.ExpiryThresholds[0]) }, cancellationToken: ct));
+        var n = 0;
+        foreach (var (id, end) in rows)
+        {
+            var daysRemaining = (end.Date - today).Days;
+            if (ReminderBuckets.ExpiryBucket(daysRemaining) is not { } bucket) continue;
+            if (await EmitAsync(conn, eventType, EntityTypes.Contract, id, $"{end:yyyyMMdd}:{bucket}",
+                    new { daysRemaining, bucket, endDate = end.ToString("yyyy-MM-dd"), kind = column == "MaintenanceEndDate" ? "MAINTENANCE" : "WARRANTY" }, ct)) n++;
+        }
+        return n;
+    }
+
+    private async Task<int> ExpiredQuotationsAsync(SqlConnection conn, DateTime today, CancellationToken ct)
+    {
+        var ids = await conn.QueryAsync<long>(new CommandDefinition(
+            "SELECT Id FROM sales.Quotations WHERE IsDeleted=0 AND Status='SENT' AND ValidUntil IS NOT NULL AND ValidUntil < @today", new { today }, cancellationToken: ct));
+        var n = 0;
+        foreach (var id in ids)
+        {
+            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+            var validUntil = await conn.QueryFirstOrDefaultAsync<DateTime?>(new CommandDefinition(@"
+UPDATE sales.Quotations SET Status='EXPIRED', UpdatedAt=SYSUTCDATETIME(), UpdatedBy=NULL
+OUTPUT INSERTED.ValidUntil WHERE Id=@id AND Status='SENT' AND IsDeleted=0", new { id }, tx, cancellationToken: ct));
+            if (validUntil is null) { await tx.RollbackAsync(ct); continue; }
+            await _audit.WriteAsync(conn, tx, "EXPIRE", EntityTypes.Quotation, id, new { Status = "SENT" }, new { Status = "EXPIRED" }, ct);
+            if (await EmitInTxAsync(conn, tx, EventTypes.QuotationExpired, EntityTypes.Quotation, id, $"{validUntil:yyyyMMdd}",
+                    new { validUntil = validUntil.Value.ToString("yyyy-MM-dd"), previousStatus = "SENT" }, ct)) n++;
+            await tx.CommitAsync(ct);
+        }
+        return n;
+    }
+
+    private async Task<int> OverdueTasksAsync(SqlConnection conn, DateTime now, CancellationToken ct)
+    {
+        var rows = await conn.QueryAsync<(long Id, DateTime DueAt, long? AssigneeUserId)>(new CommandDefinition(@"
+SELECT Id, DueAt, AssigneeUserId FROM crm.Tasks
+WHERE IsDeleted=0 AND Status IN ('OPEN','IN_PROGRESS') AND DueAt < @now AND DueAt >= @lookback",
+            new { now, lookback = now.AddDays(-_opt.TaskOverdueLookbackDays) }, cancellationToken: ct));
+        var n = 0;
+        foreach (var (id, due, assignee) in rows)
+            if (await EmitAsync(conn, EventTypes.TaskOverdue, EntityTypes.Task, id, $"{due:yyyyMMddHHmm}",
+                    new { dueAt = due, hoursOverdue = (int)(now - due).TotalHours, assigneeUserId = assignee }, ct)) n++;
+        return n;
+    }
+
+    private async Task<bool> EmitAsync(SqlConnection conn, string eventType, string entityType, long entityId, string bucket, object payload, CancellationToken ct)
+    {
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        var emitted = await EmitInTxAsync(conn, tx, eventType, entityType, entityId, bucket, payload, ct);
+        if (emitted) await tx.CommitAsync(ct); else await tx.RollbackAsync(ct);
+        return emitted;
+    }
+
+    private async Task<bool> EmitInTxAsync(SqlConnection conn, SqlTransaction tx, string eventType, string entityType, long entityId, string bucket,
+        object payload, CancellationToken ct)
+    {
+        var markId = await conn.ExecuteScalarAsync<long?>(new CommandDefinition(@"
+IF NOT EXISTS (SELECT 1 FROM wf.ScheduledEventMarks WITH (UPDLOCK, HOLDLOCK) WHERE EventType=@eventType AND EntityType=@entityType AND EntityId=@entityId AND Bucket=@bucket)
+    INSERT INTO wf.ScheduledEventMarks (EventType, EntityType, EntityId, Bucket) OUTPUT INSERTED.Id VALUES (@eventType, @entityType, @entityId, @bucket);",
+            new { eventType, entityType, entityId, bucket }, tx, cancellationToken: ct));
+        if (markId is null) return false;
+        var eventId = await _events.PublishAsync(conn, tx, new DomainEventMessage(eventType, entityType, entityId, payload,
+            CorrelationId: $"scheduler:{eventType}:{entityId}:{bucket}"), ct);
+        await conn.ExecuteAsync(new CommandDefinition("UPDATE wf.ScheduledEventMarks SET DomainEventId=@eventId WHERE Id=@markId",
+            new { eventId, markId }, tx, cancellationToken: ct));
+        return true;
+    }
+}
