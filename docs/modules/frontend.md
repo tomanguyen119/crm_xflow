@@ -163,8 +163,8 @@ No form asks for a typed numeric id.
 | Tasks | `/tasks` (my tasks) |
 | Products | `/products`, `/products/:id` (modules), `/price-lists`, `/price-lists/:id` (items editor) |
 | Quotations | `/quotations`, `/quotations/new`, `/quotations/:id/edit` (live totals), `/quotations/:id` (submit/approve/reject/send/accept/decline/new version/PDF, versions) |
-| Contracts | `/contracts`, `/contracts/new` (wizard from a quotation, installments must sum to 100%), `/contracts/:id` (sign, status, payment schedule, renewal; "Open delivery project" → `POST projects/from-contract/{id}` for SIGNED/IN_PROGRESS with `projects.manage`, `deployment_not_ready` explained) |
-| Payments | `/payments` (record/confirm/reject; the recorder cannot confirm their own payment — `lib/payments.ts` `canConfirmPayment`, button disabled with a hint, column "recorded by"), `/receivables` (contract status per row) |
+| Contracts | `/contracts`, `/contracts/new` (wizard from a quotation, installments must sum to 100%), `/contracts/:id` (sign, status, payment schedule, renewal; "Open delivery project" → `POST projects/from-contract/{id}` for SIGNED/IN_PROGRESS with `projects.manage`, `deployment_not_ready` explained; an amber banner when `deploymentConditionLostAt` is set — "deployment condition no longer met because of a refund since <date>, the project keeps running, a manager must decide" — linking to the contract's refunds and payments; payment codes link to the payment detail) |
+| Payments | `/payments` (record/confirm/reject; the recorder cannot confirm their own payment — `lib/payments.ts` `canConfirmPayment`, button disabled with a hint, column "recorded by"; refunded amount column, REFUNDED status, Refund row action), `/payments/:id` (payment detail with its refunds), `/payments/refunds` (refund requests, below), `/receivables` (contract status per row; "collected" is net of approved refunds) |
 | Integration | `/integration/applications[/:id]` (edit, rotate key / callback secret shown once with copy), `/integration/requests`, `/integration/sync-logs` (retry), `/integration/webhook-events` |
 | Automation | `/automation/workflows`, `/automation/workflows/:id` (React Flow builder, palette from `automation/meta`, per-node config, validate, save, activate/pause/test-run), `/automation/executions[/:id]` |
 | Messaging | `/messaging/templates` (CRUD + preview), `/messaging/logs`, `/messaging/providers` (masked secrets, test send), `/messaging/unsubscribes` |
@@ -191,11 +191,18 @@ No form asks for a typed numeric id.
 
 The page also has actions for status changes and for setting the baseline.
 
-**Public holidays (`/system/holidays`)**: list per year (`GET settings/holidays?year=`), add/edit/delete with `settings.manage`. The page explains that holidays are skipped by the SLA business-hours clock and the project working-day calendar, that only deadlines computed after a change use it, and that each year must be entered. A duplicate date is shown on the date field (client check against the loaded year and the API's 409); 400 field errors are shown on their fields (`lib/holidays.ts`).
+**Public holidays (`/system/holidays`)**: list per year (`GET settings/holidays?year=`), add/edit/delete with `settings.manage`. The page explains that holidays are skipped by the SLA business-hours clock and the project working-day calendar, that saving or deleting a holiday recalculates the SLA deadlines of open business-hours tickets automatically (deadlines already passed are not changed), that project schedules already planned are not recalculated, and that each year must be entered. After a save/delete the toast reports the response's `ticketsRecalculated` ("Đã lưu. Đã tính lại hạn SLA cho N ticket đang mở.", a separate text for 0; the plain saved/deleted text when the field is absent — `lib/holidays.ts` `ticketsRecalculated` / `holidayToastKey`). A duplicate date is shown on the date field (client check against the loaded year and the API's 409); 400 field errors are shown on their fields (`lib/holidays.ts`).
 
 **Change requests (`/change-requests`)**: `lib/changeRequests.ts` mirrors `ChangeRequestWorkflow`. The status select offers only the allowed transitions (APPROVED only with `change_requests.approve`); a reason is required for REJECTED/CANCELLED and for billable → free; the billable flag is editable only in DRAFT/ESTIMATED and towards free only for approvers; billing and quotation are locked once APPROVED/IN_PROGRESS; DONE/CANCELLED requests are read-only. Approval prerequisites (approved quotation / ticket IN_SCOPE) are hinted and the API's codes are translated.
 
-**Workflow builder**: trigger events come from `automation/meta` as objects (`lib/workflow.ts` `normalizeTriggerEvents`), are labelled `automation.events.<code>`, show their entity type, and the node config panel lists the trigger's context roots as copyable `{{root.}}` variables.
+**Refunds** (`lib/refunds.ts`):
+- "Hoàn tiền / Refund" on a payment row and on the payment detail, with `payments.record`, only for CONFIRMED payments with something left (`canRefund`; REFUNDED = fully refunded). The dialog loads `GET payments/{id}` and shows amount, refunded, pending refunds and the maximum = amount − `refundedAmount` − pending refunds (`refundableAmount`); fields: amount (`components/ui/MoneyInput.tsx`, VND grouped while typing, "max" hint), method (BANK_TRANSFER/CASH/OFFSET), date, reference, reason. Client checks (`validateRefund`, used as the react-hook-form resolver) mirror the API; 422 `refund_exceeds_payment` lands on the amount field, 400 field errors on their fields (`applyFieldErrors`).
+- `/payments/refunds` (tab next to Payments): `GET payments/refunds?status&contractId&page&pageSize`, status filter from the URL (default PENDING_APPROVAL, `status=ALL` for every status), contract filter. Approve (optional note) / reject (note required) with `payments.confirm`; the requester's own refund has a disabled Approve with the separation-of-duties hint (`canApproveRefund`), and the API's 403 `separation_of_duties` is translated.
+- Refunds are also listed on the payment detail with the same actions.
+
+**Notifications bell**: the server's `title`/`body` are shown as sent; types that need a label get `topbar.notificationTypes.<TYPE>` (currently `DEPLOYMENT_CONDITION_LOST`, shown in amber). The click target is the relative `link`, else the notification's `entityType`/`entityId` (CONTRACT → `/contracts/{id}`) — `lib/notifications.ts`.
+
+**Workflow builder**: trigger events come from `automation/meta` as objects (`lib/workflow.ts` `normalizeTriggerEvents`), are labelled `automation.events.<code>` (falls back to the API label; includes `payment.refunded` and `contract.deployment_condition_lost`), show their entity type, and the node config panel lists the trigger's context roots as copyable `{{root.}}` variables.
 
 **Ticket detail (`/tickets/:id`)** has:
 - A live SLA countdown for first response and resolution. It shows breach flags and pauses while the ticket is waiting for the customer.
@@ -292,6 +299,14 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - Budgets carry `orgUsed`, `orgLimit` (0 = unlimited) and `orgRemaining` (null when unlimited). Messages and turn answers carry `withheld` and `withheldText` (null unless the caller has `ai.settings.manage`); stored messages may also carry `unverifiedCitations`, otherwise they are recomputed from the text (or from `withheldText`).
 - AI settings `policy` has `dailyTokenBudgetOrg` and `groundingMode`; PUT accepts the whole policy and returns 400 `errors` keyed by field name.
 
+### Payments and refunds
+- `GET payments/{id}` carries `refundedAmount` (sum of CONFIRMED refunds only) and `refunds[]`; list items carry `refundedAmount`. Payment status `REFUNDED` = fully refunded.
+- `POST payments/{id}/refunds {amount, reason, method, refundedAt: yyyy-MM-dd, reference?}` → 201; 422 `refund_exceeds_payment`. Assumed limits: reason ≤ 1000 characters, reference ≤ 100.
+- `POST payments/refunds/{id}/approve {note?}` / `…/reject {note}`; 403 code `separation_of_duties` for the requester. No `rowVersion` is sent.
+- Contracts carry `deploymentConditionLostAt` (null when the condition holds).
+- Holiday POST/PUT/DELETE responses carry `ticketsRecalculated` (DELETE may now answer 200 with a body; 204 still works).
+- Notifications carry `entityType`/`entityId`.
+
 ### Reports
 - `reports/{name}?format=json` returns `{columns[{key,title,type}], rows, totals}`. A bare array also works.
 
@@ -312,5 +327,8 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `menu.test.ts`: empty sidebar groups are hidden.
 - `dashboard.test.ts`: metric kinds, compact VND, labels, month formatting, chart specs and the generic fallback.
 - `errors.test.ts`: code → message, bilingual titles, 403 handling, existing-record links, field-error mapping.
-- `leads.test.ts`, `opportunities.test.ts`, `payments.test.ts`, `users.test.ts`, `holidays.test.ts`, `changeRequests.test.ts`: the business rules the screens enforce before calling the API (convertible leads, stage changes and reopen, own-payment confirmation, user type/roles/department warning, holiday validation and duplicate conflicts, change request transitions/reason/billing locks).
+- `refunds.test.ts`: refundable amount (confirmed and pending refunds, fallback without `refundedAmount`), refund action visibility, separation of duties, money input parsing/formatting, form validation and body, refunds-page URL filters.
+- `notifications.test.ts`: notification link fallback to the entity, type labels in both languages.
+- `pages/payments/Refunds.test.tsx` (mocked `api`): refund dialog maximum and client block, request body, 422 and 400 errors inline; refunds page default filter, own refund not approvable, approve/reject calls, URL filters, error state; payment detail amounts and action; contract banner; holidays recalculation toasts.
+- `leads.test.ts`, `opportunities.test.ts`, `payments.test.ts`, `users.test.ts`, `holidays.test.ts`, `changeRequests.test.ts`: the business rules the screens enforce before calling the API (convertible leads, stage changes and reopen, own-payment confirmation, user type/roles/department warning, holiday validation, duplicate conflicts and the recalculation toast, change request transitions/reason/billing locks).
 - `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing (including the auto-tracking warnings), link clicks by key.
