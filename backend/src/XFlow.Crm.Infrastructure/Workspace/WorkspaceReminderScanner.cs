@@ -157,6 +157,9 @@ public sealed class WorkspaceReminderWorker : BackgroundService
             {
                 await using var scope = ActorScope.Create(_root, ActorScope.Scheduler);
                 await scope.ServiceProvider.GetRequiredService<WorkspaceReminderScanner>().RunAsync(_clock.UtcNow, stoppingToken);
+                // reminders to customers (Zalo ZNS / SMS, opt-in per contact) run on the same schedule
+                if (scope.ServiceProvider.GetService<Messaging.ZaloSms.CustomerReminderService>() is { } customerReminders)
+                    await customerReminders.RunAsync(_clock.UtcNow, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _log.LogError(ex, "Workspace reminder scan failed"); }

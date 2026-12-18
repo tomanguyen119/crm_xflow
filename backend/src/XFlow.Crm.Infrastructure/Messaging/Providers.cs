@@ -101,20 +101,29 @@ public sealed class ZaloZnsProvider : IZaloProvider
     private readonly IProviderSettingsStore _settings;
     private readonly IHttpClientFactory _http;
     private readonly ILogger<ZaloZnsProvider> _log;
-    public ZaloZnsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<ZaloZnsProvider> log)
+    private readonly ZaloSms.IZaloAccessTokenSource? _tokens;
+    private readonly ZaloSms.ZnsTemplateValidator? _validator;
+    /// <param name="tokens">Connected OA token (OAuth, refreshed automatically); without it only the manual accessToken setting is used.</param>
+    /// <param name="validator">Send-time check of the data against the synced ZNS template.</param>
+    public ZaloZnsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<ZaloZnsProvider> log,
+        ZaloSms.IZaloAccessTokenSource? tokens = null, ZaloSms.ZnsTemplateValidator? validator = null)
     {
-        _settings = settings; _http = http; _log = log;
+        _settings = settings; _http = http; _log = log; _tokens = tokens; _validator = validator;
     }
 
     public async Task<ProviderSendResult> SendAsync(ZaloEnvelope m, CancellationToken ct = default)
     {
         var s = await _settings.GetAsync(ProviderSchemas.Zalo, ct);
-        if (!ProviderSchemas.Zalo.IsConfigured(s)) throw new ProviderNotConfiguredException("Zalo OA (ZNS) provider is not configured");
+        string token;
+        if (_tokens is not null) token = await _tokens.GetAccessTokenAsync(ct);
+        else if (!string.IsNullOrWhiteSpace(s["accessToken"])) token = s["accessToken"]!;
+        else throw new ProviderNotConfiguredException("Zalo OA (ZNS) provider is not configured");
+        if (_validator is not null) await _validator.ValidateForSendAsync(m.TemplateId, m.TemplateData, ct);
         using var req = new HttpRequestMessage(HttpMethod.Post, s["apiUrl"])
         {
             Content = JsonContent.Create(new { phone = m.Phone, template_id = m.TemplateId, template_data = m.TemplateData, tracking_id = m.TrackingId })
         };
-        req.Headers.Add("access_token", s["accessToken"]);
+        req.Headers.Add("access_token", token);
         using var res = await _http.CreateClient(HttpClientName).SendAsync(req, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
@@ -153,12 +162,23 @@ public sealed class ZaloZnsProvider : IZaloProvider
 public sealed class EsmsSmsProvider : ISmsProvider
 {
     public const string HttpClientName = "esms";
+    private static readonly JsonSerializerOptions EsmsJson = new()
+    {
+        DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
     private readonly IProviderSettingsStore _settings;
     private readonly IHttpClientFactory _http;
     private readonly ILogger<EsmsSmsProvider> _log;
-    public EsmsSmsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<EsmsSmsProvider> log)
+    private readonly ZaloSms.SmsBudgetService? _budget;
+    private readonly ZaloSms.ZaloSmsKeys? _keys;
+    private readonly Marketing.PublicUrlResolver? _urls;
+    /// <param name="budget">Per-message cost estimate (segments × cost per segment); the delivery report replaces it with the real price.</param>
+    /// <param name="keys">Signs the CallbackUrl (delivery report) when the public base URL is known.</param>
+    public EsmsSmsProvider(IProviderSettingsStore settings, IHttpClientFactory http, ILogger<EsmsSmsProvider> log, ZaloSms.SmsBudgetService? budget = null,
+        ZaloSms.ZaloSmsKeys? keys = null, Marketing.PublicUrlResolver? urls = null)
     {
-        _settings = settings; _http = http; _log = log;
+        _settings = settings; _http = http; _log = log; _budget = budget; _keys = keys; _urls = urls;
     }
 
     public async Task<int?> GetDailyLimitAsync(CancellationToken ct = default)
@@ -172,12 +192,20 @@ public sealed class EsmsSmsProvider : ISmsProvider
         var s = await _settings.GetAsync(ProviderSchemas.Sms, ct);
         if (!ProviderSchemas.Sms.IsConfigured(s)) throw new ProviderNotConfiguredException("SMS (eSMS.vn) provider is not configured");
         var localPhone = m.Phone.StartsWith("84") ? "0" + m.Phone[2..] : m.Phone;
+        // marketing goes out under the advertising brandname / SMS type when one is configured (customer-care brandname otherwise)
+        var marketing = m.Purpose == MessagePurposes.Marketing && !string.IsNullOrWhiteSpace(s["marketingBrandname"]);
+        string? callbackUrl = null;
+        if (_keys is not null && _urls is not null && await _urls.GetAsync(ct) is { } baseUrl)
+            callbackUrl = $"{baseUrl}/api/public/messaging/esms/callback?t={_keys.SmsCallbackToken(m.RequestId)}";
         var payload = new
         {
-            ApiKey = s["apiKey"], SecretKey = s["secretKey"], Content = m.Text, Phone = localPhone, Brandname = s["brandname"],
-            SmsType = s["smsType"] ?? "2", IsUnicode = m.Text.Any(c => c > 127) ? "1" : "0", RequestId = m.RequestId
+            ApiKey = s["apiKey"], SecretKey = s["secretKey"], Content = m.Text, Phone = localPhone,
+            Brandname = marketing ? s["marketingBrandname"] : s["brandname"],
+            SmsType = marketing ? s["marketingSmsType"] ?? "1" : s["smsType"] ?? "2", IsUnicode = SmsSegments.IsUnicode(m.Text) ? "1" : "0", RequestId = m.RequestId,
+            CallbackUrl = callbackUrl
         };
-        using var res = await _http.CreateClient(HttpClientName).PostAsJsonAsync(s["apiUrl"], payload, ct);
+        // eSMS field names are PascalCase as documented (the default web serializer would camel-case them)
+        using var res = await _http.CreateClient(HttpClientName).PostAsJsonAsync(s["apiUrl"], payload, EsmsJson, ct);
         var body = await res.Content.ReadAsStringAsync(ct);
         if (!res.IsSuccessStatusCode)
         {
@@ -201,6 +229,7 @@ public sealed class EsmsSmsProvider : ISmsProvider
             _log.LogWarning("eSMS error {Code}: {Message}", code, root.TryGetProperty("ErrorMessage", out var em) ? em.ToString() : "unknown");
             throw new ProviderRejectedException($"eSMS error {(code is { Length: <= 20 } ? code : "unknown")}");
         }
-        return new ProviderSendResult("ESMS", root.TryGetProperty("SMSID", out var id) ? id.GetString() : null);
+        var cost = _budget is null ? null : await _budget.EstimateCostAsync(m.Text, ct);
+        return new ProviderSendResult("ESMS", root.TryGetProperty("SMSID", out var id) ? id.GetString() : null, cost);
     }
 }

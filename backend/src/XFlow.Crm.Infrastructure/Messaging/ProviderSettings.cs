@@ -11,10 +11,12 @@ namespace XFlow.Crm.Infrastructure.Messaging;
 public sealed record ProviderField(string Name, bool Secret, bool Required, string? Default = null, bool Endpoint = false);
 
 /// <summary>Schema of a provider settings group stored as one core.Settings row (secrets encrypted with ISecretProtector).</summary>
-public sealed record ProviderSchema(string Channel, string SettingsKey, string Provider, IReadOnlyList<ProviderField> Fields)
+public sealed record ProviderSchema(string Channel, string SettingsKey, string Provider, IReadOnlyList<ProviderField> Fields,
+    Func<IReadOnlyDictionary<string, string?>, bool>? ConfiguredWhen = null)
 {
     public bool IsConfigured(IReadOnlyDictionary<string, string?> values) =>
-        Fields.Where(f => f.Required).All(f => !string.IsNullOrWhiteSpace(values.GetValueOrDefault(f.Name)));
+        Fields.Where(f => f.Required).All(f => !string.IsNullOrWhiteSpace(values.GetValueOrDefault(f.Name)))
+        && (ConfiguredWhen is null || ConfiguredWhen(values));
 }
 
 public static class ProviderSchemas
@@ -26,14 +28,20 @@ public static class ProviderSchemas
         new("username", false, false), new("password", true, false), new("fromEmail", false, true), new("fromName", false, false, "xFlow AI"),
         new("replyTo", false, false), new("publicBaseUrl", false, false),
     });
+    /// <summary>Zalo OA: appId / appSecret are used by the OAuth v4 connect flow (tokens are kept in mkt.ZaloOaConnections and refreshed
+    /// automatically); oaSecretKey verifies webhook signatures. accessToken is an optional manual token used only while no OA is connected.</summary>
     public static readonly ProviderSchema Zalo = new("ZALO", "messaging.zalo", "ZALO_ZNS", new ProviderField[]
     {
-        new("accessToken", true, true), new("apiUrl", false, false, "https://business.openapi.zalo.me/message/template", Endpoint: true), new("oaName", false, false),
-    });
+        new("appId", false, false), new("appSecret", true, false), new("oaSecretKey", true, false), new("accessToken", true, false),
+        new("apiUrl", false, false, "https://business.openapi.zalo.me/message/template", Endpoint: true), new("oaName", false, false),
+        new("templateApiUrl", false, false, "https://business.openapi.zalo.me/template", Endpoint: true),
+        new("oauthUrl", false, false, "https://oauth.zaloapp.com/v4/oa", Endpoint: true),
+    }, v => !string.IsNullOrWhiteSpace(v.GetValueOrDefault("accessToken"))
+            || (!string.IsNullOrWhiteSpace(v.GetValueOrDefault("appId")) && !string.IsNullOrWhiteSpace(v.GetValueOrDefault("appSecret"))));
     public static readonly ProviderSchema Sms = new("SMS", "messaging.sms", "ESMS", new ProviderField[]
     {
         new("apiKey", true, true), new("secretKey", true, true), new("brandname", false, true), new("smsType", false, false, "2"),
-        new("dailyLimit", false, false, "500"),
+        new("dailyLimit", false, false, "500"), new("marketingBrandname", false, false), new("marketingSmsType", false, false, "1"),
         new("apiUrl", false, false, "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/", Endpoint: true),
     });
     public static readonly ProviderSchema Ai = new("AI", "ai", "ANTHROPIC", new ProviderField[]
@@ -203,10 +211,11 @@ WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k,
         Check("fromEmail", v => Core.Messaging.RecipientNormalizer.NormalizeEmail(v) is not null, "Invalid sender email");
         Check("dailyLimit", v => int.TryParse(v, out var l) && l >= 0, "dailyLimit must be a non-negative integer");
         Check("smsType", v => int.TryParse(v, out _), "smsType must be a number");
+        Check("marketingSmsType", v => int.TryParse(v, out _), "marketingSmsType must be a number");
         Check("maxTokens", v => int.TryParse(v, out var t) && t is >= 16 and <= 64000, "maxTokens must be 16..64000");
         Check("timeoutSeconds", v => int.TryParse(v, out var t) && t is >= 5 and <= 600, "timeoutSeconds must be 5..600");
         Check("fallbacks", v => v is "default" or "none", "fallbacks must be default or none");
-        foreach (var urlField in new[] { "apiUrl", "baseUrl" })
+        foreach (var urlField in new[] { "apiUrl", "baseUrl", "templateApiUrl", "oauthUrl" })
             Check(urlField, v => Uri.TryCreate(v, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps, "Must be an absolute https URL");
         Check("publicBaseUrl", v => Uri.TryCreate(v, UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp), "Must be an absolute http(s) URL");
         Check("secret", v => v == ProviderSchemas.Mask || v.Length >= 16, "Webhook secret must be at least 16 characters");

@@ -53,6 +53,7 @@ public static class AutomationCatalog
         _ when eventType.StartsWith("campaign.") => EntityTypes.Campaign,
         _ when eventType.StartsWith("renewal.") => EntityTypes.Contract,
         _ when eventType.StartsWith("schedule.") => EntityTypes.Schedule,
+        Messaging.ZaloSmsCodes.MessageReplied => EntityTypes.Lead,
         _ => EntityTypes.WebsiteEvent
     };
 
@@ -110,6 +111,7 @@ public static class AutomationCatalog
         [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",
         ["renewal.succeeded"] = "Gia hạn thành công", ["renewal.expired"] = "Dịch vụ hết hạn chưa gia hạn",
         ["contract.service_expiring"] = "Hosting / dịch vụ hỗ trợ sắp hết hạn",
+        [Messaging.ZaloSmsCodes.MessageReplied] = "Khách trả lời tin nhắn (Zalo OA)",
     };
 
     public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = ExtTriggers.AllTriggerable

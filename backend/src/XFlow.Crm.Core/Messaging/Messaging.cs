@@ -28,7 +28,8 @@ public static class DeliveryStatuses
 public static class BlockReasons
 {
     public const string NoConsent = "NO_CONSENT", Unsubscribed = "UNSUBSCRIBED", FrequencyCap = "FREQUENCY_CAP", NoProvider = "NO_PROVIDER",
-        TestRun = "TEST_RUN", DailyLimit = "DAILY_LIMIT", ZaloTemplateRequired = "ZALO_TEMPLATE_REQUIRED";
+        TestRun = "TEST_RUN", DailyLimit = "DAILY_LIMIT", ZaloTemplateRequired = "ZALO_TEMPLATE_REQUIRED",
+        SmsBudget = "SMS_BUDGET";
 }
 
 /// <summary>Input facts for the send policy (pure, unit-testable).</summary>
@@ -154,7 +155,8 @@ public interface IZaloProvider
     Task<ProviderSendResult> SendAsync(ZaloEnvelope message, CancellationToken ct = default);
 }
 
-public sealed record SmsEnvelope(string Phone, string Text, string RequestId);
+/// <summary>Purpose selects the brandname / SMS type (marketing brandname for MARKETING when configured).</summary>
+public sealed record SmsEnvelope(string Phone, string Text, string RequestId, string Purpose = MessagePurposes.Transactional);
 
 public interface ISmsProvider
 {

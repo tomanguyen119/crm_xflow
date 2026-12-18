@@ -27,7 +27,7 @@ public static class NotificationTypeCatalog
         ("TICKET_ASSIGNED", "SUPPORT"), ("TICKET_CUSTOMER_REPLY", "SUPPORT"), ("TICKET_MENTION", "SUPPORT"), ("TICKET_REOPENED", "SUPPORT"),
         ("TICKET_SLA_BREACHED", "SUPPORT"),
         ("PORTAL_APPROVAL_REQUESTED", "PORTAL"), ("PORTAL_DATA_REVIEWED", "PORTAL"), ("PORTAL_TICKET_REPLY", "PORTAL"), ("PORTAL_TICKET_STATUS", "PORTAL"),
-        ("AI_DAILY_DIGEST", "AI"), ("AUTOMATION", "AUTOMATION"),
+        ("AI_DAILY_DIGEST", "AI"), ("AUTOMATION", "AUTOMATION"), ("MESSAGING_ALERT", "AUTOMATION"),
     };
 
     private static readonly Regex TypePattern = new("^[A-Z0-9_]{1,50}$", RegexOptions.Compiled);
