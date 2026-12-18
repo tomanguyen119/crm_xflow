@@ -124,6 +124,46 @@ All tools call the existing module services (`LeadService`, `OpportunityService`
 | propose_assign_owner | SALES, MARKETING, MANAGEMENT | ai.use |
 | propose_send_message | SALES, MARKETING, SUPPORT | ai.use |
 | propose_quotation_notes | SALES | ai.use |
+| opportunity_win_forecast (deal risk factors + adjusted probability + COMMIT/BEST_CASE/PIPELINE, historical win rates) | SALES, MANAGEMENT | opportunities.view |
+| pipeline_forecast (weighted pipeline by expected close month, commit, overdue, won by month) | SALES, MANAGEMENT | opportunities.view |
+| renewal_pipeline (expiring contracts / renewal cases) | SALES, SUPPORT, MANAGEMENT | renewals.view |
+| customers_at_risk (customer health) | SALES, SUPPORT, MANAGEMENT | customer_success.view |
+| product_recommendations (catalogue by product line + upsell from what the customer owns) | SALES, MARKETING | products.view |
+| campaign_performance, marketing_segments (aggregates only, no personal data) | MARKETING, MANAGEMENT | campaigns.view |
+| project_risk (risk level + factors: schedule slip, late critical path, delayed/unassigned tasks, customer blocking, pending approvals, SLA-breached tickets) | PROJECT, MANAGEMENT | projects.view |
+| project_meetings | PROJECT | projects.view |
+| recurring_issues (repeated tickets by product/type, customer, keyword, reopened) | SUPPORT, MANAGEMENT | tickets.view |
+| suggest_ticket_assignee (skill, resolved share, open load of staff holding tickets.manage) | SUPPORT | tickets.view |
+| propose_ticket_reply, propose_assign_ticket | SUPPORT | ai.use (ticket loaded through `SupportService`) |
+| propose_quotation_draft | SALES | ai.use (customer/opportunity loaded within scope; prices from the price list) |
+| propose_campaign_draft | MARKETING | ai.use |
+| propose_template_draft (EMAIL/SMS) | MARKETING, SALES | ai.use |
+
+### Spec capability coverage (master spec, PHẦN XI)
+
+| Agent | Capability | Tool(s) |
+|---|---|---|
+| Sales | lead analysis · company research · customer history | get_lead · get_customer |
+| Sales | product recommendation · consulting/demo content | product_recommendations (+ get_customer) |
+| Sales | next step · email draft | next_action_context · propose_send_message, propose_template_draft |
+| Sales | close forecast · quotation draft | opportunity_win_forecast, pipeline_forecast · propose_quotation_draft |
+| Marketing | market analysis · find customers · segmentation | lead_source_stats, lead_segment_stats · search_leads · marketing_segments |
+| Marketing | email/SMS content · create campaign · effectiveness | propose_template_draft · propose_campaign_draft · campaign_performance |
+| Project | progress, delays · risk · staffing | project_health, delayed_tasks, critical_path · project_risk · suggest_staff |
+| Project | meeting summary · waiting on customer | project_meetings · project_risk (CUSTOMER_BLOCKING) |
+| Support | classify/severity · KB · similar | get_ticket · search_kb · similar_resolved_tickets |
+| Support | assignee · recurring issues · reply | suggest_ticket_assignee + propose_assign_ticket · recurring_issues · propose_ticket_reply |
+| Management | KPIs · renewals · at-risk customers · forecast · late projects · unpaid | executive_kpis · renewal_pipeline · customers_at_risk · pipeline_forecast · project_risk · run_report receivables |
+
+Not covered: writing meeting minutes (minutes are completed by people in the project module) and Zalo template drafts (a Zalo ZNS
+template needs a provider-approved template id, so `propose_template_draft` accepts EMAIL and SMS only).
+
+### "Ask AI" on detail pages
+
+Opportunity, ticket, project and campaign detail pages have an **Ask AI** button (`components/ai/AskAiButton.tsx`), shown only to users
+holding `ai.use` and the matching agent permission (SALES, SUPPORT, PROJECT, MARKETING). It opens `/ai?agent=X&prompt=...` with a
+prompt citing the record (`[TICKET#5]`); the chat page selects the agent and fills the prompt but sends nothing until the user presses
+Send, and the agent then reads the record with the user's own permissions.
 
 `GET /api/v1/ai/agents` lists, per agent the caller may use, the tool names that would be offered to the model for this caller.
 
@@ -139,6 +179,11 @@ and stores a row with status `PROPOSED`, payload, reason and entity reference. *
 | UPDATE_LEAD_STATUS | ai.actions.confirm + leads.update | `LeadService.ChangeStatusAsync` (status-transition rules apply) |
 | ASSIGN_OWNER | ai.actions.confirm + leads.assign | `LeadService.AssignAsync` |
 | QUOTATION_NOTES | ai.actions.confirm + quotations.update | `QuotationService.UpdateAsync` — only DRAFT/REJECTED quotations; items and amounts are sent back unchanged, and the RowVersion captured at proposal time makes a concurrent edit fail (409) instead of overwriting it |
+| QUOTATION_DRAFT | ai.actions.confirm + quotations.create | `QuotationService.CreateAsync` — a DRAFT quotation; unit prices are not taken from the model but re-priced from the active price list at confirmation (the proposal stores the price-list preview); the normal quotation approval flow applies afterwards |
+| CAMPAIGN_DRAFT | ai.actions.confirm + campaigns.manage | `CampaignService.CreateAsync` — a DRAFT campaign (audience build, approval and scheduling remain manual) |
+| TEMPLATE_DRAFT | ai.actions.confirm + messaging.manage | `MessagingAdminService.CreateTemplateAsync` — an **inactive** EMAIL/SMS template (same validation as the admin screen) |
+| TICKET_REPLY | ai.actions.confirm + tickets.manage | `SupportService.AddCommentAsync` (public or internal comment) |
+| TICKET_ASSIGN | ai.actions.confirm + tickets.assign | `SupportService.AssignAsync` |
 | SEND_MESSAGE (email / Zalo draft) | ai.actions.confirm + activities.manage | On confirm the action becomes `CONFIRMED` and an `ai.action_confirmed` outbox event is written in the same transaction; the `ai-action-message` handler sends through `IMessageService` (template, consent, unsubscribe and frequency rules, dedupe key `ai-action:{id}` so it is sent at most once) and marks the action `EXECUTED` or `FAILED`. |
 
 * List: `GET /api/v1/ai/actions?status=&agentType=&conversationId=&actionType=&mineOnly=&page=&pageSize=` — all filters and paging run in
@@ -224,7 +269,8 @@ a lead assignment unless the role also has leads.assign).
 `Conversations` (owner, agent, title, status, totals) · `Messages` (turn id, role, kind PROMPT/TOOL_USE/TOOL_RESULT/ANSWER/CORRECTION, raw
 content JSON, display text, in-context flag, stop reason, outcome COMPLETED/REFUSED/MAX_ITERATIONS/BUDGET_EXCEEDED/MAX_TOKENS/ERROR/WITHHELD/CANCELLED,
 refusal category, tokens, cost, citations, unverified numbers, unverified citations, withheld text) ·
-`ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`.
+`ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`. Migration `1070_AI_Agent_Draft_Actions.sql` extends
+`CK_AiAgentActions_Type` with QUOTATION_DRAFT, CAMPAIGN_DRAFT, TEMPLATE_DRAFT, TICKET_REPLY, TICKET_ASSIGN.
 
 ## Tests
 
@@ -239,7 +285,9 @@ fields; grounding gate (grounded answer passes, ungrounded then corrected, still
 `WithheldText` / audit / `withheldText` only for an AI admin, no room for a retry → withheld at once, WARN mode); SSE event order,
 `answer` shape identical to the JSON endpoint, retry events, problem responses before the stream (not configured, validation, 404,
 403), `error` event for a provider failure and for an unexpected exception (no details), client disconnect → `CANCELLED` and a
-valid next turn.
+valid next turn. `AiToolGapTests`: deal risk + pipeline forecast within scope, quotation draft priced from the price list and created
+only by a user with quotations.create, ticket reply/assignment applied only after confirmation, marketing drafts never sent and
+created as DRAFT/inactive, new tools offered only with the module permission.
 
 ## Known limitations
 

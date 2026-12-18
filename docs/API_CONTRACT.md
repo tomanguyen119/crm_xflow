@@ -246,5 +246,5 @@ Staff only (customer accounts get 403). Details: `docs/modules/ai-agents.md`. Er
 | GET | /api/v1/ai/insights?page&pageSize | ai.use — the caller's daily management digests |
 | POST | /api/v1/ai/insights/digest/run | ai.settings.manage — `{ forDate? }` → `{ created }` (idempotent per user and day) |
 
-Action types: CREATE_TASK, CREATE_ACTIVITY, UPDATE_LEAD_STATUS, ASSIGN_OWNER, QUOTATION_NOTES, SEND_MESSAGE. Statuses: PROPOSED, CONFIRMED, EXECUTED, FAILED, REJECTED.
+Action types: CREATE_TASK, CREATE_ACTIVITY, UPDATE_LEAD_STATUS, ASSIGN_OWNER, QUOTATION_NOTES, SEND_MESSAGE, QUOTATION_DRAFT, CAMPAIGN_DRAFT, TEMPLATE_DRAFT, TICKET_REPLY, TICKET_ASSIGN. Statuses: PROPOSED, CONFIRMED, EXECUTED, FAILED, REJECTED.
 Notification type: AI_DAILY_DIGEST (entity AI_INSIGHT).

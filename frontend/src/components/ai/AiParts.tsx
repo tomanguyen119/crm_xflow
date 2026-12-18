@@ -8,7 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { actionPreview, AI_ERROR_CODES, budgetUsed, citationLabel, orgBudgetUsed, parseAnswer, recordRoute, type PreviewRow } from '@/lib/ai';
 import type { TurnProgress } from '@/lib/aiStream';
 import { errorMessage } from '@/lib/errors';
-import { formatDateTime, formatNumber } from '@/lib/format';
+import { formatDate, formatDateTime, formatNumber } from '@/lib/format';
 import { useApiMutation } from '@/lib/hooks';
 import { enumLabel, tx, useEnumLabel, type EnumGroup } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
@@ -229,7 +229,9 @@ function OrgUsage({ budget }: { budget: AiBudget }) {
   );
 }
 
-const VALUE_GROUPS: Record<string, EnumGroup> = { status: 'leadStatus', priority: 'priority', activityType: 'activityType', channel: 'channel' };
+const VALUE_GROUPS: Record<string, EnumGroup> = {
+  status: 'leadStatus', priority: 'priority', activityType: 'activityType', channel: 'channel', quotationType: 'quotationType', purpose: 'purpose',
+};
 
 function PreviewValue({ row, value }: { row: PreviewRow; value: unknown }) {
   const { t } = useTranslation();
@@ -239,6 +241,8 @@ function PreviewValue({ row, value }: { row: PreviewRow; value: unknown }) {
   }
   if (row.label === 'owner' && typeof value === 'number') return <>{t('ai.userId', { id: value })}</>;
   if (VALUE_GROUPS[row.label]) return <>{label(VALUE_GROUPS[row.label], String(value))}</>;
+  if (row.label === 'visibility') return <>{tx(`aiX.visibility.${String(value)}`, { defaultValue: String(value) })}</>;
+  if (row.label === 'validUntil' && typeof value === 'string') return <>{formatDate(value)}</>;
   if (row.label === 'taskType') return <>{tx(`enums.taskType.${String(value)}`, { defaultValue: String(value) })}</>;
   if ((row.label === 'dueAt' || row.label === 'activityAt') && typeof value === 'string') return <>{formatDateTime(value)}</>;
   return row.multiline ? <div className="whitespace-pre-wrap break-words">{String(value)}</div> : <>{String(value)}</>;
@@ -252,7 +256,7 @@ export function ActionPreview({ action }: { action: AgentAction }) {
     <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-3 gap-y-1 text-sm" data-testid="action-preview">
       {rows.map((r) => (
         <div key={r.label} className="contents">
-          <dt className="text-slate-500">{tx(`ai.preview.${r.label}`, { defaultValue: r.label })}</dt>
+          <dt className="text-slate-500">{tx(`ai.preview.${r.label}`, { defaultValue: tx(`aiX.preview.${r.label}`, { defaultValue: r.label }) })}</dt>
           <dd className="min-w-0 text-slate-800">
             {'from' in r ? (
               r.multiline ? (

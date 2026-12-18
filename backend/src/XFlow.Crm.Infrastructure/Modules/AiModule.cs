@@ -62,6 +62,23 @@ public static class AiModule
         services.AddScoped<IAgentTool, ProposeActivityTool>();
         services.AddScoped<IAgentTool, ProposeMessageTool>();
         services.AddScoped<IAgentTool, ProposeQuotationNotesTool>();
+        // tool gaps of the spec's agent capabilities (forecast, risk, renewal, marketing, support) and draft proposals
+        services.AddScoped<IAgentTool, OpportunityWinForecastTool>();
+        services.AddScoped<IAgentTool, PipelineForecastTool>();
+        services.AddScoped<IAgentTool, RenewalPipelineTool>();
+        services.AddScoped<IAgentTool, CustomersAtRiskTool>();
+        services.AddScoped<IAgentTool, ProductRecommendationsTool>();
+        services.AddScoped<IAgentTool, CampaignPerformanceTool>();
+        services.AddScoped<IAgentTool, MarketingSegmentsTool>();
+        services.AddScoped<IAgentTool, ProjectRiskTool>();
+        services.AddScoped<IAgentTool, ProjectMeetingsTool>();
+        services.AddScoped<IAgentTool, RecurringIssuesTool>();
+        services.AddScoped<IAgentTool, SuggestTicketAssigneeTool>();
+        services.AddScoped<IAgentTool, ProposeTicketReplyTool>();
+        services.AddScoped<IAgentTool, ProposeAssignTicketTool>();
+        services.AddScoped<IAgentTool, ProposeQuotationDraftTool>();
+        services.AddScoped<IAgentTool, ProposeCampaignDraftTool>();
+        services.AddScoped<IAgentTool, ProposeTemplateDraftTool>();
         services.AddScoped<AgentToolRegistry>();
 
         services.AddActorOverride();

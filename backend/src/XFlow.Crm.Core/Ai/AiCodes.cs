@@ -30,7 +30,12 @@ public static class AgentActionTypes
 {
     public const string CreateTask = "CREATE_TASK", SendMessage = "SEND_MESSAGE", UpdateLeadStatus = "UPDATE_LEAD_STATUS",
         AssignOwner = "ASSIGN_OWNER", CreateActivity = "CREATE_ACTIVITY", QuotationNotes = "QUOTATION_NOTES";
-    public static readonly string[] All = { CreateTask, SendMessage, UpdateLeadStatus, AssignOwner, CreateActivity, QuotationNotes };
+    /// <summary>Drafts added by migration 1070: a DRAFT quotation priced from the active price list, a DRAFT campaign, an inactive
+    /// message template, a reply on a support ticket and a ticket assignment. Each is executed only after a human confirms.</summary>
+    public const string QuotationDraft = "QUOTATION_DRAFT", CampaignDraft = "CAMPAIGN_DRAFT", TemplateDraft = "TEMPLATE_DRAFT",
+        TicketReply = "TICKET_REPLY", TicketAssign = "TICKET_ASSIGN";
+    public static readonly string[] All = { CreateTask, SendMessage, UpdateLeadStatus, AssignOwner, CreateActivity, QuotationNotes,
+        QuotationDraft, CampaignDraft, TemplateDraft, TicketReply, TicketAssign };
 }
 
 public static class AgentActionStatuses

@@ -247,7 +247,7 @@ const en: Dict<typeof vi> = {
   },
   enums: {
     aiAgent: { "SALES": "Sales agent", "MARKETING": "Marketing agent", "PROJECT": "Project agent", "SUPPORT": "Support agent", "MANAGEMENT": "Management agent" },
-    aiActionType: { "CREATE_TASK": "Create task", "CREATE_ACTIVITY": "Log activity", "UPDATE_LEAD_STATUS": "Change lead status", "ASSIGN_OWNER": "Assign owner", "QUOTATION_NOTES": "Update quotation notes", "SEND_MESSAGE": "Send message" },
+    aiActionType: { "CREATE_TASK": "Create task", "CREATE_ACTIVITY": "Log activity", "UPDATE_LEAD_STATUS": "Change lead status", "ASSIGN_OWNER": "Assign owner", "QUOTATION_NOTES": "Update quotation notes", "SEND_MESSAGE": "Send message", "QUOTATION_DRAFT": "Draft quotation", "CAMPAIGN_DRAFT": "Draft campaign", "TEMPLATE_DRAFT": "Draft message template", "TICKET_REPLY": "Ticket reply", "TICKET_ASSIGN": "Assign ticket" },
     aiActionStatus: { "PROPOSED": "Proposed", "CONFIRMED": "Confirmed – sending", "EXECUTED": "Executed", "FAILED": "Failed", "REJECTED": "Rejected" },
     aiOutcome: { "COMPLETED": "Completed", "REFUSED": "Refused", "MAX_ITERATIONS": "Step limit reached", "BUDGET_EXCEEDED": "Token budget exceeded", "MAX_TOKENS": "Answer truncated", "ERROR": "Error" },
     aiConvStatus: { "ACTIVE": "Active", "ARCHIVED": "Archived" },
@@ -1686,6 +1686,22 @@ const en: Dict<typeof vi> = {
     origin: { EVENT: 'Event', TEST: 'Test run', RERUN: 'Re-run' },
     results: { title: 'Created records', rerunOf: 'Re-run of execution', reruns: 'Re-runs' },
     resultType: { QUOTATION: 'Quotation', CONTRACT: 'Contract', PROJECT_TASK: 'Project task', TICKET: 'Ticket', REMINDER: 'Reminder', AI_CONVERSATION: 'AI conversation', AI_ACTION: 'AI action proposal' },
+  },
+  aiX: {
+    askAi: 'Ask AI',
+    askAiTitle: 'Open the AI assistant with this record as context',
+    preview: {
+      customer: 'Customer', quotationType: 'Quotation type', items: 'Lines (price-list prices)', subTotal: 'Subtotal before VAT/discount',
+      validUntil: 'Valid until', segment: 'Segment', objective: 'Objective', budget: 'Budget', code: 'Template code', purpose: 'Purpose',
+      language: 'Language', visibility: 'Visibility',
+    },
+    visibility: { PUBLIC: 'Visible to the customer (portal)', INTERNAL: 'Internal note' },
+    prompt: {
+      OPPORTUNITY: 'Analyse opportunity {{label}} [OPPORTUNITY#{{id}}]: chance to close, risks and the next best action.',
+      TICKET: 'Analyse ticket {{label}} [TICKET#{{id}}]: severity, similar tickets / KB articles that may solve it, who should handle it, and draft a reply to the customer.',
+      PROJECT: 'Assess progress and risk of project {{label}} [PROJECT#{{id}}]: delayed tasks, tasks waiting for the customer and proposed remedies.',
+      CAMPAIGN: 'Analyse the performance of campaign {{label}} [CAMPAIGN#{{id}}] and suggest how to improve conversion.',
+    },
   },
   comingSoon: { title: 'Coming soon', text: 'This feature will be available in an upcoming release.' },
 };

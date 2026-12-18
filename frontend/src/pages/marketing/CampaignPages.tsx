@@ -26,6 +26,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { UserSelect } from '@/components/shared/pickers';
 import { CHART_COLORS } from '@/pages/dashboard/DashboardRenderer';
 import { CampaignFormDialog } from './CampaignForm';
+import { AskAiButton } from '@/components/ai/AskAiButton';
 
 // ------------------------------------------------------------------ list
 export function CampaignsPage() {
@@ -354,6 +355,7 @@ export function CampaignDetailPage() {
         subtitle={<span className="font-mono">{c.code}</span>}
         actions={
           <>
+            <AskAiButton entityType="CAMPAIGN" id={c.id} label={c.code} />
             {manage && has('update') && <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>{t('common.edit')}</Button>}
             {manage && has('build_audience') && <Button variant="secondary" icon={<Users className="h-4 w-4" />} loading={build.isPending} onClick={() => build.mutate()}>{c.audience.builtAt ? t('marketing.rebuildAudience') : t('marketing.buildAudience')}</Button>}
             {has('approve') && can(P.CampaignsApprove) && <Button icon={<ShieldCheck className="h-4 w-4" />} onClick={() => { setApproveNote(''); setApproveOpen(true); }}>{t('marketing.approve')}</Button>}

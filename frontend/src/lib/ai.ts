@@ -1,7 +1,9 @@
 import type { AgentAction, AgentPolicy, AiBudget, ConversationMessage, RecordRef, ToolCall, TurnResult } from '@/types/ai';
+import { formatMoney, formatNumber } from '@/lib/format';
 
 export const AGENT_TYPES = ['SALES', 'MARKETING', 'PROJECT', 'SUPPORT', 'MANAGEMENT'] as const;
-export const AI_ACTION_TYPES = ['CREATE_TASK', 'CREATE_ACTIVITY', 'UPDATE_LEAD_STATUS', 'ASSIGN_OWNER', 'QUOTATION_NOTES', 'SEND_MESSAGE'] as const;
+export const AI_ACTION_TYPES = ['CREATE_TASK', 'CREATE_ACTIVITY', 'UPDATE_LEAD_STATUS', 'ASSIGN_OWNER', 'QUOTATION_NOTES', 'SEND_MESSAGE',
+  'QUOTATION_DRAFT', 'CAMPAIGN_DRAFT', 'TEMPLATE_DRAFT', 'TICKET_REPLY', 'TICKET_ASSIGN'] as const;
 export const AI_ACTION_STATUSES = ['PROPOSED', 'CONFIRMED', 'EXECUTED', 'FAILED', 'REJECTED'] as const;
 export const AI_OUTCOMES = ['COMPLETED', 'REFUSED', 'MAX_ITERATIONS', 'BUDGET_EXCEEDED', 'MAX_TOKENS', 'ERROR'] as const;
 /** Business error codes of the AI endpoints that get a dedicated message. */
@@ -33,6 +35,9 @@ export function recordRoute(entityType: string, id: number | string): string | n
     case 'TICKET': return `/tickets/${id}`;
     case 'KB_ARTICLE': return `/kb/${id}`;
     case 'TASK': return '/tasks';
+    case 'CAMPAIGN': return `/marketing/campaigns/${id}`;
+    case 'PRODUCT': return `/products/${id}`;
+    case 'RENEWAL_CASE': return '/renewals';
     default: return null;
   }
 }
@@ -144,6 +149,32 @@ export function actionPreview(a: Pick<AgentAction, 'actionType' | 'payload'>): P
         { label: 'channel', to: p.channel }, { label: 'recipient', to: p.recipient }, { label: 'template', to: [p.templateCode, p.language].filter(Boolean).join(' · ') },
         { label: 'subject', to: str(p.previewSubject) }, { label: 'body', to: p.previewBody, multiline: true },
       ];
+    case 'QUOTATION_DRAFT': {
+      const currency = String(p.currency ?? 'VND');
+      const items = Array.isArray(p.items) ? (p.items as Record<string, unknown>[]) : [];
+      const lines = items.map((i) => `${formatNumber(Number(i.quantity))} × ${[i.productName, i.moduleName].filter(Boolean).join(' / ')} (${String(i.itemType)}) — `
+        + `${formatMoney(Number(i.previewUnitPrice), currency)}${i.unit ? ` / ${String(i.unit)}` : ''}, VAT ${formatNumber(Number(i.vatPercent))}%`);
+      return [
+        { label: 'title', to: p.title }, { label: 'customer', to: p.customerName ?? p.customerId }, { label: 'quotationType', to: p.quotationType },
+        { label: 'items', to: lines.join('\n'), multiline: true }, { label: 'subTotal', to: formatMoney(Number(p.previewSubTotal), currency) },
+        { label: 'validUntil', to: str(p.validUntil) }, { label: 'notes', to: str(p.notes), multiline: true },
+      ];
+    }
+    case 'CAMPAIGN_DRAFT':
+      return [
+        { label: 'title', to: p.name }, { label: 'channel', to: p.channel }, { label: 'template', to: [p.templateCode, p.language].filter(Boolean).join(' · ') },
+        { label: 'segment', to: p.segmentName }, { label: 'objective', to: str(p.objective), multiline: true },
+        { label: 'budget', to: p.budget == null ? null : formatMoney(Number(p.budget), String(p.currency ?? 'VND')) },
+      ];
+    case 'TEMPLATE_DRAFT':
+      return [
+        { label: 'code', to: p.code }, { label: 'channel', to: p.channel }, { label: 'purpose', to: p.purpose }, { label: 'language', to: p.language },
+        { label: 'title', to: p.name }, { label: 'subject', to: str(p.subject) }, { label: 'body', to: p.body, multiline: true },
+      ];
+    case 'TICKET_REPLY':
+      return [{ label: 'visibility', to: p.isInternal ? 'INTERNAL' : 'PUBLIC' }, { label: 'body', to: p.body, multiline: true }];
+    case 'TICKET_ASSIGN':
+      return [{ label: 'assignee', from: str(p.fromAssigneeName), to: p.assigneeName ?? p.assigneeUserId }];
     default:
       return Object.entries(p).map(([k, v]) => ({ label: k, to: typeof v === 'object' ? JSON.stringify(v) : v }));
   }

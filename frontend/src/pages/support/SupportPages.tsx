@@ -31,6 +31,7 @@ import { filtersFromSearch } from '@/lib/drilldown';
 import { TICKET_DRILL_KEYS, TicketGroupSelect } from '@/components/delivery/DrillFilters';
 import { AgreedDeadlineCard, AgreedDueInline, ConvertToOpportunityButton, SupportPackageBadge, SupportPackageSelect, TicketConversionsCard } from './sla/SupportSlaComponents';
 import { ChangeRequestKinds } from './sla/supportSla';
+import { AskAiButton } from '@/components/ai/AskAiButton';
 
 /** First response + resolution clocks of a ticket. */
 export function TicketSla({ t: tk, compact }: { t: TicketListItem; compact?: boolean }) {
@@ -192,6 +193,7 @@ export function TicketDetailPage() {
         subtitle={<span className="font-mono">{tk.code} · {tk.customerName}</span>}
         actions={
           <>
+            <AskAiButton entityType="TICKET" id={tk.id} label={tk.code} />
             {manage && <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>{t('common.edit')}</Button>}
             {can(P.TicketsAssign) && <Button variant="secondary" icon={<UserCheck className="h-4 w-4" />} onClick={() => { setAssignee(tk.assigneeUserId ?? null); setAssignOpen(true); }}>{t('tickets.assign')}</Button>}
             {manage && <Button variant="secondary" icon={<Scale className="h-4 w-4" />} onClick={() => setScopeOpen(true)}>{t('tickets.decideScope')}</Button>}

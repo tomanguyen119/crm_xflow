@@ -514,6 +514,11 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
             ["search_kb"] = new { query = "chấm công" },
             ["run_report"] = new { name = "pipeline" },
             ["find_stale_opportunities"] = new { inactiveDays = 1 },
+            ["opportunity_win_forecast"] = new { opportunityId = w.OpportunityId },
+            ["project_risk"] = new { projectId = w.ProjectId },
+            ["project_meetings"] = new { projectId = w.ProjectId },
+            ["suggest_ticket_assignee"] = new { ticketId = w.OpenTicketId },
+            ["product_recommendations"] = new { productLine = "HRONLINE", customerId = w.CustomerId },
         };
         var agent = (await admin.GetJson("/api/v1/ai/agents")).EnumerateArray().Single(a => a.Str("agentType") == agentType);
         var tools = agent.GetProperty("tools").EnumerateArray().Select(t => t.GetString()!).Where(t => !t.StartsWith("propose_")).ToList();
@@ -541,6 +546,9 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         if (tools.Contains("customer_health")) Result("customer_health").Should().Contain(w.CustomerName).And.Contain("\"factors\"");
         if (tools.Contains("project_health")) Result("project_health").Should().Contain($"\"id\":{w.ProjectId}");
         if (tools.Contains("get_ticket")) Result("get_ticket").Should().Contain("Không tính được lương");
+        if (tools.Contains("opportunity_win_forecast")) Result("opportunity_win_forecast").Should().Contain("NO_RECENT_ACTIVITY");
+        if (tools.Contains("project_risk")) Result("project_risk").Should().Contain("\"riskLevel\"");
+        if (tools.Contains("recurring_issues")) Result("recurring_issues").Should().Contain(w.OpenTicketId.ToString());
         if (tools.Contains("similar_resolved_tickets")) Result("similar_resolved_tickets").Should().Contain(w.ResolvedTicketId.ToString());
     }
 

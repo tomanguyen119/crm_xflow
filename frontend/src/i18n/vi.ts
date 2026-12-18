@@ -243,7 +243,7 @@ const vi = {
   },
   enums: {
     aiAgent: { "SALES": "Trợ lý bán hàng", "MARKETING": "Trợ lý marketing", "PROJECT": "Trợ lý dự án", "SUPPORT": "Trợ lý hỗ trợ", "MANAGEMENT": "Trợ lý quản trị" },
-    aiActionType: { "CREATE_TASK": "Tạo công việc", "CREATE_ACTIVITY": "Ghi hoạt động", "UPDATE_LEAD_STATUS": "Đổi trạng thái lead", "ASSIGN_OWNER": "Giao người phụ trách", "QUOTATION_NOTES": "Cập nhật ghi chú báo giá", "SEND_MESSAGE": "Gửi tin nhắn" },
+    aiActionType: { "CREATE_TASK": "Tạo công việc", "CREATE_ACTIVITY": "Ghi hoạt động", "UPDATE_LEAD_STATUS": "Đổi trạng thái lead", "ASSIGN_OWNER": "Giao người phụ trách", "QUOTATION_NOTES": "Cập nhật ghi chú báo giá", "SEND_MESSAGE": "Gửi tin nhắn", "QUOTATION_DRAFT": "Báo giá nháp", "CAMPAIGN_DRAFT": "Chiến dịch nháp", "TEMPLATE_DRAFT": "Mẫu tin nhắn nháp", "TICKET_REPLY": "Phản hồi ticket", "TICKET_ASSIGN": "Giao ticket" },
     aiActionStatus: { "PROPOSED": "Chờ xác nhận", "CONFIRMED": "Đã xác nhận – đang gửi", "EXECUTED": "Đã thực hiện", "FAILED": "Thất bại", "REJECTED": "Đã từ chối" },
     aiOutcome: { "COMPLETED": "Hoàn tất", "REFUSED": "Từ chối trả lời", "MAX_ITERATIONS": "Vượt số bước tối đa", "BUDGET_EXCEEDED": "Hết hạn mức token", "MAX_TOKENS": "Câu trả lời bị cắt", "ERROR": "Lỗi" },
     aiConvStatus: { "ACTIVE": "Đang mở", "ARCHIVED": "Đã lưu trữ" },
@@ -1682,6 +1682,22 @@ const vi = {
     origin: { EVENT: 'Sự kiện', TEST: 'Chạy thử', RERUN: 'Chạy lại' },
     results: { title: 'Dữ liệu được tạo', rerunOf: 'Chạy lại từ lần thực thi', reruns: 'Các lần chạy lại' },
     resultType: { QUOTATION: 'Báo giá', CONTRACT: 'Hợp đồng', PROJECT_TASK: 'Công việc dự án', TICKET: 'Ticket', REMINDER: 'Nhắc lịch', AI_CONVERSATION: 'Hội thoại AI', AI_ACTION: 'Đề xuất hành động AI' },
+  },
+  aiX: {
+    askAi: 'Hỏi AI',
+    askAiTitle: 'Mở trợ lý AI với ngữ cảnh của bản ghi này',
+    preview: {
+      customer: 'Khách hàng', quotationType: 'Loại báo giá', items: 'Hạng mục (giá theo bảng giá)', subTotal: 'Tạm tính trước VAT/chiết khấu',
+      validUntil: 'Hiệu lực đến', segment: 'Phân khúc', objective: 'Mục tiêu', budget: 'Ngân sách', code: 'Mã mẫu', purpose: 'Mục đích',
+      language: 'Ngôn ngữ', visibility: 'Hiển thị',
+    },
+    visibility: { PUBLIC: 'Khách hàng thấy (portal)', INTERNAL: 'Ghi chú nội bộ' },
+    prompt: {
+      OPPORTUNITY: 'Phân tích cơ hội {{label}} [OPPORTUNITY#{{id}}]: khả năng chốt, rủi ro và bước tiếp theo nên làm.',
+      TICKET: 'Phân tích ticket {{label}} [TICKET#{{id}}]: mức độ nghiêm trọng, ticket tương tự / bài KB có thể giải quyết, người nên xử lý và soạn phản hồi cho khách.',
+      PROJECT: 'Đánh giá tiến độ và rủi ro dự án {{label}} [PROJECT#{{id}}]: công việc trễ, việc chờ khách hàng và đề xuất phương án xử lý.',
+      CAMPAIGN: 'Phân tích hiệu quả chiến dịch {{label}} [CAMPAIGN#{{id}}] và đề xuất cách tối ưu chuyển đổi.',
+    },
   },
   comingSoon: { title: 'Sắp ra mắt', text: 'Chức năng này sẽ có trong phiên bản tiếp theo.' },
 };

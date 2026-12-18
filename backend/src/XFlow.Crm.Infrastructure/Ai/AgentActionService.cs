@@ -13,7 +13,9 @@ using XFlow.Crm.Core.Support;
 using XFlow.Crm.Infrastructure.Ai.Tools;
 using XFlow.Crm.Infrastructure.Crm;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Core.Marketing;
 using XFlow.Crm.Infrastructure.Foundation;
+using XFlow.Crm.Infrastructure.Marketing;
 using XFlow.Crm.Infrastructure.Messaging;
 using XFlow.Crm.Infrastructure.Projects;
 using XFlow.Crm.Infrastructure.Sales;
@@ -65,6 +67,18 @@ public sealed record UpdateLeadStatusPayload(long LeadId, string FromStatus, str
 public sealed record AssignOwnerPayload(long LeadId, long? FromOwnerUserId, long OwnerUserId, string? OwnerName);
 public sealed record CreateActivityPayload(string EntityType, long EntityId, string ActivityType, string Subject, string? Content, string? Outcome, DateTime? ActivityAt);
 public sealed record QuotationNotesPayload(long QuotationId, string? CurrentNotes, string Notes, string RowVersion);
+/// <summary>A line of a quotation draft. <see cref="PreviewUnitPrice"/> is the active price-list price when proposed (shown to the human);
+/// on confirmation the quotation service prices the line again from the price list valid on that day.</summary>
+public sealed record QuotationDraftLine(long ProductId, string? ProductName, long? ModuleId, string? ModuleName, string ItemType, decimal Quantity,
+    string? Unit, decimal PreviewUnitPrice, decimal VatPercent, string? Description, string? Phase);
+public sealed record QuotationDraftPayload(long CustomerId, string? CustomerName, long? OpportunityId, long? ContactId, string QuotationType, string Title,
+    string Currency, DateTime? ValidUntil, string? Notes, IReadOnlyList<QuotationDraftLine> Items, decimal PreviewSubTotal);
+public sealed record CampaignDraftPayload(string Name, string? Objective, string Channel, long TemplateId, string TemplateCode, string Language,
+    long SegmentId, string SegmentName, decimal? Budget, string Currency);
+public sealed record TemplateDraftPayload(string Code, string Channel, string Purpose, string Language, string Name, string? Subject, string Body,
+    string? ProductLine);
+public sealed record TicketReplyPayload(long TicketId, string? TicketCode, string Body, bool IsInternal);
+public sealed record TicketAssignPayload(long TicketId, string? TicketCode, long? FromAssigneeUserId, string? FromAssigneeName, long AssigneeUserId, string AssigneeName);
 
 /// <summary>
 /// Human-in-the-loop actions proposed by agents. Proposals change nothing; a user holding ai.actions.confirm AND the permission of the
@@ -87,13 +101,17 @@ public sealed class AgentActionService
     private readonly IQuotationService _quotations;
     private readonly ProjectService _projects;
     private readonly SupportService _support;
+    private readonly CampaignService _campaigns;
+    private readonly MessagingAdminService _messaging;
     private readonly IClock _clock;
     private readonly ILogger<AgentActionService> _log;
 
     public AgentActionService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IEventPublisher events, ITaskWriter taskWriter,
         LeadService leads, ContactService contacts, CustomerService customers, OpportunityService opportunities, ActivityService activities,
-        IQuotationService quotations, ProjectService projects, SupportService support, IClock clock, ILogger<AgentActionService> log)
+        IQuotationService quotations, ProjectService projects, SupportService support, CampaignService campaigns, MessagingAdminService messaging,
+        IClock clock, ILogger<AgentActionService> log)
     {
+        _campaigns = campaigns; _messaging = messaging;
         _db = db; _user = user; _audit = audit; _events = events; _taskWriter = taskWriter; _leads = leads; _contacts = contacts; _customers = customers;
         _opportunities = opportunities; _activities = activities; _quotations = quotations; _projects = projects; _support = support; _clock = clock; _log = log;
     }
@@ -106,6 +124,11 @@ public sealed class AgentActionService
         AgentActionTypes.AssignOwner => new[] { AiPermissions.ActionsConfirm, Permissions.LeadsAssign },
         AgentActionTypes.CreateActivity => new[] { AiPermissions.ActionsConfirm, Permissions.ActivitiesManage },
         AgentActionTypes.QuotationNotes => new[] { AiPermissions.ActionsConfirm, Permissions.QuotationsUpdate },
+        AgentActionTypes.QuotationDraft => new[] { AiPermissions.ActionsConfirm, Permissions.QuotationsCreate },
+        AgentActionTypes.CampaignDraft => new[] { AiPermissions.ActionsConfirm, MarketingPermissions.CampaignsManage },
+        AgentActionTypes.TemplateDraft => new[] { AiPermissions.ActionsConfirm, Permissions.MessagingManage },
+        AgentActionTypes.TicketReply => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsManage },
+        AgentActionTypes.TicketAssign => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsAssign },
         _ => throw new ArgumentOutOfRangeException(nameof(actionType), actionType, "Unknown action type")
     };
 
@@ -269,6 +292,11 @@ WHERE Id=@id AND Status='PROPOSED'", new { id, me = _user.UserId, now = _clock.U
                 AgentActionTypes.AssignOwner => await ExecAssignAsync(Payload<AssignOwnerPayload>(row), ct),
                 AgentActionTypes.CreateActivity => await ExecActivityAsync(Payload<CreateActivityPayload>(row), ct),
                 AgentActionTypes.QuotationNotes => await ExecQuotationNotesAsync(Payload<QuotationNotesPayload>(row), ct),
+                AgentActionTypes.QuotationDraft => await ExecQuotationDraftAsync(Payload<QuotationDraftPayload>(row), row.Id, ct),
+                AgentActionTypes.CampaignDraft => await ExecCampaignDraftAsync(Payload<CampaignDraftPayload>(row), ct),
+                AgentActionTypes.TemplateDraft => await ExecTemplateDraftAsync(Payload<TemplateDraftPayload>(row), ct),
+                AgentActionTypes.TicketReply => await ExecTicketReplyAsync(Payload<TicketReplyPayload>(row), ct),
+                AgentActionTypes.TicketAssign => await ExecTicketAssignAsync(Payload<TicketAssignPayload>(row), ct),
                 _ => throw new InvalidOperationException($"No executor for {row.ActionType}")
             };
             await CompleteAsync(id, result, ct);
@@ -360,6 +388,49 @@ UPDATE ai.AgentActions SET Status='FAILED', Error=@error, UpdatedAt=@now, Update
         if (updated.TotalAmount != q.TotalAmount)
             _log.LogWarning("Quotation {QuotationId} total changed from {Before} to {After} after a notes-only update", q.Id, q.TotalAmount, updated.TotalAmount);
         return new { quotationId = updated.Id, updated.Code, updated.Status, notes = updated.Notes };
+    }
+
+    private async Task<object> ExecQuotationDraftAsync(QuotationDraftPayload p, long actionId, CancellationToken ct)
+    {
+        // unit prices are not taken from the proposal: the quotation service prices every line from the price list valid today
+        var items = p.Items.Select(i => new QuotationItemRequest(i.ProductId, i.ModuleId, i.ItemType, i.Description, i.Phase, i.Quantity, null, null, 0m,
+            i.VatPercent)).ToList();
+        var notes = string.IsNullOrWhiteSpace(p.Notes) ? $"Soạn từ đề xuất AI ai-action:{actionId}" : p.Notes;
+        var q = await _quotations.CreateAsync(new QuotationRequest(p.CustomerId, p.ContactId, p.OpportunityId, p.QuotationType, p.Title, p.Currency, null,
+            p.ValidUntil, null, null, notes, null, items, null), ct);
+        return new { quotationId = q.Id, q.Code, q.Status, q.TotalAmount, q.Currency };
+    }
+
+    private async Task<object> ExecCampaignDraftAsync(CampaignDraftPayload p, CancellationToken ct)
+    {
+        var id = await _campaigns.CreateAsync(new CampaignInput
+        {
+            Name = p.Name, Objective = p.Objective, Channel = p.Channel, TemplateId = p.TemplateId, Language = p.Language, SegmentId = p.SegmentId,
+            Budget = p.Budget, Currency = p.Currency, OwnerUserId = _user.UserId
+        }, ct);
+        return new { campaignId = id, status = CampaignStatuses.Draft };
+    }
+
+    private async Task<object> ExecTemplateDraftAsync(TemplateDraftPayload p, CancellationToken ct)
+    {
+        var t = await _messaging.CreateTemplateAsync(new TemplateInput
+        {
+            Code = p.Code, Channel = p.Channel, Purpose = p.Purpose, Language = p.Language, Name = p.Name, Subject = p.Subject, Body = p.Body,
+            ProductLine = p.ProductLine, IsActive = false // a draft: someone with messaging.manage reviews and activates it
+        }, ct);
+        return new { templateId = t.Id, t.Code, t.Channel, t.Language, isActive = false };
+    }
+
+    private async Task<object> ExecTicketReplyAsync(TicketReplyPayload p, CancellationToken ct)
+    {
+        var commentId = await _support.AddCommentAsync(p.TicketId, new TicketCommentRequest(p.Body, p.IsInternal), ct);
+        return new { ticketId = p.TicketId, commentId, p.IsInternal };
+    }
+
+    private async Task<object> ExecTicketAssignAsync(TicketAssignPayload p, CancellationToken ct)
+    {
+        await _support.AssignAsync(p.TicketId, p.AssigneeUserId, ct);
+        return new { ticketId = p.TicketId, assigneeUserId = p.AssigneeUserId, p.AssigneeName };
     }
 
     private async Task<AgentActionDto> ConfirmTaskAsync(Row row, string? note, CancellationToken ct)

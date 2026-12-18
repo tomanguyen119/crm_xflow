@@ -83,6 +83,31 @@ describe('actionPreview', () => {
   });
 });
 
+describe('actionPreview of draft actions', () => {
+  it('lists the quotation lines with the price-list price and the subtotal', () => {
+    const rows = actionPreview({ actionType: 'QUOTATION_DRAFT', payload: {
+      title: 'BG', customerId: 3, customerName: 'ACME', quotationType: 'NEW', currency: 'VND', previewSubTotal: 600000000, validUntil: null, notes: null,
+      items: [{ itemType: 'LICENSE', productName: 'HR', moduleName: null, quantity: 2, unit: 'gói', previewUnitPrice: 300000000, vatPercent: 10 }],
+    } });
+    expect(rows.find((r) => r.label === 'customer')?.to).toBe('ACME');
+    const items = String(rows.find((r) => r.label === 'items')?.to);
+    expect(items).toContain('HR');
+    expect(items).toContain('LICENSE');
+    expect(items).toContain('VAT 10%');
+    expect(rows.find((r) => r.label === 'items')?.multiline).toBe(true);
+  });
+  it('shows ticket reply visibility and the assignee change', () => {
+    expect(actionPreview({ actionType: 'TICKET_REPLY', payload: { ticketId: 1, body: 'Xin chào', isInternal: true } })[0]).toEqual({ label: 'visibility', to: 'INTERNAL' });
+    expect(actionPreview({ actionType: 'TICKET_ASSIGN', payload: { ticketId: 1, assigneeUserId: 4, assigneeName: 'An', fromAssigneeName: null } }))
+      .toEqual([{ label: 'assignee', from: null, to: 'An' }]);
+  });
+  it('shows the template body of a template draft', () => {
+    const rows = actionPreview({ actionType: 'TEMPLATE_DRAFT', payload: { code: 'WELCOME', channel: 'EMAIL', purpose: 'MARKETING', language: 'vi', name: 'Chào', subject: 'S', body: 'B' } });
+    expect(rows.find((r) => r.label === 'body')).toMatchObject({ to: 'B', multiline: true });
+    expect(rows.find((r) => r.label === 'code')?.to).toBe('WELCOME');
+  });
+});
+
 describe('budgetUsed', () => {
   it('clamps to 0..1', () => {
     expect(budgetUsed({ usedToday: 50, dailyBudget: 200 })).toBe(0.25);

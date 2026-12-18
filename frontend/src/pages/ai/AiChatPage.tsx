@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, Bot, ChevronDown, ChevronRight, MessageSquarePlus, Send, Square, User } from 'lucide-react';
@@ -136,7 +136,14 @@ export function AiChatPage() {
   const bottom = useRef<HTMLDivElement>(null);
 
   const available = useMemo(() => agents.data ?? [], [agents.data]);
-  useEffect(() => { if (!agentType && available.length) setAgentType(available[0].agentType); }, [available, agentType]);
+  // "Ask AI" from a record page: /ai?agent=SALES&prompt=… preselects the agent and fills the prompt (nothing is sent automatically)
+  const [search] = useSearchParams();
+  const presetAgent = search.get('agent');
+  const presetPrompt = search.get('prompt');
+  useEffect(() => {
+    if (!agentType && available.length) setAgentType(available.find((a) => a.agentType === presetAgent)?.agentType ?? available[0].agentType);
+  }, [available, agentType, presetAgent]);
+  useEffect(() => { if (!id && presetPrompt) setText((cur) => cur || presetPrompt.slice(0, MAX_MESSAGE_LENGTH)); }, [id, presetPrompt]);
   useEffect(() => { setChatError(null); setStopped(false); setLast((l) => (l && l.conversationId === id ? l : null)); }, [id]);
 
   const conv = detail.data?.conversation;

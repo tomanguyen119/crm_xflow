@@ -31,6 +31,7 @@ import { ProjectFormDialog } from './ProjectFormDialog';
 import { ProgressBar } from './ProjectsPage';
 import { DependencyDialog, MemberDialog, orderTasks, ProgressDialog, TaskDialog } from './ProjectTaskDialogs';
 import { TaskHistoryDialog } from './ProjectTaskExtras';
+import { AskAiButton } from '@/components/ai/AskAiButton';
 
 function StatusDialog({ open, onClose, projectId, current }: { open: boolean; onClose: () => void; projectId: number; current: string }) {
   const { t } = useTranslation();
@@ -97,13 +98,14 @@ export default function ProjectDetailPage() {
     <div>
       <PageHeader backTo="/projects" title={<span className="flex flex-wrap items-center gap-2">{p.name}<StatusBadge group="projectStatus" code={p.status} /><StatusBadge group="health" code={p.healthStatus} /></span>}
         subtitle={<span className="font-mono">{p.code} · {p.customerName}</span>}
-        actions={manage && (
+        actions={
           <>
-            <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>{t('common.edit')}</Button>
-            <Button variant="secondary" icon={<Flag className="h-4 w-4" />} onClick={() => setBaselineOpen(true)}>{t('projects.setBaseline')}</Button>
-            <Button onClick={() => setStatusOpen(true)}>{t('projects.changeStatus')}</Button>
+            <AskAiButton entityType="PROJECT" id={p.id} label={p.code} />
+            {manage && <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(true)}>{t('common.edit')}</Button>}
+            {manage && <Button variant="secondary" icon={<Flag className="h-4 w-4" />} onClick={() => setBaselineOpen(true)}>{t('projects.setBaseline')}</Button>}
+            {manage && <Button onClick={() => setStatusOpen(true)}>{t('projects.changeStatus')}</Button>}
           </>
-        )} />
+        } />
       <Tabs active={tab} onChange={setTab} tabs={[
         { key: 'overview', label: t('projects.tabOverview') },
         { key: 'tasks', label: t('projects.tabTasks'), count: tasks.length },

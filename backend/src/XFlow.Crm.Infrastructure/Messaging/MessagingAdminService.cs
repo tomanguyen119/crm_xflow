@@ -196,7 +196,7 @@ WHERE IsDeleted=0 AND Status='ACTIVE' AND DefinitionJson LIKE @pattern", new { p
         Regex.Matches((t.Subject ?? "") + t.Body, @"\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}").Select(m => m.Groups[1].Value).Distinct()
             .Where(p => TemplateRenderer.Resolve(ctx, p) is null).ToList();
 
-    private static TemplateInput ValidateTemplate(TemplateInput i)
+    internal static TemplateInput ValidateTemplate(TemplateInput i)
     {
         var e = new Dictionary<string, string[]>();
         i.Code = i.Code?.Trim().ToUpperInvariant();

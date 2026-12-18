@@ -90,6 +90,26 @@ beforeEach(async () => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+describe('AiChatPage Ask AI entry point', () => {
+  it('selects the agent and fills the prompt of the link without sending it', async () => {
+    get.mockImplementation(async (p: string) => {
+      if (p === 'ai/agents') return [{ agentType: 'SALES', permission: 'ai.agents.sales', tools: [] }, { agentType: 'SUPPORT', permission: 'ai.agents.support', tools: [] }];
+      if (p === 'ai/usage') return usage;
+      if (p === 'ai/conversations') return { items: [], total: 0, page: 1, pageSize: 50 };
+      throw new Error(`unexpected GET ${p}`);
+    });
+    post.mockResolvedValue({ conversation: { ...conversation, agentType: 'SUPPORT' }, turn: null });
+    stream.mockReturnValue(new Promise(() => undefined));
+    await render(`/ai?agent=SUPPORT&prompt=${encodeURIComponent('Phân tích [TICKET#5]')}`);
+    await waitFor(() => (host.querySelector('textarea') as HTMLTextAreaElement | null)?.value === 'Phân tích [TICKET#5]');
+    expect(post).not.toHaveBeenCalled();
+    expect(stream).not.toHaveBeenCalled();
+    await submit();
+    await waitFor(() => post.mock.calls.length === 1);
+    expect(post.mock.calls[0][1]).toMatchObject({ agentType: 'SUPPORT' });
+  });
+});
+
 describe('AiChatPage streaming', () => {
   it('creates the conversation, streams progress across the route change and shows the answer', async () => {
     post.mockResolvedValue({ conversation, turn: null });

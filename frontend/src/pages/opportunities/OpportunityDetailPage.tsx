@@ -24,6 +24,7 @@ import { OpportunityFormDialog } from './OpportunityFormDialog';
 import { StageDialog, type StageChange } from './StageDialog';
 import { OpportunitySourceTickets } from '@/pages/support/sla/SupportSlaComponents';
 import clsx from 'clsx';
+import { AskAiButton } from '@/components/ai/AskAiButton';
 
 function StageBar({ stage }: { stage: string }) {
   const idx = OpportunityStages.indexOf(stage as (typeof OpportunityStages)[number]);
@@ -63,6 +64,7 @@ export default function OpportunityDetailPage() {
             title={<span className="flex items-center gap-2">{o.name}<StatusBadge group="stage" code={o.stage} /></span>}
             subtitle={<>{o.code} · <Link className="text-brand-700 hover:underline" to={`/customers/${o.customerId}`}>{o.customerName ?? `#${o.customerId}`}</Link></>}
             actions={<>
+              <AskAiButton entityType="OPPORTUNITY" id={o.id} label={o.code} />
               {can(P.OpportunitiesUpdate) && <Button variant="secondary" icon={<Pencil className="h-4 w-4" />} onClick={() => setDialog('edit')}>{t('common.edit')}</Button>}
               {can(P.OpportunitiesUpdate) && <Button variant="secondary" icon={<Workflow className="h-4 w-4" />} onClick={() => setDialog('stage')}>{t('opportunities.changeStage')}</Button>}
               {can(P.QuotationsCreate) && <Button icon={<FileText className="h-4 w-4" />} onClick={() => nav(`/quotations/new?customerId=${o.customerId}&opportunityId=${o.id}`)}>{t('quotations.create')}</Button>}
