@@ -35,13 +35,19 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 
 1. **Kết nối dịch vụ thật chưa kiểm chứng** (SMTP, Zalo ZNS, eSMS, Anthropic, Google Places, ClamAV, eContract, ngân hàng) — cần khoá/tài khoản thật; xem `TEST_REPORT.md` §5.
 2. **CI GitHub Actions:** đã chạy trên GitHub, cả 3 job (backend, frontend, Docker image + compose) đều xanh; CI và image web dùng Node 22.
-3. **AI agent:**
-   - Một lượt trả lời chạy đồng bộ trong request, chưa có streaming.
-   - Kiểm tra "số liệu không có nguồn" mới chỉ cảnh báo, chưa chặn.
-   - Ngân sách token mới tính theo người dùng/ngày, chưa có ngân sách toàn tổ chức.
+3. **AI agent:** đã xử lý — ngân sách token toàn tổ chức/ngày (`dailyTokenBudgetOrg`, mặc định 2.000.000, 0 = không giới hạn; 422
+   `ai_org_token_budget_exceeded`; `GET /ai/usage` trả thêm `orgUsed/orgLimit/orgRemaining`); cổng kiểm chứng câu trả lời (`groundingMode`
+   BLOCK mặc định / WARN): câu trả lời có số liệu/trích dẫn không có trong kết quả công cụ được yêu cầu sửa một lần, nếu vẫn sai thì bị giữ lại
+   (thông báo song ngữ, bản gốc lưu `WithheldText` chỉ admin AI xem được, ghi audit `ai.answer.withheld`); tiến trình một lượt qua SSE
+   (`POST …/messages/stream`: status / tool_result / answer / error), client ngắt kết nối thì lượt bị huỷ gọn (`CANCELLED`); migration `0910`.
+   Còn lại: câu trả lời không stream từng token (cố ý, phải qua cổng kiểm chứng trước); kiểm tra số liệu vẫn là heuristic (số do mô hình tự
+   tính từ dữ liệu thật cũng bị coi là không có nguồn); ngân sách được kiểm tra trước mỗi lần gọi mô hình chứ không giữ chỗ, nên một lần gọi
+   có thể vượt trần một ít; token của node workflow `ai_generate` không được ghi lại nên không tính vào ngân sách; chưa gọi Anthropic API thật.
 4. **Marketing:** đã xử lý — email chiến dịch tự động theo dõi click/mở (mọi link http(s) tuyệt đối được ghi lại thành link có chữ ký, pixel tự chèn;
    migration `0610`), giới hạn `maxRunsPerEntityPerDay` của workflow theo sự kiện chiến dịch tính theo từng người nhận (lead/liên hệ; migration `0510`).
-   Còn lại: link nằm trong comment HTML (nút VML cho Outlook) và link tương đối không được theo dõi (có cảnh báo `trackingWarnings`).
+   Link trong comment điều kiện của Outlook (`<!--[if mso]>`, nút VML) nay cũng được theo dõi, dùng chung link với nút HTML cùng URL; pixel
+   không bao giờ chèn vào trong comment. Còn lại: link tương đối và link trong comment HTML thường không được theo dõi (link tương đối có cảnh
+   báo `trackingWarnings`).
 5. **Giao diện:** đã xử lý — mọi ô nhập ID dạng số được thay bằng ô chọn có tìm kiếm (`EntityPicker`); hộp hành động AI lọc `agentType` phía server.
 6. **Dự án:** đã xử lý — dự án tạo từ hợp đồng được tự gán PM (ưu tiên kỹ năng dòng sản phẩm, ít dự án đang quản lý nhất); trưởng bộ phận vẫn có thể đổi.
 7. **Phân trang API:** đã xử lý — quy ước bind chung `PageRequestBindingConvention` cho mọi endpoint danh sách (`?page=&pageSize=` luôn có hiệu lực), có test hồi quy.

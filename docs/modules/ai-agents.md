@@ -1,7 +1,8 @@
 # AI Agent Center (backend)
 
-Code: `Core/Ai` (contracts, codes, grounding checks), `Infrastructure/Ai` (conversation loop, tools, actions, digest, Anthropic client),
-`Infrastructure/Modules/AiModule.cs`, `Api/Controllers/Ai`. Migration `0900_AI_Agents.sql` (schema `ai`).
+Code: `Core/Ai` (contracts, codes, grounding checks), `Infrastructure/Ai` (conversation loop, tools, actions, digest, Anthropic client,
+turn observer), `Infrastructure/Modules/AiModule.cs`, `Api/Controllers/Ai` (incl. the SSE writer). Migrations `0900_AI_Agents.sql`
+(schema `ai`) and `0910_AI_Org_Budget_Grounding.sql`.
 
 Five agents (SALES, MARKETING, PROJECT, SUPPORT, MANAGEMENT) answer questions with a tool-using LLM loop over **live CRM data only**.
 They can **propose** actions; nothing is changed or sent until a person with the right permissions confirms.
@@ -13,26 +14,29 @@ They can **propose** actions; nothing is changed or sent until a person with the
 
 ## How a turn works
 
-1. `POST /api/v1/ai/conversations/{id}/messages` (or `POST /conversations` with `message`). One turn at a time per conversation
-   (`sp_getapplock`; a concurrent send gets 409).
+1. `POST /api/v1/ai/conversations/{id}/messages` (or `POST /conversations` with `message`, or the streaming variant
+   `POST /api/v1/ai/conversations/{id}/messages/stream`, below). One turn at a time per conversation (`sp_getapplock`; a concurrent send gets 409).
 2. Checks: caller is staff (customer portal accounts are always refused), has `ai.use` and the agent's permission, the conversation
-   is ACTIVE (422 `ai_conversation_archived`), not full (422 `ai_conversation_full`), and the daily token budget is not used up
-   (422 `ai_token_budget_exceeded`).
+   is ACTIVE (422 `ai_conversation_archived`), not full (422 `ai_conversation_full`), the caller's daily token budget is not used up
+   (422 `ai_token_budget_exceeded`), the organisation's daily token budget is not used up (422 `ai_org_token_budget_exceeded`) and a
+   model provider is configured (422 `ai_not_configured`). Nothing is stored when one of these fails.
 3. The request sent to the model = agent system prompt + stored history + new prompt + the tools this agent offers **and the caller
    is permitted to use** (a tool whose module permission the user lacks is not even offered).
 4. Loop on the stop reason:
 
 | stop_reason | Handling | Turn outcome |
 |---|---|---|
-| `end_turn` / `stop_sequence` | Answer stored with grounding checks (below). | `COMPLETED` |
+| `end_turn` / `stop_sequence` | Answer passes the grounding gate (below). | `COMPLETED` (or `WITHHELD`) |
 | `tool_use` | Each tool runs **as the calling user**; one `ai.ToolCalls` row per call (arguments, result summary, records, error flag, duration); all results go back in one user message (`is_error` for failures). Loop again. | – |
 | `tool_use` when the tool-iteration limit is reached | Pending tool calls are answered with `is_error` results (history stays valid), user gets an explanatory answer. | `MAX_ITERATIONS` |
-| `tool_use` / next call when the budget is used up | Tools are not run (their results could not be used), pending calls answered with errors. | `BUDGET_EXCEEDED` |
+| `tool_use` / next call when the user's **or the organisation's** budget is used up | Tools are not run (their results could not be used), pending calls answered with errors; the answer says which budget ran out. | `BUDGET_EXCEEDED` |
 | `refusal` | No tool of that response is run. The whole turn is excluded from later context; the user sees a fixed message and `refusalCategory` (`stop_details.category`). | `REFUSED` |
 | `max_tokens` with a tool call | The truncated tool call is **not** run; turn excluded from context. | `MAX_TOKENS` |
-| `max_tokens` without a tool call | Partial answer stored. | `MAX_TOKENS` |
+| `max_tokens` without a tool call | Partial answer passes the grounding gate. | `MAX_TOKENS` (or `WITHHELD`) |
 | `pause_turn` | Request continued. | – |
-| provider not configured / HTTP error | Turn excluded from context, 422 `ai_not_configured` / `ai_provider_error`. | `ERROR` |
+| provider not configured / HTTP error mid-turn | Turn excluded from context, 422 `ai_not_configured` / `ai_provider_error`. | `ERROR` |
+| unexpected exception | Turn excluded from context, logged, 500 (`internal_error` event when streaming). | `ERROR` |
+| client disconnected / request aborted | The request's cancellation token stops the turn at the next await; the turn is excluded from context, usage so far is kept, the applock is released. | `CANCELLED` |
 
 The assistant content is stored and replayed unchanged (thinking blocks included); excluded turns are dropped as a whole and
 consecutive same-role messages are merged, so the replayed history is append-only and alternates roles.
@@ -45,9 +49,49 @@ consecutive same-role messages are merged, so the replayed history is append-onl
 * Answers cite records as `[TYPE#id]` (LEAD, CUSTOMER, CONTACT, OPPORTUNITY, QUOTATION, CONTRACT, TASK, PROJECT, TICKET, ...).
   Citations are resolved **only** against records returned by successful tool calls of the conversation → `citations` (entity type,
   id, code, label); anything else → `unverifiedCitations`.
-* Every number (≥ 2 digits) in the answer is checked against the tool results and the user's own prompts; numbers not found are
-  returned in `unverifiedNumbers` and logged as a warning (the UI should flag them). This is a heuristic: it flags, it does not block.
+* Every number (≥ 2 digits) in the answer is checked against the tool results and the user's own prompts → `unverifiedNumbers`.
+  (The application's own corrective messages are never evidence.)
 * `sources` of a turn = every record the tools returned.
+
+### Grounding gate (`groundingMode`)
+
+| Mode | Behaviour |
+|---|---|
+| `BLOCK` (default) | An answer with unverified numbers or citations is **not shown**. The model gets **one** corrective follow-up in the same turn: a user-role message listing exactly the unsupported figures and citations and telling it to re-check them with the tools or remove them and never invent. The model may call tools again; the follow-up counts against `maxToolIterations` and the budgets like any model call and is stored (`Kind = CORRECTION`, never displayed, never evidence). A grounded revised answer is shown normally (`withheld = false`). If the revised answer is still ungrounded — or there is no room for the retry (iteration limit reached, a budget used up) — the answer is **withheld**: `DisplayText` = the fixed notice *"Câu trả lời bị giữ lại vì chứa số liệu/trích dẫn không có trong dữ liệu hệ thống. / The answer was withheld because it contained figures or citations not found in system data."*, the model text goes to `ai.Messages.WithheldText`, `Outcome = WITHHELD`, a warning is logged with the message id and an audit entry `ai.answer.withheld` (entity `AI_MESSAGE`, new values: conversation, agent, unverified items, whether it was after the correction) is written. |
+| `WARN` | Previous behaviour: the answer is shown, the unverified items are returned and logged as a warning. |
+
+* `unverifiedNumbers` / `unverifiedCitations` stay filled for a withheld answer so the UI can list what was unsupported. The original
+  text is returned as `withheldText` **only to holders of `ai.settings.manage`**; for everybody else it is `null`.
+* The ungrounded first attempt and the corrective message are kept out of the context of later turns (a withheld answer too), so the
+  model never re-reads its own unsupported claims; tool results stay in context.
+* In BLOCK mode the partial text of a response that hit the tool-iteration limit is not appended to the `MAX_ITERATIONS` message
+  (it never went through the gate); in WARN mode it is, as before.
+
+## Streaming progress (Server-Sent Events)
+
+`POST /api/v1/ai/conversations/{id}/messages/stream` — same body (`{message}`), permission and checks as `POST …/messages`; both endpoints
+run the same turn code with an optional observer (`IAgentTurnObserver`). Every check that can reject the request (400 validation, 403,
+404, 409 concurrent turn, 422 archived / full / `ai_token_budget_exceeded` / `ai_org_token_budget_exceeded` / `ai_not_configured`) runs
+**before** the response starts, so those failures are ordinary problem+json responses with their usual status codes. Then the
+response is `200 text/event-stream` (`Cache-Control: no-cache`, `X-Accel-Buffering: no`, response buffering disabled) and each event
+is `event: <name>\ndata: <json>\n\n` (camelCase JSON):
+
+| Event | Data | When |
+|---|---|---|
+| `status` | `{"phase":"thinking"}` | before each model call |
+| `status` | `{"phase":"tool","tool":"search_leads"}` | before each tool runs |
+| `tool_result` | `{"tool":"search_leads","isError":false,"recordCount":3}` | after each tool |
+| `status` | `{"phase":"verifying"}` | before the grounding check of a text answer |
+| `status` | `{"phase":"retrying"}` | before the corrective call of the grounding gate (followed by `thinking`) |
+| `answer` | the turn result, exactly the JSON body `POST …/messages` returns | last event of a turn that produced an answer — including `BUDGET_EXCEEDED`, `MAX_ITERATIONS`, `REFUSED` and `WITHHELD` outcomes |
+| `error` | `{"code":"ai_provider_error","title":"…","status":422}` | last event when the turn fails after the stream started: provider error, `ai_not_configured` raised by the provider mid-turn, any other business error, or `internal_error` (status 500, no details) for an unexpected exception |
+
+Typical order: `status thinking → status tool → tool_result → status thinking → status verifying → answer`.
+A budget that runs out **mid-turn** is not an `error`: the turn ends normally with an `answer` whose outcome is `BUDGET_EXCEEDED`.
+
+**The answer text is deliberately not streamed token by token**: in BLOCK mode it must pass the grounding gate before the user
+sees any of it, so it arrives complete in the `answer` event. A client that disconnects stops the turn (request cancellation token);
+the turn is recorded as `CANCELLED` and excluded from later context, so the conversation stays consistent.
 
 ## Agents and tools
 
@@ -116,14 +160,26 @@ totals. Cost = tokens × `Ai:Agents:Pricing:{model}` (USD per million tokens); u
 
 | Setting | Default | Where |
 |---|---|---|
-| Daily token budget per user (sum of all token types since 00:00 UTC) | 200 000 | `Ai:Agents:DailyTokenBudgetPerUser`, overridable at runtime via `PUT /api/v1/ai/settings` |
+| Daily token budget per user (sum of all token types since 00:00 UTC) | 200 000 | `Ai:Agents:DailyTokenBudgetPerUser`, overridable at runtime via `PUT /api/v1/ai/settings` (`dailyTokenBudgetPerUser`, 1 000..100 000 000) |
+| Daily token budget of the organisation (all users together since 00:00 UTC) | 2 000 000 | `Ai:Agents:DailyTokenBudgetOrg` / settings `dailyTokenBudgetOrg` (0 = no organisation cap, otherwise 10 000..1 000 000 000) |
+| Grounding gate | `BLOCK` | `Ai:Agents:GroundingMode` / settings `groundingMode` (`BLOCK` or `WARN`, case-insensitive) |
 | Max model calls (tool iterations) per question | 8 | `Ai:Agents:MaxToolIterations` / settings (1..25) |
 | max_tokens per response | 8 000 | `Ai:Agents:MaxTokensPerResponse` / settings |
 | Tool result size sent to the model | 24 000 chars | `Ai:Agents:ToolResultMaxChars` |
 | Stored messages per conversation | 400 | `Ai:Agents:MaxMessagesPerConversation` |
 | Daily digest | off | `Ai:Agents:Digest:Enabled` / settings `digestEnabled`, `Ai:Agents:Digest:HourUtc` |
 
-Runtime settings are stored in `core.Settings` (key `ai.agents`) through the existing provider-settings store.
+Runtime settings are stored in `core.Settings` (key `ai.agents`) through the existing provider-settings store; every change is audited
+(`ai.settings.updated`).
+
+**What counts against the budgets.** Usage = input + output + cache-read + cache-write tokens of `ai.Messages` rows created since
+00:00 UTC (the caller's rows for the per-user budget, all rows for the organisation budget; index `IX_AiMessages_Day`). These rows
+are the only AI token usage the system records: the `ai_generate` workflow node calls the model through `IAiTextGenerator` and
+receives token counts but does not store them anywhere (only "Generated N chars with model" in the node log), the AI provider test
+of the messaging settings does not store them either, and the management digest uses no model at all. So workflow generations are
+**not** counted against either budget. `GET /api/v1/ai/usage` → `{usedToday, dailyBudget, remaining, maxToolIterations, orgUsed,
+orgLimit, orgRemaining}` (`orgLimit` 0 = unlimited and then `orgRemaining` is `null`); the same object is returned as `budget` in every
+turn result.
 
 ## Model provider
 
@@ -163,8 +219,9 @@ a lead assignment unless the role also has leads.assign).
 
 ## Data model (`ai` schema)
 
-`Conversations` (owner, agent, title, status, totals) · `Messages` (turn id, role, kind PROMPT/TOOL_USE/TOOL_RESULT/ANSWER, raw
-content JSON, display text, in-context flag, stop reason, outcome, refusal category, tokens, cost, citations, unverified numbers) ·
+`Conversations` (owner, agent, title, status, totals) · `Messages` (turn id, role, kind PROMPT/TOOL_USE/TOOL_RESULT/ANSWER/CORRECTION, raw
+content JSON, display text, in-context flag, stop reason, outcome COMPLETED/REFUSED/MAX_ITERATIONS/BUDGET_EXCEEDED/MAX_TOKENS/ERROR/WITHHELD/CANCELLED,
+refusal category, tokens, cost, citations, unverified numbers, unverified citations, withheld text) ·
 `ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`.
 
 ## Tests
@@ -174,11 +231,22 @@ SALES_STAFF cannot read another owner's leads (get/search/propose), per-agent pe
 executed until confirmed and confirm permission/visibility, rejection, message proposal sent once only after confirm + outbox
 dispatch, action list filtered by agent / conversation with server-side paging and unchanged scope, token budget, max iterations (and valid history afterwards), refusal, truncated tool call, archived conversation,
 provider not configured, digest, every read tool of each agent executed on seeded data, plus unit tests of response parsing,
-citations, number checks and cost.
+citations, number checks and cost. `AiGuardrailTests`: organisation budget blocks a second user once used up (mid-turn
+`BUDGET_EXCEEDED`, then 422 `ai_org_token_budget_exceeded`), 0 = unlimited, validation and audit of the new settings, usage DTO
+fields; grounding gate (grounded answer passes, ungrounded then corrected, still ungrounded → withheld with notice / stored
+`WithheldText` / audit / `withheldText` only for an AI admin, no room for a retry → withheld at once, WARN mode); SSE event order,
+`answer` shape identical to the JSON endpoint, retry events, problem responses before the stream (not configured, validation, 404,
+403), `error` event for a provider failure and for an unexpected exception (no details), client disconnect → `CANCELLED` and a
+valid next turn.
 
 ## Known limitations
 
 * Live Anthropic API not exercised (see top).
-* A turn runs synchronously inside the HTTP request (no streaming); long multi-tool turns can take tens of seconds.
-* The unverified-number check is heuristic (e.g. a number computed by the model from tool values is flagged).
-* Budget is per user per UTC day; there is no organisation-wide budget.
+* A turn runs inside the HTTP request; the SSE endpoint reports progress but the answer itself arrives complete (by design, see
+  above). There is no background/resumable turn: a disconnected client cancels the turn.
+* The unverified-number check is heuristic (e.g. a number computed by the model from tool values is flagged — in BLOCK mode such an
+  answer gets the corrective retry and may be withheld; a date like "2026" in the question counts as evidence, one invented by the
+  model does not).
+* The budgets are checked before each model call, not reserved: one call that starts just under a cap can overshoot it by that
+  call's tokens, and concurrent turns of different users can each start just under the organisation cap.
+* `ai_generate` workflow generations are not recorded, so they do not count against the budgets.
