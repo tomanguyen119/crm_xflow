@@ -37,6 +37,7 @@ builder.Services.AddProblemDetails();
 builder.Services.AddIdentityModule(cfg);
 builder.Services.AddCrmModule(cfg);
 builder.Services.AddSalesModule(cfg);
+builder.Services.AddRenewalsModule(cfg);
 builder.Services.AddIntegrationModule(cfg);
 builder.Services.AddAutomationModule(cfg);
 builder.Services.AddReportingModule(cfg);

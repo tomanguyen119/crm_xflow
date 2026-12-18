@@ -51,6 +51,7 @@ public static class AutomationCatalog
         _ when eventType.StartsWith("ticket.") => EntityTypes.Ticket,
         _ when eventType.StartsWith("change_request.") => EntityTypes.ChangeRequest,
         _ when eventType.StartsWith("campaign.") => EntityTypes.Campaign,
+        _ when eventType.StartsWith("renewal.") => EntityTypes.Contract,
         _ => EntityTypes.WebsiteEvent
     };
 
@@ -106,6 +107,8 @@ public static class AutomationCatalog
         ["change_request.billing_changed"] = "Yêu cầu thay đổi đổi tính phí/miễn phí",
         ["customer.health_changed"] = "Sức khỏe khách hàng đổi mức (khỏe mạnh / có rủi ro / nguy cấp)",
         [EventTypes.CampaignSent] = "Đã gửi tin chiến dịch marketing", [EventTypes.CampaignLinkClicked] = "Người nhận nhấp liên kết chiến dịch",
+        ["renewal.succeeded"] = "Gia hạn thành công", ["renewal.expired"] = "Dịch vụ hết hạn chưa gia hạn",
+        ["contract.service_expiring"] = "Hosting / dịch vụ hỗ trợ sắp hết hạn",
     };
 
     public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = EventTypes.Triggerable
@@ -257,6 +260,15 @@ public static class ReminderBuckets
     public static readonly int[] OverdueThresholds = { 1, 7, 15, 30, 60, 90 };
     /// <summary>Do not start reminding about something that ended longer ago than this.</summary>
     public const int ExpiryLookbackDays = 30;
+
+    /// <summary>Bucket for a configurable reminder cycle (see <c>RenewalReminderPolicy</c>): thresholds in days remaining
+    /// (negative = after the end date), descending; null when outside [-lookback, first threshold].</summary>
+    public static int? ExpiryBucket(int daysRemaining, IReadOnlyList<int> thresholds, int lookbackDays)
+    {
+        if (thresholds.Count == 0 || daysRemaining > thresholds.Max() || daysRemaining < -lookbackDays) return null;
+        var reached = thresholds.Where(t => daysRemaining <= t).ToList();
+        return reached.Count == 0 ? null : reached.Min();
+    }
 
     /// <summary>The tightest threshold already reached, e.g. 45 days remaining → 60; 95 → null; -3 → 0; -10 → -7.</summary>
     public static int? ExpiryBucket(int daysRemaining)

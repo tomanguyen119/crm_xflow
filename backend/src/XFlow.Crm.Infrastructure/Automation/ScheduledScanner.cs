@@ -8,6 +8,7 @@ using XFlow.Crm.Core.Domain;
 using XFlow.Crm.Core.Projects;
 using XFlow.Crm.Core.Sales;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Renewals;
 
 namespace XFlow.Crm.Infrastructure.Automation;
 
@@ -20,9 +21,10 @@ public sealed class AutomationOptions
 }
 
 public sealed record ScanResult(int OpportunityStale, int PaymentOverdue, int MaintenanceExpiring, int WarrantyExpiring, int QuotationExpired, int TaskOverdue,
-    int ProjectTaskOverdue = 0)
+    int ProjectTaskOverdue = 0, int ServiceExpiring = 0, int RenewalCasesOpened = 0, int RenewalExpired = 0)
 {
-    public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue + ProjectTaskOverdue;
+    public int Total => OpportunityStale + PaymentOverdue + MaintenanceExpiring + WarrantyExpiring + QuotationExpired + TaskOverdue + ProjectTaskOverdue
+        + ServiceExpiring + RenewalCasesOpened + RenewalExpired;
 }
 
 public interface IScheduledScanner
@@ -43,24 +45,26 @@ public sealed class ScheduledScanner : IScheduledScanner
     private readonly AutomationOptions _opt;
     private readonly ILogger<ScheduledScanner> _log;
     private readonly INotificationWriter? _notifier;
+    private readonly IRenewalScanner _renewals;
 
     public ScheduledScanner(IDbConnectionFactory db, IEventPublisher events, IAuditWriter audit, AutomationOptions opt, ILogger<ScheduledScanner> log,
-        INotificationWriter? notifier = null)
-    { _db = db; _events = events; _audit = audit; _opt = opt; _log = log; _notifier = notifier; }
+        IRenewalScanner renewals, INotificationWriter? notifier = null)
+    { _db = db; _events = events; _audit = audit; _opt = opt; _log = log; _renewals = renewals; _notifier = notifier; }
 
     public async Task<ScanResult> RunAsync(DateTime now, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         // reminders, due dates and expiry dates are Vietnamese calendar days (00:00–07:00 ICT is still "yesterday" in UTC)
         var today = VietnamTime.Today(now);
-        var r = new ScanResult(
-            await StaleOpportunitiesAsync(conn, now, ct),
-            await OverduePaymentsAsync(conn, today, ct),
-            await ExpiringAsync(conn, today, "MaintenanceEndDate", EventTypes.MaintenanceExpiring, ct),
-            await ExpiringAsync(conn, today, "WarrantyEndDate", EventTypes.WarrantyExpiring, ct),
+        var stale = await StaleOpportunitiesAsync(conn, now, ct);
+        var overdue = await OverduePaymentsAsync(conn, today, ct);
+        // maintenance / warranty / hosting / support expiry: service terms + configurable reminder cycle (Renewals)
+        var renewals = await _renewals.RunAsync(conn, today, ct);
+        var r = new ScanResult(stale, overdue, renewals.MaintenanceExpiring, renewals.WarrantyExpiring,
             await ExpiredQuotationsAsync(conn, today, ct),
             await OverdueTasksAsync(conn, now, ct),
-            await OverdueProjectTasksAsync(conn, today, ct));
+            await OverdueProjectTasksAsync(conn, today, ct),
+            renewals.ServiceExpiring, renewals.CasesOpened, renewals.Expired);
         if (r.Total > 0) _log.LogInformation("Scheduler published {Count} events: {@Result}", r.Total, r);
         return r;
     }
@@ -96,29 +100,6 @@ WHERE Status IN ('PENDING','PARTIAL') AND DueDate < @today AND RemainingAmount >
             if (ReminderBuckets.OverdueBucket(days) is not { } bucket) continue;
             if (await EmitAsync(conn, EventTypes.PaymentOverdue, EntityTypes.PaymentSchedule, r.PaymentScheduleId, $"{r.DueDate:yyyyMMdd}:{bucket}",
                     new { daysOverdue = days, bucket, dueDate = r.DueDate.ToString("yyyy-MM-dd"), remainingAmount = r.RemainingAmount, contractId = r.ContractId }, ct)) n++;
-        }
-        return n;
-    }
-
-    private async Task<int> ExpiringAsync(SqlConnection conn, DateTime today, string column, string eventType, CancellationToken ct)
-    {
-        // column is one of two fixed names (never user input). Maintenance that has already been renewed by a signed RENEWAL contract
-        // (ParentContractId = this contract) is not expiring: the renewal contract carries its own reminders.
-        var renewed = column == "MaintenanceEndDate" ? @"
-  AND NOT EXISTS (SELECT 1 FROM sales.Contracts r WHERE r.ParentContractId = c.Id AND r.ContractType = 'RENEWAL' AND r.IsDeleted = 0
-                  AND r.Status IN ('SIGNED','IN_PROGRESS','COMPLETED'))" : "";
-        var rows = await conn.QueryAsync<(long Id, DateTime EndDate)>(new CommandDefinition($@"
-SELECT c.Id, c.{column} AS EndDate FROM sales.Contracts c
-WHERE c.IsDeleted=0 AND c.Status IN ('SIGNED','IN_PROGRESS','COMPLETED') AND c.{column} IS NOT NULL
-  AND c.{column} BETWEEN @from AND @to{renewed}",
-            new { from = today.AddDays(-ReminderBuckets.ExpiryLookbackDays), to = today.AddDays(ReminderBuckets.ExpiryThresholds[0]) }, cancellationToken: ct));
-        var n = 0;
-        foreach (var (id, end) in rows)
-        {
-            var daysRemaining = (end.Date - today).Days;
-            if (ReminderBuckets.ExpiryBucket(daysRemaining) is not { } bucket) continue;
-            if (await EmitAsync(conn, eventType, EntityTypes.Contract, id, $"{end:yyyyMMdd}:{bucket}",
-                    new { daysRemaining, bucket, endDate = end.ToString("yyyy-MM-dd"), kind = column == "MaintenanceEndDate" ? "MAINTENANCE" : "WARRANTY" }, ct)) n++;
         }
         return n;
     }

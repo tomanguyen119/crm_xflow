@@ -46,7 +46,9 @@ The shared automation engine of xFlow AI CRM. **Every reminder, customer message
 |---|---|---|---|
 | `opportunity.stale` | OPPORTUNITY | open, `COALESCE(LastActivityAt, UpdatedAt, CreatedAt)` older than `Automation:StaleOpportunityDays` (7) | last activity + period index (re-reminds each period) |
 | `payment.overdue` | PAYMENT_SCHEDULE | `sales.vReceivables` PENDING/PARTIAL of a payable (signed or later) contract, due date before today (Vietnamese calendar day) | due date + 1/7/15/30/60/90 days overdue |
-| `contract.maintenance_expiring`, `contract.warranty_expiring` | CONTRACT | SIGNED/IN_PROGRESS/COMPLETED, end date within 90 days ahead / 30 days behind; maintenance reminders stop once a RENEWAL contract (SIGNED/IN_PROGRESS/COMPLETED) exists for it | end date + 90/60/30/7/0/-7 days; payload `daysRemaining`, `bucket`, `endDate` |
+| `contract.maintenance_expiring`, `contract.warranty_expiring` | CONTRACT | SIGNED/IN_PROGRESS/COMPLETED, end date within the largest reminder day ahead / max(30, largest after-day) behind; maintenance reminders stop once a RENEWAL contract (SIGNED/IN_PROGRESS/COMPLETED) exists for it | end date + configured reminder days (setting `renewals.reminders`, default 90/60/30/7/0 before, 7 after); payload `daysRemaining`, `bucket`, `endDate`, `termId`, `termType` |
+| `contract.service_expiring` | CONTRACT (mark on SERVICE_TERM) | active HOSTING/SUPPORT or manual service term (`sales.ServiceTerms`) in the reminder window; not when its renewal case is WON/LOST | same buckets; see [renewals](renewals.md) |
+| `renewal.expired` | CONTRACT (mark on SERVICE_TERM) | active term past its end date, case not WON | term end date |
 | `quotation.expired` | QUOTATION | `SENT` and `ValidUntil` passed → status set to `EXPIRED` (audited) | valid-until date |
 | `task.overdue` | TASK | OPEN/IN_PROGRESS, `DueAt` passed (last 30 days) | due time |
 

@@ -94,9 +94,18 @@ Header: `X-XFlow-Timestamp`, `X-XFlow-Signature` = hex(HMAC-SHA256(secret, "{tim
 | WEBSITE_LEAD_INTAKE | lead.created | lead từ website → email xác nhận; tạo việc gọi tư vấn (4h); thông báo người phụ trách |
 | PAYMENT_CONFIRMED_FLOW | payment.confirmed | email xác nhận thanh toán; thông báo người phụ trách HĐ |
 | OPPORTUNITY_STALE_REMINDER | opportunity.stale | việc chăm sóc lại cơ hội |
-| CONTRACT_MAINTENANCE_RENEWAL | contract.maintenance_expiring (90/60/30/7/0 ngày trước, 7 ngày sau) | việc gia hạn cho người phụ trách HĐ + email thông báo dịch vụ cho khách |
+| CONTRACT_MAINTENANCE_RENEWAL | contract.maintenance_expiring (mặc định 90/60/30/7/0 ngày trước, 7 ngày sau — cấu hình tại Gia hạn › Chu kỳ nhắc hạn) | việc gia hạn cho người phụ trách HĐ + email thông báo dịch vụ cho khách |
 | PAYMENT_OVERDUE_REMINDER | payment.overdue (1/7/15/30/60/90 ngày) | việc thu hồi công nợ + thông báo người phụ trách |
 Workflow hệ thống không xóa được, chỉ tạm dừng hoặc chỉnh sửa (có phiên bản).
+
+### Gia hạn dịch vụ (module renewals)
+Bộ quét định kỳ đọc chu kỳ nhắc hạn trong `core.Settings` khóa `renewals.reminders` (`{"daysBefore":[90,60,30,7,0],"daysAfter":[7]}`, sửa ở trang **Gia hạn › Chu kỳ nhắc hạn**, quyền `settings.manage`) và áp dụng cho mọi dịch vụ định kỳ của hợp đồng (`sales.ServiceTerms`): bảo trì, bảo hành, hosting, dịch vụ hỗ trợ. Mỗi mốc phát sự kiện đúng một lần (`wf.ScheduledEventMarks`). Trigger mới:
+| Sự kiện | Khi nào | Dữ liệu chính |
+|---|---|---|
+| `contract.service_expiring` | dịch vụ HOSTING / SUPPORT (hoặc bảo trì/bảo hành nhập tay) chạm mốc nhắc | `daysRemaining`, `bucket`, `endDate`, `termId`, `termType`, `renewal.*`, `contract.*`, `customer.*` |
+| `renewal.succeeded` | hồ sơ gia hạn thành công (khách chấp nhận báo giá gia hạn hoặc ký hợp đồng gia hạn); thời hạn dịch vụ đã được cộng thêm | `previousEndDate`, `newEndDate`, `months`, `quotationId`, `renewalContractId`, `trigger` |
+| `renewal.expired` | dịch vụ quá ngày hết hạn mà hồ sơ chưa gia hạn thành công (một lần cho mỗi kỳ) | `endDate`, `daysOverdue`, `renewal.status` |
+Cả ba có EntityType `CONTRACT` (EntityId = hợp đồng). `contract.maintenance_expiring` / `contract.warranty_expiring` giữ nguyên tên và payload, có thêm `termId`, `termType`.
 
 ## 11. Dành cho lập trình viên module khác
 - Phát sự kiện: `await _events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.X, "LEAD", id, payload), ct)` trong cùng transaction với thay đổi dữ liệu. EntityType dùng `EntityTypes` (`LEAD`, `CUSTOMER`, `OPPORTUNITY`, `QUOTATION`, `CONTRACT`, `PAYMENT`, `PAYMENT_SCHEDULE`, `TASK`).

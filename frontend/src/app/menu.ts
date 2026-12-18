@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { P } from '@/lib/permissions';
@@ -60,6 +60,7 @@ export const menu: MenuGroup[] = [
       { key: 'opps', label: 'opportunities', to: '/opportunities', icon: Briefcase, perm: P.OpportunitiesView },
       { key: 'tasks', label: 'myTasks', to: '/tasks', icon: CheckSquare, perm: P.TasksView },
       { key: 'activities', label: 'activities', to: '/activities', icon: CalendarClock, perm: { anyOf: [P.ActivitiesManage, P.TasksView] } },
+      { key: 'renewals', label: 'renewals', to: '/renewals', icon: RefreshCcw, perm: P.RenewalsView },
     ],
   },
   {

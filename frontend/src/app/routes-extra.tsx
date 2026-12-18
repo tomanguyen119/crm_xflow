@@ -49,6 +49,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/ai/actions', perm: P.AiUse, element: named(aiPages, 'AiActionsPage') },
   { path: '/ai/insights', perm: P.AiUse, element: named(aiPages, 'AiInsightsPage') },
   { path: '/ai/settings', perm: [P.AiUse, P.AiSettingsManage], element: named(aiPages, 'AiSettingsPage') },
+  { path: '/renewals', perm: P.RenewalsView, element: page(() => import('@/pages/renewals/RenewalsPage')) },
   { path: '/reports', perm: { anyOf: [P.DashboardView, P.ReceivablesView, P.ProjectsView, P.TicketsView, P.ContractsView] }, element: page(() => import('@/pages/reports/ReportsPage')) },
   { path: '/system/users', perm: P.UsersView, element: page(() => import('@/pages/system/UsersPage')) },
   { path: '/system/roles', perm: P.RolesManage, element: page(() => import('@/pages/system/RolesPage')) },

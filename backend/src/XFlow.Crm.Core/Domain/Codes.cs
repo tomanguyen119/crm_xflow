@@ -79,7 +79,8 @@ public static class EventTypes
         "ticket.sla_escalated", "ticket.agreed_due_overdue",
         "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
         "customer.health_changed",
-        CampaignSent, CampaignLinkClicked
+        CampaignSent, CampaignLinkClicked,
+        "renewal.succeeded", "renewal.expired", "contract.service_expiring"
     };
 }
 
