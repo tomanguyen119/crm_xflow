@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Messaging;
 using XFlow.Crm.Infrastructure.Email;
+using XFlow.Crm.Tests.Marketing;
 
 namespace XFlow.Crm.Tests.EmailPlatform;
 
@@ -102,6 +103,32 @@ public class EmailPlatformApiTests : IClassFixture<EmailPlatformApiFactory>
         updated.GetProperty("status").GetString().Should().Be("PENDING");
         (await SendAsync(template, to, "MARKETING", dedupe: Guid.NewGuid().ToString())).BlockReason.Should().Be(BlockReasons.DomainUnverified);
         await admin.DeleteAsync($"/api/v1/email/domains/{id}");
+    }
+
+    [Fact]
+    public async Task Email_campaign_cannot_be_scheduled_while_the_default_sending_domain_is_unverified()
+    {
+        var admin = await AdminAsync();
+        var tag = Mk.UniqueTag();
+        await using (var c = await _f.OpenAsync())
+        {
+            var lead = await Mk.LeadAsync(c, Mk.Email("dom"), fullName: "Khách miền");
+            await Mk.TagAsync(c, "LEAD", lead, tag);
+        }
+        var (templateId, _) = await Mk.EmailTemplateAsync(admin);
+        var segmentId = await Mk.SegmentAsync(admin, Mk.TagSegment(tag));
+        var campaignId = await Mk.CampaignAsync(admin, templateId, segmentId);
+        await (await admin.PostAsync($"/api/v1/marketing/campaigns/{campaignId}/audience", null)).ReadJsonAsync(HttpStatusCode.OK);
+
+        var d = Domain();
+        var domain = await Json(await admin.PostAsJsonAsync("/api/v1/email/domains", new
+        {
+            domain = d, provider = "SMTP", fromEmail = $"news@{d}", spfInclude = "include:_spf.mailer.vn", dkimSelector = "s1", isDefault = true
+        }), HttpStatusCode.Created);
+        var refused = await (await admin.PostAsJsonAsync($"/api/v1/marketing/campaigns/{campaignId}/schedule", new { })).ReadJsonAsync((HttpStatusCode)422);
+        refused.GetProperty("code").GetString().Should().Be("sending_domain_unverified");
+        refused.GetProperty("title").GetString().Should().Contain(d);
+        await admin.DeleteAsync($"/api/v1/email/domains/{domain.GetProperty("id").GetInt64()}");
     }
 
     [Fact]

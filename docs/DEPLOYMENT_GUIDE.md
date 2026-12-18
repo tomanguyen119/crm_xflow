@@ -38,6 +38,9 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` — honoured only in `Development`; in any other environment the API refuses to start with it |
 | `Network__PrivateAllowlist__{i}__target`, `Network__PrivateAllowlist__{i}__purposes__{j}` | on-premise | private hosts/networks that outbound integrations may reach, per purpose — see 1.1 |
 | `Delivery__SlaRecalcInlineLimit`, `Delivery__SlaRecalcBatchSize` | – | defaults 200 / 100: open tickets re-timed inside a holiday change request; above the limit the work is queued for the outbox worker in batches |
+| `Email__RequireVerifiedDomainForMarketing` | – | default `true`: marketing email (campaigns, marketing workflow steps) is sent only when the default sending domain is `VERIFIED` (SPF, DKIM, DMARC checked by live DNS lookup). Set `false` only for a test environment |
+| `Email__DnsServers` | – | optional comma-separated DNS server IPs used to verify sending domains (default: the host's resolvers). Use a public resolver (e.g. `1.1.1.1,8.8.8.8`) when the internal resolver serves a split-horizon zone; outbound UDP/TCP 53 must be open |
+| `Email__WebhookMaxBodyBytes`, `Email__WebhookToleranceMinutes` | – | defaults 2 MB / 15 min: largest accepted provider delivery webhook and allowed clock skew of signed SendGrid / Mailgun timestamps |
 | `Workspace__ReminderScanIntervalMinutes`, `Workspace__RetentionIntervalHours` | – | defaults 1 / 6: appointment and payment-due reminder scan, and the data-retention job (it purges only when *Automatic purge* is on in System > Reminders & retention). Both run on the worker instance (`Workers__Enabled=true`) |
 
 Provider credentials (SMTP, Zalo, SMS, e-sign, Google Places ...) are **not** environment variables: administrators enter
@@ -50,6 +53,19 @@ Teredo) are refused; redirects are not followed and no HTTP proxy is used for th
 therefore have to be reachable on a public address, unless they are listed in `Network:PrivateAllowlist` (section 1.1 below).
 Changing a provider endpoint (Zalo/SMS `apiUrl`, SMTP host/port, AI `baseUrl`) requires the `settings.manage` permission and
 clears the stored secrets of that provider, which must be re-entered.
+
+### 1.0. Email platform (providers, sending domains, delivery webhooks)
+
+* Email API keys (SendGrid, Amazon SES, Mailgun) are entered in *Automation > Email platform > Providers*, stored encrypted like the
+  other providers. API calls go through the public-address guard (purpose `MESSAGING`); outbound HTTPS to `api.sendgrid.com`,
+  `email.{region}.amazonaws.com`, `api.mailgun.net` / `api.eu.mailgun.net` and `sns.{region}.amazonaws.com` (SNS signing certificates and
+  subscription confirmation) must be allowed by the firewall.
+* Delivery webhooks are anonymous public endpoints `/api/public/email-events/{sendgrid|ses|mailgun}`; the reverse proxy must forward
+  `/api/public/` to the API (the default nginx config already does) and must not strip the `X-Twilio-Email-Event-Webhook-*` headers.
+  Requests are accepted only with a valid provider signature (see `docs/INTEGRATION_GUIDE.md` section 12).
+* Domain verification uses live DNS queries (DnsClient.NET, no cache, 5 s timeout, TCP fallback): allow outbound DNS from the API host.
+* With no sending domain registered every email keeps using SMTP. Register and verify the sending domain before the first
+  marketing campaign: with `Email__RequireVerifiedDomainForMarketing=true` campaigns cannot be scheduled until it is `VERIFIED`.
 
 ### 1.1. Cho phép địa chỉ nội bộ khi cài đặt on-premise (`Network:PrivateAllowlist`)
 
@@ -251,7 +267,7 @@ server {
 * **`Jwt__SigningKey`**: rotate every 6–12 months or on suspicion of leak. Rotation invalidates all issued access tokens immediately (they are signed with the old key); clients obtain new ones through the refresh flow or by signing in again.
 * **`Security__DataEncryptionKey`**: protects secrets stored in the database. Changing it makes existing encrypted values unreadable, so rotate by: (1) export the list of configured integrations/providers, (2) deploy the new key, (3) re-enter provider credentials, discovery API keys and regenerate integration HMAC secrets (Integration > Applications > Rotate key), (4) users with 2FA re-enroll. Plan it as a maintenance window.
 * **Website integration API keys / HMAC secrets**: rotate per application from the admin UI; share the new key with the website team over a secure channel.
-* **Provider keys (Google Places, SMTP, Zalo, SMS)**: rotate at the provider, then update them in the admin UI. Restrict the Google API key to the *Places API (New)* and to the server's egress IP.
+* **Provider keys (Google Places, SMTP, SendGrid / SES / Mailgun, Zalo, SMS)**: rotate at the provider (for SendGrid / Mailgun also the webhook verification / signing key), then update them in the admin UI. Restrict the Google API key to the *Places API (New)* and to the server's egress IP.
 * **SQL login password**: change the login password, update `ConnectionStrings__Crm`, restart the API.
 
 * **Sign-in sessions**: on suspicion of a stolen token, sign the user's sessions out (Users > sessions button, or the user's own profile > Sign-in sessions) and reset the password; access tokens of a revoked session stop working within `Jwt__StampCacheSeconds` (default 60 s).
@@ -287,4 +303,5 @@ server {
 - [ ] Data retention periods reviewed (System > Reminders & retention) and matched to the organisation's record-keeping policy
 - [ ] Website integration applications: API keys generated, HMAC enabled, IP allowlists where possible
 - [ ] Provider credentials (SMTP/Zalo/SMS/Google Places) entered in the admin UI and tested; discovery sources reviewed for provider terms
+- [ ] Email: sending domain registered, DNS records (SPF, DKIM, DMARC) published and the domain `VERIFIED`; delivery webhook of the provider registered and a test event received (Email platform > Delivery events)
 - [ ] CI pipeline green on the release commit; image tag recorded for rollback

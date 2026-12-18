@@ -248,3 +248,18 @@ Staff only (customer accounts get 403). Details: `docs/modules/ai-agents.md`. Er
 
 Action types: CREATE_TASK, CREATE_ACTIVITY, UPDATE_LEAD_STATUS, ASSIGN_OWNER, QUOTATION_NOTES, SEND_MESSAGE. Statuses: PROPOSED, CONFIRMED, EXECUTED, FAILED, REJECTED.
 Notification type: AI_DAILY_DIGEST (entity AI_INSIGHT).
+
+## Email platform
+Details: `docs/INTEGRATION_GUIDE.md` section 12. All `/api/v1/email/*` endpoints need `messaging.manage`.
+- `GET email/providers` → masked settings of SMTP (`email`) and API providers (`email_sendgrid`, `email_ses`, `email_mailgun`); save / test through `PUT|POST messaging/providers/{channel}` (test of an API provider needs a sending domain using it: 422 `email_domain_required`)
+- `email/domains` GET / GET {id} / POST / PUT {id} / DELETE {id} — body `{domain, provider: SMTP|SENDGRID|SES|MAILGUN, fromEmail, fromName?, replyTo?, spfInclude? (SMTP), dkimSelector? (SMTP), isDefault?}` → `{id, domain, provider, fromEmail, …, status: PENDING|VERIFIED|FAILED, providerConfigured, providerDomainId, providerSyncedAt, lastCheckedAt, verifiedAt, lastError, records:[{purpose: SPF|DKIM|DMARC|RETURN_PATH|TRACKING|VERIFICATION, recordType, host, value, matchMode, isRequired, source: SYSTEM|PROVIDER, status: PENDING|VERIFIED|MISSING|MISMATCH|ERROR, foundValue, checkedAt}]}`
+- `POST email/domains/{id}/default` · `POST …/{id}/sync` (API providers: register the domain at the provider and store its DNS records; 422 `email_provider_not_configured` / `email_provider_request_failed` / `email_domain_no_provider_sync`) · `POST …/{id}/check` (live DNS lookup + provider validation, updates the status) · `POST …/{id}/test-send {recipient}` → `{status: SENT|FAILED|BLOCKED, provider, providerMessageId, error, deliveryLogId}`
+- `email/suppressions` GET(search, reason: HARD_BOUNCE|COMPLAINT|SOFT_BOUNCE_LIMIT|MANUAL; paged) / POST `{email, detail?}` · `POST email/suppressions/{id}/remove {reason}` (reason required, audited)
+- `GET email/soft-bounces?search=` · `GET|PUT email/bounce-policy {softBounceLimit: 1..20}` · `GET email/events?provider=&eventType=&deliveryLogId=` (paged)
+- `GET email/merge-fields` · `POST email/designer/render {design, language}` → `{html, text}` (400 with per-block errors `blocks[i].field`)
+- `message-templates` POST/PUT accept `design` (EMAIL; the server generates `body` and `textBody` from it and stores `designJson`) or `textBody` (HTML mode); GET returns `designJson`, `textBody`
+- `GET email/ai/status` → `{configured, blockedReason}` · `POST email/ai/compose {action: GENERATE|REWRITE|SHORTEN|TRANSLATE, language, subject?, texts[], brief? (GENERATE), productLine?, purpose?, templateId?}` → `{subject, texts[], language, model, inputTokens, outputTokens}` (422 `ai_not_configured` / `ai_budget_exceeded` / `ai_request_failed` / `ai_invalid_answer`)
+- `POST email/templates/{id}/test-send {recipient, context?, entityType?, entityId?}` → test result (subject prefixed `[TEST]`; 422 `email_suppressed`, `template_not_email`)
+- `POST marketing/campaigns/{id}/schedule` (EMAIL) → 422 `sending_domain_unverified` while the default sending domain is not verified (`Email:RequireVerifiedDomainForMarketing`)
+- Message log statuses: a send to a suppressed address is `BLOCKED` with `blockReason=SUPPRESSED`; marketing email without a verified domain `BLOCKED` / `DOMAIN_UNVERIFIED`
+- Public (no auth, provider signature): `POST /api/public/email-events/sendgrid|ses|mailgun` → `200 {received, applied, duplicates, note}` · 401 bad signature · 400 unreadable body

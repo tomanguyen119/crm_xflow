@@ -117,7 +117,7 @@ public sealed class ListMessageTemplatesTool : AgentToolBase
     public ListMessageTemplatesTool(IDbConnectionFactory db) => _db = db;
     public override string Name => "list_message_templates";
     public override string Description =>
-        "Active email/Zalo message templates (code, channel, purpose, language, name, subject, body with {{placeholders}}). A message draft must use " +
+        "Active email/Zalo message templates (code, channel, purpose, language, name, subject, body with {{placeholders}}; designed emails give their plain-text version). A message draft must use " +
         "one of these templates; Zalo templates need an approved provider template.";
     protected override string SchemaJson => """
     {"type":"object","properties":{"channel":{"type":"string","enum":["EMAIL","ZALO"]},"language":{"type":"string","enum":["vi","en"]}},"additionalProperties":false}
@@ -131,7 +131,7 @@ public sealed class ListMessageTemplatesTool : AgentToolBase
         var lang = a.String("language", 5);
         await using var c = await _db.OpenAsync(ct);
         var rows = (await c.QueryAsync<TemplateRow>(new CommandDefinition(@"
-SELECT TOP 100 Id, Code, Channel, Purpose, Language, Name, Subject, LEFT(Body, 1500) AS Body,
+SELECT TOP 100 Id, Code, Channel, Purpose, Language, Name, Subject, LEFT(COALESCE(TextBody, Body), 1500) AS Body,
        CAST(CASE WHEN ProviderTemplateId IS NULL THEN 0 ELSE 1 END AS BIT) AS HasProviderTemplate
 FROM mkt.MessageTemplates WHERE IsDeleted = 0 AND IsActive = 1 AND Channel IN ('EMAIL','ZALO')
   AND (@channel IS NULL OR Channel = @channel) AND (@lang IS NULL OR Language = @lang) ORDER BY Channel, Code, Language",

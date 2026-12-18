@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { Eye, LayoutTemplate, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useCan } from '@/lib/auth';
@@ -20,7 +21,7 @@ import { ErrorState, LoadingState } from '@/components/ui/states';
 
 interface Template {
   id: number; code: string; channel: string; purpose: string; language: string; name: string; subject?: string | null; body: string;
-  providerTemplateId?: string | null; productLine?: string | null; isActive: boolean; rowVersion?: string;
+  providerTemplateId?: string | null; productLine?: string | null; isActive: boolean; rowVersion?: string; designJson?: string | null;
 }
 
 function TemplateDialog({ open, onClose, tpl }: { open: boolean; onClose: () => void; tpl: Template | null }) {
@@ -92,14 +93,20 @@ export function TemplatesPage() {
   const [editing, setEditing] = useState<Template | null | 'new'>(null);
   const [toDelete, setToDelete] = useState<Template | null>(null);
   const remove = useApiMutation({ fn: (id: number) => api.del(`message-templates/${id}`), invalidate: [['message-templates']], success: t('common.deleted'), onSuccess: () => setToDelete(null) });
+  const navigate = useNavigate();
+  // Designed email templates are edited in the block designer (the HTML dialog would drop the design).
+  const open = (x: Template) => (x.channel === 'EMAIL' && x.designJson ? navigate(`/email/templates/${x.id}`) : setEditing(x));
   return (
     <div>
-      <PageHeader title={t('automation.templates')} actions={<Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing('new')}>{t('common.create')}</Button>} />
+      <PageHeader title={t('automation.templates')} actions={<>
+        <Button variant="secondary" icon={<LayoutTemplate className="h-4 w-4" />} onClick={() => navigate('/email/templates/new')}>{t('emailX.designer.newDesigned')}</Button>
+        <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing('new')}>{t('common.create')}</Button>
+      </>} />
       <Card bodyClassName="p-0">
         <FilterBar onReset={lp.reset}>
           <FilterItem label={t('automation.channel')}><EnumSelect group="channel" codes={MessageChannels} placeholder={t('common.all')} value={lp.params.filters.channel ?? ''} onChange={(e) => lp.setFilter('channel', e.target.value)} /></FilterItem>
         </FilterBar>
-        <DataTable<Template> rows={list.data?.items} loading={list.isLoading} error={list.error} onRetry={() => void list.refetch()} onRowClick={setEditing} columns={[
+        <DataTable<Template> rows={list.data?.items} loading={list.isLoading} error={list.error} onRetry={() => void list.refetch()} onRowClick={open} columns={[
           { key: 'code', header: t('common.code'), render: (x) => <span className="font-mono text-xs">{x.code}</span> },
           { key: 'name', header: t('common.name') },
           { key: 'channel', header: t('automation.channel'), render: (x) => label('channel', x.channel) },
@@ -108,7 +115,8 @@ export function TemplatesPage() {
           { key: 'isActive', header: t('common.status'), render: (x) => <BoolBadge value={x.isActive} yes={t('common.active')} no={t('common.inactive')} /> },
           { key: 'actions', header: '', align: 'right', render: (x) => (
             <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(x)} aria-label={t('common.edit')} />
+              {x.channel === 'EMAIL' && <Button size="sm" variant="ghost" icon={<LayoutTemplate className="h-4 w-4" />} onClick={() => navigate(`/email/templates/${x.id}`)} aria-label={t('emailX.designer.open')} title={t('emailX.designer.open')} />}
+              <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => open(x)} aria-label={t('common.edit')} />
               <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => setToDelete(x)} aria-label={t('common.delete')} />
             </div>
           ) },
@@ -197,7 +205,8 @@ export function changesEndpoint(fields: ProviderField[], body: Record<string, st
   return !!body && fields.some((f) => f.endpoint && f.name in body);
 }
 
-function ProviderCard({ data }: { data: ProviderConfig }) {
+/** One provider's settings form + test send. Also used by the Email platform page (custom title / field labels). */
+export function ProviderCard({ data, title: titleOverride, fieldLabel }: { data: ProviderConfig; title?: ReactNode; fieldLabel?: (name: string) => string }) {
   const { t } = useTranslation();
   const can = useCan();
   const channel = data.channel;
@@ -219,7 +228,7 @@ function ProviderCard({ data }: { data: ProviderConfig }) {
     fn: () => api.post<ProviderTestResult>(`messaging/providers/${channel}/test`, channel === 'ai' ? { message: recipient || null } : { recipient }),
     onSuccess: (r) => setResult(r),
   });
-  const title = t(`automation.providerTitle.${channel}` as 'automation.providerTitle.email');
+  const title = titleOverride ?? t(`automation.providerTitle.${channel}` as 'automation.providerTitle.email');
   return (
     <Card title={<span className="flex items-center gap-2">{title}<BoolBadge value={data.configured} yes={t('common.configured')} no={t('common.notConfigured')} /></span>}
       actions={canEdit ? <Button size="sm" disabled={!body} loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button> : undefined}>
@@ -233,7 +242,7 @@ function ProviderCard({ data }: { data: ProviderConfig }) {
             : f.endpoint ? t(canEditEndpoints ? 'automation.endpointHint' : 'automation.endpointLocked')
             : f.default ? `${t('automation.defaultValue')}: ${f.default}` : undefined;
           return (
-            <Field key={f.name} label={<span>{tx(`automation.providerField.${f.name}`, { defaultValue: f.name })} <span className="font-mono text-[10px] font-normal text-slate-400">{f.name}</span></span>} required={f.required} hint={hint}>
+            <Field key={f.name} label={<span>{fieldLabel ? fieldLabel(f.name) : tx(`automation.providerField.${f.name}`, { defaultValue: f.name })} <span className="font-mono text-[10px] font-normal text-slate-400">{f.name}</span></span>} required={f.required} hint={hint}>
               <Input type={f.secret ? 'password' : 'text'} autoComplete="new-password" disabled={locked} placeholder={f.default ?? undefined}
                 value={vals[f.name] ?? ''} onChange={(e) => setVals({ ...vals, [f.name]: e.target.value })} />
             </Field>
