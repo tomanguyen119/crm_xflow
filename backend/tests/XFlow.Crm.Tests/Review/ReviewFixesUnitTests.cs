@@ -40,4 +40,29 @@ public class ReviewFixesUnitTests
         ContactNormalizer.NormalizePhone("+65 6123 4567").Should().Be("+6561234567");
         RecipientNormalizer.NormalizeVnPhone("+65 6123 4567").Should().BeNull();
     }
+
+    [Theory]
+    [InlineData("Gọi lại cho tôi vào thứ hai", 0)]                       // 'ai' inside lai/hai
+    [InlineData("Không có thời gian, khoảng tuần sau", 0)]              // 'kho' inside khong/khoang
+    [InlineData("Cần giải pháp AI cho phòng kế toán", 1)]               // the word AI
+    [InlineData("Cần phần mềm chấm công và tính lương", 3)]             // phan mem, cham cong, tinh luong (+ luong)
+    public void Need_keywords_count_whole_words_only(string message, int minHits)
+    {
+        var points = LeadScorer.Score(new LeadScoringInput { Message = message }).Reasons.Single(r => r.Criterion == "software_need").Points;
+        var lengthBonus = message.Length > 30 ? 3 : 0;
+        if (minHits == 0) points.Should().Be(lengthBonus);
+        else points.Should().BeGreaterThanOrEqualTo(Math.Min(15, minHits * 4 + lengthBonus));
+    }
+
+    [Fact]
+    public void Decision_titles_and_budget_match_whole_words_only()
+    {
+        Reason(new LeadScoringInput { JobTitle = "Headquarter assistant" }, "decision_maker").Should().Be(3);
+        Reason(new LeadScoringInput { JobTitle = "Phó Giám đốc" }, "decision_maker").Should().Be(8);
+        Reason(new LeadScoringInput { Message = "Chi phí triển khai bao nhiêu?" }, "budget").Should().Be(5);
+        Reason(new LeadScoringInput { Message = "Hỏi về chi phiếu" }, "budget").Should().Be(0);
+        Reason(new LeadScoringInput { ProductLine = "CONBASE", Industry = "Xây dựng dân dụng" }, "industry_fit").Should().Be(15);
+    }
+
+    private static int Reason(LeadScoringInput i, string criterion) => LeadScorer.Score(i).Reasons.Single(r => r.Criterion == criterion).Points;
 }
