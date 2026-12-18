@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using XFlow.Crm.Core.Identity;
 using XFlow.Crm.Tests.Infrastructure;
 using static XFlow.Crm.Tests.Identity.IdentityTestSupport;
@@ -286,5 +287,87 @@ WHERE r.Code='ADMIN' AND u.Email=@e", new { e = Factory.AdminEmail })).Should().
         login.GetProperty("user").GetProperty("dataScope").GetString().Should().Be("ALL");
         login.GetProperty("user").GetProperty("permissions").EnumerateArray().Select(p => p.GetString()).Should().Contain("roles.manage");
         (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.AuditLogs WHERE Action='user.bootstrap_admin_created'")).Should().Be(1);
+    }
+}
+
+/// <summary>Password / TOTP re-verification inside an authenticated session counts toward the account lockout.</summary>
+public class SessionVerificationLockoutTests : IClassFixture<IdentityApiFactory>
+{
+    private readonly IdentityApiFactory _f;
+    public SessionVerificationLockoutTests(IdentityApiFactory f) => _f = f;
+
+    private async Task<(long Id, string Email, string Secret, HttpClient Client)> UserWithTwoFactorAsync()
+    {
+        var email = Email("2fa-bf");
+        var id = await _f.CreateUserAsync(email, roles: new[] { "SALES_STAFF" });
+        var secret = Totp.GenerateSecret();
+        var protector = _f.Services.GetRequiredService<XFlow.Crm.Core.Contracts.ISecretProtector>();
+        await using (var c = await _f.OpenAsync())
+            await c.ExecuteAsync("UPDATE sec.Users SET TwoFactorEnabled=1, TwoFactorSecretEnc=@enc WHERE Id=@id", new { id, enc = protector.Protect(secret) });
+        return (id, email, secret, await _f.ClientForAsync(id));
+    }
+
+    private static string WrongCode(string secret)
+    {
+        var step = Totp.TimeStep(DateTime.UtcNow);
+        var valid = new[] { -2, -1, 0, 1, 2 }.Select(d => Totp.Compute(Base32.Decode(secret), step + d)).ToHashSet();
+        return new[] { "000000", "111111", "222222", "333333", "444444", "555555" }.First(c => !valid.Contains(c));
+    }
+
+    [Fact]
+    public async Task Wrong_codes_on_2fa_disable_lock_the_account_and_end_the_session()
+    {
+        var (id, email, secret, client) = await UserWithTwoFactorAsync();
+        var wrong = WrongCode(secret);
+        for (var i = 0; i < 4; i++)
+            await client.PostAsJsonAsync("/api/v1/auth/2fa/disable", new { code = wrong }).ShouldBe(HttpStatusCode.BadRequest);
+        await using (var c = await _f.OpenAsync())
+            (await c.ExecuteScalarAsync<int>("SELECT FailedLoginCount FROM sec.Users WHERE Id=@id", new { id })).Should().Be(4);
+
+        // 5th failure: locked out, all sessions revoked
+        await client.PostAsJsonAsync("/api/v1/auth/2fa/disable", new { code = wrong }).ShouldBe(HttpStatusCode.BadRequest);
+        await client.GetAsync("/api/v1/auth/me").ShouldBe(HttpStatusCode.Unauthorized);
+        await using (var c = await _f.OpenAsync())
+        {
+            (await c.ExecuteScalarAsync<DateTime?>("SELECT LockoutEndAt FROM sec.Users WHERE Id=@id", new { id })).Should().BeAfter(DateTime.UtcNow);
+            (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.AuditLogs WHERE Action='auth.verification_failed' AND EntityId=@id", new { id })).Should().Be(5);
+            (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.AuditLogs WHERE Action='auth.locked_out' AND EntityId=@id", new { id })).Should().Be(1);
+            (await c.ExecuteScalarAsync<bool>("SELECT TwoFactorEnabled FROM sec.Users WHERE Id=@id", new { id })).Should().BeTrue();
+        }
+        // even a fresh session cannot use the right code while locked out, and login is refused
+        var fresh = await _f.ClientForAsync(id);
+        var locked = await fresh.PostAsJsonAsync("/api/v1/auth/2fa/disable", new { code = wrong }).ShouldBe((HttpStatusCode)422);
+        locked.GetProperty("code").GetString().Should().Be("account_locked");
+        await _f.CreateClient().LoginRaw(email, Password).ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Wrong_current_password_counts_toward_lockout_and_success_resets_the_counter()
+    {
+        var email = Email("chpw-bf");
+        var id = await _f.CreateUserAsync(email, roles: new[] { "SALES_STAFF" });
+        var client = await _f.ClientForAsync(id);
+        for (var i = 0; i < 3; i++)
+            await client.PostAsJsonAsync("/api/v1/auth/change-password", new { currentPassword = "Wrong-Passw0rd", newPassword = "NewPassw0rd2026" })
+                .ShouldBe(HttpStatusCode.BadRequest);
+        await using (var c = await _f.OpenAsync())
+            (await c.ExecuteScalarAsync<int>("SELECT FailedLoginCount FROM sec.Users WHERE Id=@id", new { id })).Should().Be(3);
+        await client.PostAsJsonAsync("/api/v1/auth/change-password", new { currentPassword = Password, newPassword = "NewPassw0rd2026" })
+            .ShouldBe(HttpStatusCode.OK);
+        await using (var c = await _f.OpenAsync())
+            (await c.ExecuteScalarAsync<int>("SELECT FailedLoginCount FROM sec.Users WHERE Id=@id", new { id })).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Wrong_codes_on_2fa_enable_count_toward_lockout()
+    {
+        var id = await _f.CreateUserAsync(Email("2fa-en"), roles: new[] { "SALES_STAFF" });
+        var client = await _f.ClientForAsync(id);
+        var setup = await client.PostAsync("/api/v1/auth/2fa/setup", null).ShouldBe(HttpStatusCode.OK);
+        var wrong = WrongCode(setup.GetProperty("secret").GetString()!);
+        for (var i = 0; i < 2; i++)
+            await client.PostAsJsonAsync("/api/v1/auth/2fa/enable", new { code = wrong }).ShouldBe(HttpStatusCode.BadRequest);
+        await using var c = await _f.OpenAsync();
+        (await c.ExecuteScalarAsync<int>("SELECT FailedLoginCount FROM sec.Users WHERE Id=@id", new { id })).Should().Be(2);
     }
 }

@@ -81,6 +81,7 @@ public sealed class AuthController : ControllerBase
     /// <summary>Changes the password, revokes all sessions and returns a fresh token pair for the current client.</summary>
     [HttpPost("change-password")]
     [Authorize]
+    [EnableRateLimiting(IdentityModule.LoginRateLimitPolicy)]
     public async Task<LoginResponse> ChangePassword([FromBody] ChangePasswordRequest req, CancellationToken ct)
     {
         var r = await _auth.ChangePasswordAsync(Me, req, UserAgent, ct);
@@ -101,6 +102,7 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("2fa/enable")]
     [Authorize]
+    [EnableRateLimiting(IdentityModule.LoginRateLimitPolicy)]
     public async Task<IActionResult> EnableTwoFactor([FromBody] TwoFactorCodeRequest req, CancellationToken ct)
     {
         await _auth.EnableTwoFactorAsync(Me, req.Code, ct);
@@ -109,6 +111,7 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("2fa/disable")]
     [Authorize]
+    [EnableRateLimiting(IdentityModule.LoginRateLimitPolicy)]
     public async Task<IActionResult> DisableTwoFactor([FromBody] TwoFactorCodeRequest req, CancellationToken ct)
     {
         await _auth.DisableTwoFactorAsync(Me, req.Code, ct);

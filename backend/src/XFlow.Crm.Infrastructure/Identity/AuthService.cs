@@ -1,4 +1,5 @@
 using System.Data;
+using System.Data.Common;
 using Dapper;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
@@ -108,7 +109,13 @@ WHERE Id=@Id", new { u.Id, now, newHash, totpStep }, tx, cancellationToken: ct))
         return new LoginResult(LoginOutcome.Success, u.Id, refresh);
     }
 
-    private async Task RegisterFailureAsync(IDbConnection conn, LoginRow u, string reason, DateTime now, CancellationToken ct)
+    private Task RegisterFailureAsync(IDbConnection conn, LoginRow u, string reason, DateTime now, CancellationToken ct) =>
+        RegisterFailureAsync(conn, u.Id, u.FullName, "auth.login_failed", reason, now, ct);
+
+    /// <summary>Counts a failed credential check (password or TOTP) toward the account lockout. Returns true when the account
+    /// is now locked out.</summary>
+    private async Task<bool> RegisterFailureAsync(IDbConnection conn, long userId, string? fullName, string auditAction, string reason,
+        DateTime now, CancellationToken ct)
     {
         var lockUntil = now.AddMinutes(_opt.LockoutMinutes);
         var lockedUntil = await conn.QuerySingleAsync<DateTime?>(new CommandDefinition(@"
@@ -116,15 +123,50 @@ UPDATE sec.Users SET
     LockoutEndAt = CASE WHEN FailedLoginCount + 1 >= @max THEN @lockUntil ELSE LockoutEndAt END,
     FailedLoginCount = CASE WHEN FailedLoginCount + 1 >= @max THEN 0 ELSE FailedLoginCount + 1 END
 OUTPUT INSERTED.LockoutEndAt
-WHERE Id=@Id", new { u.Id, max = _opt.MaxFailedAccessAttempts, lockUntil }, cancellationToken: ct));
-        var audit = AuditAs(u.Id, u.FullName);
-        await audit.WriteAsync(conn, null, "auth.login_failed", "USER", u.Id, null, new { reason }, ct);
+WHERE Id=@userId", new { userId, max = _opt.MaxFailedAccessAttempts, lockUntil }, cancellationToken: ct));
+        var audit = AuditAs(userId, fullName);
+        await audit.WriteAsync(conn, null, auditAction, "USER", userId, null, new { reason }, ct);
         if (lockedUntil is not null && lockedUntil > now)
         {
-            await audit.WriteAsync(conn, null, "auth.locked_out", "USER", u.Id, null, new { lockoutEndAt = lockedUntil }, ct);
-            _log.LogWarning("User {UserId} locked out until {LockoutEnd} after repeated failed logins from {Ip}", u.Id, lockedUntil, _user.IpAddress);
+            await audit.WriteAsync(conn, null, "auth.locked_out", "USER", userId, null, new { lockoutEndAt = lockedUntil, reason }, ct);
+            _log.LogWarning("User {UserId} locked out until {LockoutEnd} after repeated failed credential checks ({Reason}) from {Ip}",
+                userId, lockedUntil, reason, _user.IpAddress);
+            return true;
         }
-        else _log.LogInformation("Failed login for user {UserId} ({Reason}) from {Ip}", u.Id, reason, _user.IpAddress);
+        _log.LogInformation("Failed credential check for user {UserId} ({Reason}) from {Ip}", userId, reason, _user.IpAddress);
+        return false;
+    }
+
+    // ------------------------------------------------------------------ re-verification inside an authenticated session
+    private sealed record VerifyRow(string PasswordHash, bool TwoFactorEnabled, string? TwoFactorSecretEnc, long? TwoFactorLastStep, DateTime? LockoutEndAt);
+
+    private static async Task<VerifyRow> LoadVerifyRowAsync(IDbConnection conn, long userId, CancellationToken ct) =>
+        await conn.QuerySingleOrDefaultAsync<VerifyRow>(new CommandDefinition(@"
+SELECT PasswordHash, TwoFactorEnabled, TwoFactorSecretEnc, TwoFactorLastStep, LockoutEndAt
+FROM sec.Users WHERE Id=@userId AND IsDeleted=0 AND IsActive=1", new { userId }, cancellationToken: ct))
+        ?? throw new NotFoundException("User", userId);
+
+    /// <summary>A locked-out account cannot re-verify credentials from an existing session either (422 account_locked).</summary>
+    private static void EnsureNotLockedOut(VerifyRow u, DateTime now)
+    {
+        if (u.LockoutEndAt is not null && u.LockoutEndAt > now)
+            throw new BusinessRuleException("account_locked",
+                "Tài khoản đang bị tạm khóa do nhập sai nhiều lần, vui lòng thử lại sau / The account is temporarily locked after repeated failed attempts.");
+    }
+
+    /// <summary>
+    /// A wrong password / TOTP code entered inside an authenticated session (change password, enable/disable 2FA) counts toward
+    /// the same lockout as a failed login, so a stolen session cannot brute-force the second factor or the password.
+    /// When the lockout triggers, every session of the account is revoked (security stamp rotated, refresh tokens revoked).
+    /// </summary>
+    private async Task FailVerificationAsync(DbConnection conn, long userId, string reason, DateTime now, CancellationToken ct)
+    {
+        if (!await RegisterFailureAsync(conn, userId, null, "auth.verification_failed", reason, now, ct)) return;
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        await IdentityRules.RotateSecurityStampAsync(conn, tx, userId, userId, now);
+        await IdentityRules.RevokeAllRefreshTokensAsync(conn, tx, userId, "LOCKED_OUT", now);
+        await tx.CommitAsync(ct);
+        _stamps.Invalidate(userId);
     }
 
     private long? VerifyTotp(string? secretEnc, string? code, long? lastStep, DateTime now)
@@ -253,15 +295,17 @@ VALUES (@UserId, @hash, @expires, @now, @ip, @ua, @FamilyId)",
 
         var now = _clock.UtcNow;
         await using var conn = await _db.OpenAsync(ct);
-        var hash = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
-            "SELECT PasswordHash FROM sec.Users WHERE Id=@userId AND IsDeleted=0 AND IsActive=1", new { userId }, cancellationToken: ct))
-            ?? throw new NotFoundException("User", userId);
-        if (_hasher.VerifyHashedPassword(new object(), hash, req.CurrentPassword ?? "") == PasswordVerificationResult.Failed)
+        var u = await LoadVerifyRowAsync(conn, userId, ct);
+        EnsureNotLockedOut(u, now);
+        if (_hasher.VerifyHashedPassword(new object(), u.PasswordHash, req.CurrentPassword ?? "") == PasswordVerificationResult.Failed)
+        {
+            await FailVerificationAsync(conn, userId, "invalid_current_password", now, ct);
             throw ValidationException.For("currentPassword", "Mật khẩu hiện tại không đúng / Current password is incorrect.");
+        }
 
         await using var tx = await conn.BeginTransactionAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE sec.Users SET PasswordHash=@h, SecurityStamp=NEWID(), UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
+            "UPDATE sec.Users SET PasswordHash=@h, SecurityStamp=NEWID(), FailedLoginCount=0, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
             new { h = _hasher.HashPassword(new object(), req.NewPassword!), now, userId }, tx, cancellationToken: ct));
         await IdentityRules.RevokeAllRefreshTokensAsync(conn, tx, userId, "PASSWORD_CHANGED", now);
         var refresh = await IssueRefreshTokenAsync(conn, tx, userId, Guid.NewGuid(), userAgent, now, ct);
@@ -302,16 +346,19 @@ VALUES (@UserId, @hash, @expires, @now, @ip, @ua, @FamilyId)",
     {
         var now = _clock.UtcNow;
         await using var conn = await _db.OpenAsync(ct);
-        var u = await conn.QuerySingleOrDefaultAsync<(bool TwoFactorEnabled, string? TwoFactorSecretEnc, long? TwoFactorLastStep)?>(new CommandDefinition(
-            "SELECT TwoFactorEnabled, TwoFactorSecretEnc, TwoFactorLastStep FROM sec.Users WHERE Id=@userId AND IsDeleted=0", new { userId }, cancellationToken: ct))
-            ?? throw new NotFoundException("User", userId);
+        var u = await LoadVerifyRowAsync(conn, userId, ct);
         if (u.TwoFactorEnabled) throw new ConflictException("Xác thực 2 bước đã được bật / Two-factor authentication is already enabled.");
         if (u.TwoFactorSecretEnc is null) throw new BusinessRuleException("two_factor_not_setup", "Chưa khởi tạo xác thực 2 bước / Call 2fa/setup first.");
-        var step = VerifyTotp(u.TwoFactorSecretEnc, code, u.TwoFactorLastStep, now)
-            ?? throw ValidationException.For("code", "Mã xác thực không đúng / Invalid verification code.");
+        EnsureNotLockedOut(u, now);
+        var step = VerifyTotp(u.TwoFactorSecretEnc, code, u.TwoFactorLastStep, now);
+        if (step is null)
+        {
+            await FailVerificationAsync(conn, userId, "invalid_totp_enable", now, ct);
+            throw ValidationException.For("code", "Mã xác thực không đúng / Invalid verification code.");
+        }
         await using var tx = await conn.BeginTransactionAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE sec.Users SET TwoFactorEnabled=1, TwoFactorLastStep=@step, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
+            "UPDATE sec.Users SET TwoFactorEnabled=1, TwoFactorLastStep=@step, FailedLoginCount=0, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
             new { step, now, userId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "auth.2fa_enabled", "USER", userId, null, null, ct);
         await tx.CommitAsync(ct);
@@ -321,15 +368,17 @@ VALUES (@UserId, @hash, @expires, @now, @ip, @ua, @FamilyId)",
     {
         var now = _clock.UtcNow;
         await using var conn = await _db.OpenAsync(ct);
-        var u = await conn.QuerySingleOrDefaultAsync<(bool TwoFactorEnabled, string? TwoFactorSecretEnc, long? TwoFactorLastStep)?>(new CommandDefinition(
-            "SELECT TwoFactorEnabled, TwoFactorSecretEnc, TwoFactorLastStep FROM sec.Users WHERE Id=@userId AND IsDeleted=0", new { userId }, cancellationToken: ct))
-            ?? throw new NotFoundException("User", userId);
+        var u = await LoadVerifyRowAsync(conn, userId, ct);
         if (!u.TwoFactorEnabled) throw new BusinessRuleException("two_factor_not_enabled", "Xác thực 2 bước chưa được bật / Two-factor authentication is not enabled.");
-        _ = VerifyTotp(u.TwoFactorSecretEnc, code, u.TwoFactorLastStep, now)
-            ?? throw ValidationException.For("code", "Mã xác thực không đúng / Invalid verification code.");
+        EnsureNotLockedOut(u, now);
+        if (VerifyTotp(u.TwoFactorSecretEnc, code, u.TwoFactorLastStep, now) is null)
+        {
+            await FailVerificationAsync(conn, userId, "invalid_totp_disable", now, ct);
+            throw ValidationException.For("code", "Mã xác thực không đúng / Invalid verification code.");
+        }
         await using var tx = await conn.BeginTransactionAsync(ct);
         await conn.ExecuteAsync(new CommandDefinition(
-            "UPDATE sec.Users SET TwoFactorEnabled=0, TwoFactorSecretEnc=NULL, TwoFactorLastStep=NULL, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
+            "UPDATE sec.Users SET TwoFactorEnabled=0, TwoFactorSecretEnc=NULL, TwoFactorLastStep=NULL, FailedLoginCount=0, UpdatedAt=@now, UpdatedBy=@userId WHERE Id=@userId",
             new { now, userId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "auth.2fa_disabled", "USER", userId, null, null, ct);
         await tx.CommitAsync(ct);
