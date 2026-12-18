@@ -39,7 +39,7 @@ public sealed class CampaignSender
         CampaignTrackingKey key, PublicUrlResolver urls, ILogger<CampaignSender> log)
     { _db = db; _messages = messages; _events = events; _audit = audit; _opt = opt; _key = key; _urls = urls; _log = log; }
 
-    private sealed record DueCampaign(long Id, string Code, string Name, string Channel, string Language, int ThrottlePerMinute, string TemplateCode);
+    private sealed record DueCampaign(long Id, string Code, string Name, string Channel, string Language, int ThrottlePerMinute, string TemplateCode, bool AutoTracking);
 
     private sealed class Claimed
     {
@@ -79,7 +79,7 @@ WHERE Status='SCHEDULED' AND IsDeleted=0 AND (ScheduledAt IS NULL OR ScheduledAt
         }
 
         var sending = (await c.QueryAsync<DueCampaign>(new CommandDefinition(@"
-SELECT c.Id, c.Code, c.Name, c.Channel, c.Language, c.ThrottlePerMinute, t.Code AS TemplateCode
+SELECT c.Id, c.Code, c.Name, c.Channel, c.Language, c.ThrottlePerMinute, t.Code AS TemplateCode, c.AutoTracking
 FROM mkt.Campaigns c JOIN mkt.MessageTemplates t ON t.Id = c.TemplateId
 WHERE c.Status='SENDING' AND c.IsDeleted=0 ORDER BY c.StartedAt, c.Id", cancellationToken: ct))).ToList();
         var baseUrl = sending.Count > 0 ? await _urls.GetAsync(ct) : null;
@@ -129,6 +129,7 @@ OUTPUT inserted.Id, inserted.Recipient, inserted.EntityType, inserted.EntityId, 
 
         var variants = (await CampaignService.VariantsAsync(c, null, cp.Id, ct)).ToDictionary(v => v.Key, v => v.Subject);
         var links = await CampaignService.LinksAsync(c, null, cp.Id, ct);
+        var autoLinkIds = links.ToDictionary(l => l.Key, l => l.Id, StringComparer.Ordinal);
         int processed = 0, sent = 0, skipped = 0, failed = 0;
         for (var i = 0; i < claimed.Count; i++)
         {
@@ -153,8 +154,10 @@ OUTPUT inserted.Id, inserted.Recipient, inserted.EntityType, inserted.EntityId, 
             SendResult res;
             try
             {
+                var tracker = cp.Channel == Channels.Email && cp.AutoTracking && baseUrl is not null
+                    ? new AutoTracker(c, cp, r.Id, baseUrl, _key.Key, autoLinkIds) : null;
                 res = await _messages.SendAsync(new OutboundMessage(cp.Channel, MessagePurpose, r.Recipient, cp.TemplateCode, cp.Language, ctx,
-                    CampaignEventTypes.EntityType, cp.Id, null, dedupe, subject), ct);
+                    CampaignEventTypes.EntityType, cp.Id, null, dedupe, subject), new SendOptions(EmailBodyTransformer: tracker), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -230,6 +233,41 @@ FROM crm.Contacts ct LEFT JOIN crm.Customers cu ON cu.Id = ct.CustomerId WHERE c
             ["link"] = linkMap,
             ["openPixelUrl"] = baseUrl is null ? null : $"{baseUrl}/api/public/m/o/{TrackingToken.ForOpen(_key.Key, r.Id)}",
         };
+    }
+
+    /// <summary>
+    /// Automatic tracking of one recipient's rendered e-mail: every trackable href becomes a signed click URL of a stored campaign link
+    /// (registered on first sight, so the redirect still only goes to stored URLs) and the open pixel is injected when missing.
+    /// </summary>
+    private sealed class AutoTracker : IEmailBodyTransformer
+    {
+        private readonly SqlConnection _c;
+        private readonly DueCampaign _cp;
+        private readonly long _recipientId;
+        private readonly string _baseUrl;
+        private readonly byte[] _key;
+        private readonly Dictionary<string, long> _linkIds;
+
+        public AutoTracker(SqlConnection c, DueCampaign cp, long recipientId, string baseUrl, byte[] key, Dictionary<string, long> linkIds)
+        { _c = c; _cp = cp; _recipientId = recipientId; _baseUrl = baseUrl; _key = key; _linkIds = linkIds; }
+
+        public async Task<string> TransformAsync(string htmlBody, string? unsubscribeUrl, CancellationToken ct)
+        {
+            var tracked = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var url in HtmlLinkRewriter.FindHrefs(htmlBody).Select(h => h.Url).Distinct(StringComparer.Ordinal))
+            {
+                if (!CampaignAutoTracking.IsTrackable(url, _baseUrl, unsubscribeUrl)) continue;
+                var key = CampaignAutoTracking.KeyFor(url);
+                if (!_linkIds.TryGetValue(key, out var linkId))
+                {
+                    linkId = await CampaignLinkStore.EnsureAutoLinkAsync(_c, null, _cp.Id, _cp.Code, _cp.Channel, url, ct);
+                    _linkIds[key] = linkId;
+                }
+                tracked[url] = $"{_baseUrl}/api/public/m/c/{TrackingToken.ForClick(_key, _recipientId, linkId)}";
+            }
+            var body = tracked.Count == 0 ? htmlBody : HtmlLinkRewriter.Rewrite(htmlBody, u => tracked.GetValueOrDefault(u));
+            return HtmlLinkRewriter.InjectOpenPixel(body, $"{_baseUrl}/api/public/m/o/{TrackingToken.ForOpen(_key, _recipientId)}");
+        }
     }
 
     private async Task MarkSentAsync(SqlConnection c, DueCampaign cp, Claimed r, Person p, long logId, DateTime now, CancellationToken ct)

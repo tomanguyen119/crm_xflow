@@ -129,6 +129,8 @@ public sealed class MessageService : IMessageDispatcher
         {
             return await FinishEarlyAsync(conn, log, DeliveryStatuses.Failed, null, "Template render failed: " + ex.Message, ct);
         }
+        if (m.Channel == Channels.Email && options.EmailBodyTransformer is { } transformer)
+            rendered = rendered with { Body = await transformer.TransformAsync(rendered.Body, unsubscribeUrl, ct) };
         log = log with { Subject = rendered.Subject, Body = rendered.Body, Recipient = recipient };
         if (purpose == MessagePurposes.Marketing && m.Channel == Channels.Email && unsubscribeUrl is not null && !rendered.Body.Contains(unsubscribeUrl))
             log = log with { Body = rendered.Body + $"<p style=\"font-size:12px;color:#888\">Không muốn nhận email này? <a href=\"{System.Net.WebUtility.HtmlEncode(unsubscribeUrl)}\">Hủy đăng ký</a></p>" };

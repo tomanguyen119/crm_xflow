@@ -423,6 +423,127 @@ public class MarketingApiTests : IClassFixture<MarketingApiFactory>
         (await c.ExecuteScalarAsync<string>("SELECT Priority FROM crm.Leads WHERE Id=@id", new { id = leads[0] })).Should().Be("HIGH");
     }
 
+    private async Task<(long CampaignId, List<long> LeadIds)> AutoTrackedCampaignAsync(HttpClient manager, HttpClient admin, int leads, bool autoTracking)
+    {
+        var tag = Mk.UniqueTag();
+        await using var c = await _f.OpenAsync();
+        var ids = new List<long>();
+        for (var i = 0; i < leads; i++)
+        {
+            var leadId = await Mk.LeadAsync(c, Mk.Email("auto" + i), fullName: $"Khách {i}");
+            await Mk.TagAsync(c, "LEAD", leadId, tag);
+            ids.Add(leadId);
+        }
+        // a plain template: no {{link.*}} placeholder and no open pixel
+        const string body = "<html><body><p>Chào {{fullName}},</p>" +
+                            "<p><a class=\"btn\" href=\"https://hronline.vn/bang-gia?goi=pro&amp;ky=nam#chi-tiet\">Bảng giá</a></p>" +
+                            "<p><a href='https://hronline.vn/demo?email={{email}}'>Đăng ký demo</a> · <a href=\"mailto:sales@hronline.vn\">Gửi email</a></p>" +
+                            "<p><a href=\"{{unsubscribeUrl}}\">Hủy đăng ký</a></p></body></html>";
+        var t = await (await admin.PostAsJsonAsync("/api/v1/message-templates", new
+        {
+            code = "AUTO_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), channel = "EMAIL", purpose = "MARKETING", language = "vi",
+            name = "Bản tin HrOnline", subject = "Bản tin cho {{fullName}}", body
+        })).ReadJsonAsync(HttpStatusCode.Created);
+        var segId = await Mk.SegmentAsync(manager, Mk.TagSegment(tag));
+        var created = await (await manager.PostAsJsonAsync("/api/v1/marketing/campaigns", new
+        {
+            name = "Bản tin " + Guid.NewGuid().ToString("N")[..6], channel = "EMAIL", templateId = t.GetProperty("id").GetInt64(), segmentId = segId,
+            throttlePerMinute = 100, autoTracking
+        })).ReadJsonAsync(HttpStatusCode.Created);
+        return (created.GetProperty("id").GetInt64(), ids);
+    }
+
+    [Fact]
+    public async Task Auto_tracking_rewrites_plain_links_injects_the_pixel_and_redirects_only_to_stored_urls()
+    {
+        var (_, manager) = await _f.LoginAsAsync("MARKETING_MANAGER");
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var (id, leads) = await AutoTrackedCampaignAsync(manager, admin, 2, autoTracking: true);
+
+        var detail = await (await manager.GetAsync($"/api/v1/marketing/campaigns/{id}")).ReadJsonAsync(HttpStatusCode.OK);
+        detail.GetProperty("autoTracking").GetBoolean().Should().BeTrue();
+        detail.GetProperty("trackingWarnings").GetArrayLength().Should().Be(0, "every link is tracked and the pixel is injected");
+        var code = detail.GetProperty("code").GetString();
+
+        await BuildAudienceAsync(manager, id);
+        await ScheduleAsync(manager, id);
+        await using var c = await _f.OpenAsync();
+        // the template's static link is registered when the campaign is scheduled
+        (await c.QueryAsync<string>("SELECT Url FROM mkt.CampaignLinks WHERE CampaignId=@id AND IsAuto=1", new { id }))
+            .Should().Equal("https://hronline.vn/bang-gia?goi=pro&ky=nam#chi-tiet");
+
+        await _f.RunSenderAsync(DateTime.UtcNow);
+        var recipients = await RecipientsAsync(id);
+        recipients.Should().OnlyContain(r => r.Status == "SENT");
+        var mail = _f.Email.Sent.Single(m => m.To == recipients[0].Recipient);
+        var clicks = ClickUrl.Matches(mail.HtmlBody).Select(m => m.Groups[1].Value).ToList();
+        clicks.Should().HaveCount(2);
+        mail.HtmlBody.Should().Contain("<a class=\"btn\" href=\"https://crm.test.local/api/public/m/c/").And.Contain("<a href='https://crm.test.local/api/public/m/c/")
+            .And.Contain("href=\"mailto:sales@hronline.vn\"").And.Contain("https://crm.test.local/api/public/unsubscribe?token=")
+            .And.NotContain("https://hronline.vn/");
+        OpenUrl.Matches(mail.HtmlBody).Should().HaveCount(1);
+        mail.HtmlBody.Should().MatchRegex(@"<img src=""https://crm\.test\.local/api/public/m/o/[^""]+""[^>]*></body></html>$");
+        // stored body (delivery log) is the tracked one as well
+        (await c.ExecuteScalarAsync<string>("SELECT Body FROM mkt.MessageDeliveryLogs WHERE EntityType='CAMPAIGN' AND EntityId=@id AND Recipient=@r",
+            new { id, r = recipients[0].Recipient })).Should().Be(mail.HtmlBody);
+
+        // static link + one personalised link per recipient, all stored with the campaign
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM mkt.CampaignLinks WHERE CampaignId=@id AND IsAuto=1", new { id })).Should().Be(3);
+
+        var anon = _f.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var pricing = await anon.GetAsync($"/api/public/m/c/{clicks[0]}");
+        pricing.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        pricing.Headers.Location!.ToString().Should()
+            .Be($"https://hronline.vn/bang-gia?goi=pro&ky=nam&utm_source=xflow-crm&utm_medium=email&utm_campaign={code}#chi-tiet");
+        var demo = await anon.GetAsync($"/api/public/m/c/{clicks[1]}?url=https://evil.example");
+        demo.StatusCode.Should().Be(HttpStatusCode.Redirect);
+        demo.Headers.Location!.ToString().Should()
+            .Be($"https://hronline.vn/demo?email={recipients[0].Recipient}&utm_source=xflow-crm&utm_medium=email&utm_campaign={code}");
+
+        // an unknown URL (a link id that is not stored for this campaign) is refused, even with a validly signed token
+        var key = _f.Services.GetRequiredService<CampaignTrackingKey>().Key;
+        var maxLinkId = await c.ExecuteScalarAsync<long>("SELECT MAX(Id) FROM mkt.CampaignLinks");
+        (await anon.GetAsync($"/api/public/m/c/{TrackingToken.ForClick(key, recipients[0].Id, maxLinkId + 1000)}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var foreignLink = await c.ExecuteScalarAsync<long>("SELECT TOP 1 Id FROM mkt.CampaignLinks WHERE CampaignId<>@id ORDER BY Id DESC", new { id });
+        (await anon.GetAsync($"/api/public/m/c/{TrackingToken.ForClick(key, recipients[0].Id, foreignLink)}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var rec = await c.QuerySingleAsync<(int ClickCount, int OpenCount)>("SELECT ClickCount, OpenCount FROM mkt.CampaignRecipients WHERE Id=@Id", new { recipients[0].Id });
+        rec.ClickCount.Should().Be(2);
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM wf.DomainEvents WHERE EventType='campaign.link_clicked' AND EntityId=@id", new { id })).Should().Be(2);
+        (await c.ExecuteScalarAsync<string>("SELECT TOP 1 Subject FROM crm.Activities WHERE EntityType='LEAD' AND EntityId=@lead AND ActivityType='SYSTEM'",
+            new { lead = leads[0] })).Should().Contain("https://hronline.vn/bang-gia");
+
+        var stats = await (await manager.GetAsync($"/api/v1/marketing/campaigns/{id}/stats")).ReadJsonAsync(HttpStatusCode.OK);
+        stats.GetProperty("uniqueClicks").GetInt32().Should().Be(1);
+        stats.GetProperty("links").EnumerateArray().Should().OnlyContain(l => l.GetProperty("isAuto").GetBoolean());
+        var after = await (await manager.GetAsync($"/api/v1/marketing/campaigns/{id}")).ReadJsonAsync(HttpStatusCode.OK);
+        after.GetProperty("links").GetArrayLength().Should().Be(0);
+        after.GetProperty("autoLinks").GetArrayLength().Should().Be(3);
+    }
+
+    [Fact]
+    public async Task Without_auto_tracking_plain_links_stay_untouched_and_are_reported()
+    {
+        var (_, manager) = await _f.LoginAsAsync("MARKETING_MANAGER");
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var (id, _) = await AutoTrackedCampaignAsync(manager, admin, 1, autoTracking: false);
+        var detail = await (await manager.GetAsync($"/api/v1/marketing/campaigns/{id}")).ReadJsonAsync(HttpStatusCode.OK);
+        detail.GetProperty("autoTracking").GetBoolean().Should().BeFalse();
+        detail.GetProperty("trackingWarnings").EnumerateArray().Select(x => x.GetString()).Should()
+            .Contain(x => x!.Contains("openPixelUrl")).And.Contain(x => x!.Contains("automatic tracking is off"));
+
+        await BuildAudienceAsync(manager, id);
+        await ScheduleAsync(manager, id);
+        await _f.RunSenderAsync(DateTime.UtcNow);
+        var recipient = (await RecipientsAsync(id)).Single();
+        var mail = _f.Email.Sent.Single(m => m.To == recipient.Recipient);
+        mail.HtmlBody.Should().Contain("href=\"https://hronline.vn/bang-gia?goi=pro&amp;ky=nam#chi-tiet\"");
+        ClickUrl.IsMatch(mail.HtmlBody).Should().BeFalse();
+        OpenUrl.IsMatch(mail.HtmlBody).Should().BeFalse();
+        await using var c = await _f.OpenAsync();
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM mkt.CampaignLinks WHERE CampaignId=@id", new { id })).Should().Be(0);
+    }
+
     [Fact]
     public async Task Stats_report_delivery_engagement_unsubscribes_attribution_and_cost()
     {

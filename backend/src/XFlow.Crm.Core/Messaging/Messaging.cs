@@ -158,8 +158,17 @@ public interface ISmsProvider
     Task<int?> GetDailyLimitAsync(CancellationToken ct = default);
 }
 
-/// <summary>Options beyond <see cref="IMessageService"/>: test-run mode renders and logs without sending.</summary>
-public sealed record SendOptions(bool DryRun = false);
+/// <summary>
+/// Post-render hook for EMAIL bodies: receives the rendered HTML (before the automatic unsubscribe footer is appended) and the
+/// recipient's unsubscribe URL, returns the HTML that is logged and sent. Used by campaigns for automatic click/open tracking.
+/// </summary>
+public interface IEmailBodyTransformer
+{
+    Task<string> TransformAsync(string htmlBody, string? unsubscribeUrl, CancellationToken ct);
+}
+
+/// <summary>Options beyond <see cref="IMessageService"/>: test-run mode renders and logs without sending; optional EMAIL body transformer.</summary>
+public sealed record SendOptions(bool DryRun = false, IEmailBodyTransformer? EmailBodyTransformer = null);
 
 public interface IMessageDispatcher : IMessageService
 {
