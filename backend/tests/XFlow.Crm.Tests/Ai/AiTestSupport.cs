@@ -6,6 +6,10 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using XFlow.Crm.Core.Ai;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Core.Messaging;
+using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Tests.Automation;
 using XFlow.Crm.Tests.Crm;
 
 namespace XFlow.Crm.Tests.Ai;
@@ -68,6 +72,7 @@ public sealed class ScriptedAiChatClient : IAiChatClient
 public class AiFactory : CrmFactory
 {
     public ScriptedAiChatClient Ai { get; } = new();
+    public StubEmailProvider Email { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -76,6 +81,15 @@ public class AiFactory : CrmFactory
         {
             s.RemoveAll<IAiChatClient>();
             s.AddSingleton<IAiChatClient>(Ai);
+            s.RemoveAll<IEmailProvider>();
+            s.AddSingleton<IEmailProvider>(Email);
         });
+    }
+
+    /// <summary>Runs the outbox dispatcher once, as the background worker would.</summary>
+    public async Task<int> DispatchAsync()
+    {
+        await using var scope = ActorScope.Create(Services, ActorScope.Automation);
+        return await scope.ServiceProvider.GetRequiredService<IEventDispatcher>().DispatchPendingAsync();
     }
 }

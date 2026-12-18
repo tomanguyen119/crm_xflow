@@ -139,7 +139,7 @@ ORDER BY DaysInactive DESC, o.EstimatedValue DESC", p, cancellationToken: ct))).
     }
 
     private sealed record StaleRow(long Id, string Code, string Name, long CustomerId, string CustomerName, string Stage, decimal EstimatedValue, string Currency,
-        int Probability, DateTime? ExpectedCloseDate, long? OwnerUserId, string? OwnerName, DateTime LastTouchedAt, int DaysInactive);
+        byte Probability, DateTime? ExpectedCloseDate, long? OwnerUserId, string? OwnerName, DateTime LastTouchedAt, int DaysInactive);
 }
 
 /// <summary>get_opportunity → OpportunityService.GetAsync (stage history) + linked quotations.</summary>

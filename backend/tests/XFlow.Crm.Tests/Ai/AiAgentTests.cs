@@ -3,6 +3,10 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Dapper;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Infrastructure.Delivery;
 using XFlow.Crm.Core.Ai;
 using XFlow.Crm.Tests.Crm;
 using static XFlow.Crm.Tests.Ai.ScriptedAiChatClient;
@@ -261,6 +265,85 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         turn.GetProperty("proposedActions").EnumerateArray().Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Message_proposal_is_never_sent_automatically_and_is_sent_once_after_confirmation()
+    {
+        var (_, s) = await _f.LoginAsAsync("SALES_STAFF");
+        var email = $"khach.{U()}@congty.vn";
+        var created = await s.PostJson("/api/v1/leads", new { fullName = "Lê Thu " + U(), email, phone = Phone(), companyName = "Cty Thu " + U(), productLine = "HRONLINE" }, 201);
+        var leadId = created.Id("leadId");
+
+        _f.Ai.Enqueue(ToolUse(("propose_send_message", new
+        {
+            channel = "EMAIL", templateCode = "LEAD_RECEIVED", language = "vi", recipientEntityType = "LEAD", recipientEntityId = leadId,
+            variables = new Dictionary<string, string> { ["productName"] = "HrOnline", ["requestTypeLabel"] = "tư vấn" }, reason = "Xác nhận đăng ký"
+        })));
+        IReadOnlyList<JsonElement>? seen = null;
+        _f.Ai.Enqueue(req => { seen = ToolResults(req); return Answer("Đã soạn email, chờ bạn xác nhận."); });
+        var conv = await StartAsync(s, AgentTypes.Sales);
+        var turn = await SendAsync(s, conv, "Soạn email xác nhận cho lead");
+
+        IsError(seen![0]).Should().BeFalse(ResultText(seen[0]));
+        var preview = JsonDocument.Parse(ResultText(seen[0])).RootElement.GetProperty("preview");
+        preview.Str("recipient").Should().Be(email);
+        preview.Str("subject").Should().Contain("HrOnline");
+        var action = turn.GetProperty("proposedActions")[0];
+        action.Str("actionType").Should().Be("SEND_MESSAGE");
+
+        await _f.DispatchAsync();
+        _f.Email.Sent.Should().NotContain(e => e.To == email, "a proposal never sends anything");
+
+        var confirmed = await s.PostJson($"/api/v1/ai/actions/{action.Id("id")}/confirm", new { });
+        confirmed.Str("status").Should().Be("CONFIRMED");      // sent asynchronously through the outbox
+        _f.Email.Sent.Should().NotContain(e => e.To == email);
+
+        await _f.DispatchAsync();
+        _f.Email.Sent.Count(e => e.To == email).Should().Be(1);
+        var executed = await s.GetJson($"/api/v1/ai/actions/{action.Id("id")}");
+        executed.Str("status").Should().Be("EXECUTED");
+        await _f.DispatchAsync();
+        _f.Email.Sent.Count(e => e.To == email).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Provider_not_configured_is_reported_as_a_business_error()
+    {
+        var (_, s) = await _f.LoginAsAsync("SALES_STAFF");
+        _f.Ai.Enqueue(_ => throw new XFlow.Crm.Core.Automation.AiNotConfiguredException("AI is not configured."));
+        var conv = await StartAsync(s, AgentTypes.Sales);
+        var body = await (await s.PostAsJsonAsync($"/api/v1/ai/conversations/{conv}/messages", new { message = "xin chào" })).Json(422);
+        body.Str("code").Should().Be("ai_not_configured");
+        var detail = await s.GetJson($"/api/v1/ai/conversations/{conv}");
+        detail.GetProperty("messages").EnumerateArray().Should().Contain(m => m.Str("kind") == "ANSWER" && m.GetProperty("outcome").GetString() == "ERROR");
+    }
+
+    // ------------------------------------------------------------------ daily digest
+
+    [Fact]
+    public async Task Management_digest_is_built_from_real_kpis_stored_and_notified_once_per_day()
+    {
+        var (execId, exec) = await _f.LoginAsAsync("EXECUTIVE");
+        var (_, sales) = await _f.LoginAsAsync("SALES_STAFF");
+        await CreateLeadAsync(sales, "Digest " + U());
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+
+        (await sales.PostAsJsonAsync("/api/v1/ai/insights/digest/run", new { })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var run = await admin.PostJson("/api/v1/ai/insights/digest/run", new { });
+        run.GetProperty("created").GetInt32().Should().BeGreaterThan(0);
+        (await admin.PostJson("/api/v1/ai/insights/digest/run", new { })).GetProperty("created").GetInt32().Should().Be(0);
+
+        var insights = (await exec.GetJson("/api/v1/ai/insights")).GetProperty("items").EnumerateArray().ToList();
+        insights.Should().ContainSingle();
+        await using var c = await _f.OpenAsync();
+        var leadsThisMonth = await c.ExecuteScalarAsync<int>(
+            "SELECT COUNT(*) FROM crm.Leads WHERE IsDeleted=0 AND CreatedAt >= DATEFROMPARTS(YEAR(SYSUTCDATETIME()), MONTH(SYSUTCDATETIME()), 1)");
+        insights[0].Str("body").Should().Contain(leadsThisMonth.ToString());
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.Notifications WHERE UserId=@execId AND Type='AI_DAILY_DIGEST'", new { execId })).Should().Be(1);
+        // a sales staff without the management agent gets no digest
+        (await sales.GetJson("/api/v1/ai/insights")).GetProperty("items").EnumerateArray().Should().BeEmpty();
+        _f.Ai.Requests.Should().BeEmpty("the digest is computed from KPIs, not generated by the model");
+    }
+
     // ------------------------------------------------------------------ limits and stop reasons
 
     [Fact]
@@ -356,5 +439,105 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         var body = await (await s.PostAsJsonAsync($"/api/v1/ai/conversations/{conv}/messages", new { message = "x" })).Json(422);
         body.Str("code").Should().Be("ai_conversation_archived");
         _f.Ai.Requests.Should().BeEmpty();
+    }
+    // ------------------------------------------------------------------ every read tool runs against the real schema
+
+    [Theory]
+    [InlineData("SALES")]
+    [InlineData("MARKETING")]
+    [InlineData("PROJECT")]
+    [InlineData("SUPPORT")]
+    [InlineData("MANAGEMENT")]
+    public async Task Every_read_tool_of_an_agent_executes_without_internal_errors(string agentType)
+    {
+        var (adminId, admin) = await _f.LoginAsAsync("ADMIN");
+        var w = await SeedWorldAsync(admin, adminId);
+        var lead = w.Lead;
+        var args = new Dictionary<string, object>
+        {
+            ["get_lead"] = new { leadId = lead.Id("id") },
+            ["next_action_context"] = new { entityType = "OPPORTUNITY", entityId = w.OpportunityId },
+            ["get_opportunity"] = new { opportunityId = w.OpportunityId },
+            ["get_customer"] = new { customerId = w.CustomerId },
+            ["project_health"] = new { projectId = w.ProjectId },
+            ["delayed_tasks"] = new { projectId = w.ProjectId },
+            ["critical_path"] = new { projectId = w.ProjectId },
+            ["get_ticket"] = new { ticketId = w.OpenTicketId },
+            ["suggest_staff"] = new { skillCode = "DOTNET" },
+            ["similar_resolved_tickets"] = new { text = "không đăng nhập được sau khi đổi mật khẩu" },
+            ["search_kb"] = new { query = "chấm công" },
+            ["run_report"] = new { name = "pipeline" },
+            ["find_stale_opportunities"] = new { inactiveDays = 1 },
+        };
+        var agent = (await admin.GetJson("/api/v1/ai/agents")).EnumerateArray().Single(a => a.Str("agentType") == agentType);
+        var tools = agent.GetProperty("tools").EnumerateArray().Select(t => t.GetString()!).Where(t => !t.StartsWith("propose_")).ToList();
+        tools.Should().NotBeEmpty();
+
+        _f.Ai.Enqueue(ToolUse(tools.Select(t => (t, args.GetValueOrDefault(t) ?? new { })).ToArray()));
+        IReadOnlyList<JsonElement>? seen = null;
+        _f.Ai.Enqueue(req => { seen = ToolResults(req); return Answer("ok"); });
+        var conv = await StartAsync(admin, agentType);
+        await SendAsync(admin, conv, "smoke");
+
+        seen!.Should().HaveCount(tools.Count);
+        var requested = _f.Ai.Requests[0];
+        requested.Tools.Should().OnlyContain(t => t.InputSchema.GetProperty("type").GetString() == "object");
+        for (var i = 0; i < tools.Count; i++)
+        {
+            var text = ResultText(seen[i]);
+            IsError(seen[i]).Should().BeFalse($"{tools[i]} returned {text}");
+            JsonDocument.Parse(text).RootElement.ValueKind.Should().Be(JsonValueKind.Object, tools[i]);
+        }
+        string Result(string tool) => ResultText(seen[tools.IndexOf(tool)]);
+        if (tools.Contains("get_lead")) Result("get_lead").Should().Contain(lead.Str("code"));
+        if (tools.Contains("find_stale_opportunities")) Result("find_stale_opportunities").Should().Contain(w.OpportunityCode);
+        if (tools.Contains("get_customer")) Result("get_customer").Should().Contain(w.CustomerName);
+        if (tools.Contains("project_health")) Result("project_health").Should().Contain($"\"id\":{w.ProjectId}");
+        if (tools.Contains("get_ticket")) Result("get_ticket").Should().Contain("Không tính được lương");
+        if (tools.Contains("similar_resolved_tickets")) Result("similar_resolved_tickets").Should().Contain(w.ResolvedTicketId.ToString());
+    }
+
+    private sealed record World(JsonElement Lead, long CustomerId, string CustomerName, long OpportunityId, string OpportunityCode, long ProjectId,
+        long OpenTicketId, long ResolvedTicketId);
+
+    /// <summary>Real records through the module APIs/handlers: customer, stale opportunity, deployment project, open and resolved tickets.</summary>
+    private async Task<World> SeedWorldAsync(HttpClient admin, long adminId)
+    {
+        var lead = await CreateLeadAsync(admin, "Smoke " + U());
+        var customerName = "Công ty CP Thép " + U();
+        var customer = await admin.PostJson("/api/v1/customers", new { name = customerName }, 201);
+        var customerId = customer.Id("id");
+        var opp = await admin.PostJson("/api/v1/opportunities", new { name = "HrOnline 500 NV", customerId, estimatedValue = 150_000_000 }, 201);
+        await using var c = await _f.OpenAsync();
+        await c.ExecuteAsync("UPDATE crm.Opportunities SET CreatedAt=DATEADD(DAY,-40,CreatedAt), UpdatedAt=DATEADD(DAY,-40,SYSUTCDATETIME()), LastActivityAt=NULL WHERE Id=@id",
+            new { id = opp.Id("id") });
+
+        var contractId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, SignedAt, OwnerUserId, TotalAmount, StartDate)
+OUTPUT INSERTED.Id VALUES (@customerId, N'Triển khai HrOnline', 'SIGNED', SYSUTCDATETIME(), @adminId, 100000000, CAST(SYSUTCDATETIME() AS DATE))", new { customerId, adminId });
+        await c.ExecuteAsync(@"INSERT INTO sales.ContractItems (ContractId, LineNumber, ProductId, ItemType, Description, Quantity, Unit, UnitPrice, DiscountPercent, VatPercent,
+  LineSubTotal, LineDiscount, LineVat, LineTotal)
+SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000, 0, 0, 100000000, 0, 0, 100000000 FROM crm.Products WHERE Code='HRONLINE'", new { contractId });
+        await using (var scope = ActorScope.Create(_f.Services, ActorScope.Automation))
+        {
+            var handler = scope.ServiceProvider.GetServices<IDomainEventHandler>().OfType<DeploymentReadyHandler>().Single();
+            await handler.HandleAsync(new DomainEventEnvelope(1, "contract.deployment_ready", "CONTRACT", contractId, null, null, null, $"test:{contractId}", 0, DateTime.UtcNow), default);
+        }
+        var projectId = await c.ExecuteScalarAsync<long>("SELECT Id FROM prj.Projects WHERE ContractId=@contractId AND IsDeleted=0", new { contractId });
+        projectId.Should().BePositive();
+
+        var portalId = await _f.CreateUserAsync($"portal-{U()}@khachhang.vn", roles: new[] { "CUSTOMER_USER" }, userType: "CUSTOMER", customerId: customerId);
+        var portal = await _f.ClientForAsync(portalId);
+        var resolved = await portal.PostJson("/api/v1/portal/tickets", new
+        {
+            ticketType = "BUG", title = "Không đăng nhập được sau khi đổi mật khẩu", description = "Đổi mật khẩu xong thì không đăng nhập được vào HrOnline.", impact = "HIGH"
+        }, 201);
+        var resolvedId = resolved.GetProperty("ticket").Id("id");
+        await admin.PostJson($"/api/v1/tickets/{resolvedId}/status", new { status = "IN_PROGRESS" });
+        await admin.PostJson($"/api/v1/tickets/{resolvedId}/status", new { status = "RESOLVED", note = "Xóa cache phiên đăng nhập" });
+        var open = await portal.PostJson("/api/v1/portal/tickets", new
+        {
+            ticketType = "BUG", title = "Không tính được lương tháng 11", description = "Bấm Tính lương báo lỗi timeout.", impact = "HIGH"
+        }, 201);
+        return new World(lead, customerId, customerName, opp.Id("id"), opp.Str("code"), projectId, open.GetProperty("ticket").Id("id"), resolvedId);
     }
 }
