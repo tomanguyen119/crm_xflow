@@ -545,6 +545,80 @@ public class MarketingApiTests : IClassFixture<MarketingApiFactory>
     }
 
     [Fact]
+    public async Task Click_workflows_are_limited_per_lead_not_per_campaign()
+    {
+        var (_, manager) = await _f.LoginAsAsync("MARKETING_MANAGER");
+        var (_, admin) = await _f.LoginAsAsync("ADMIN");
+        var wf = await admin.PostAsJsonAsync("/api/v1/workflows", new
+        {
+            code = "CLICKCAP_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), name = "Ưu tiên lead khi nhấp", triggerEvent = "campaign.link_clicked",
+            maxRunsPerEntityPerDay = 5,
+            definition = JsonDocument.Parse("""
+              {"start":"u1","nodes":[{"id":"u1","type":"update_field","config":{"field":"lead.priority","value":"HIGH"},"next":"end"},{"id":"end","type":"end"}]}
+              """).RootElement
+        });
+        var wfId = (await wf.ReadJsonAsync(HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        (await admin.PostAsync($"/api/v1/workflows/{wfId}/activate", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // ten leads, an e-mail with six distinct links (auto-tracked)
+        var tag = Mk.UniqueTag();
+        await using var c = await _f.OpenAsync();
+        var leads = new List<long>();
+        for (var i = 0; i < 10; i++)
+        {
+            var leadId = await Mk.LeadAsync(c, Mk.Email("cap" + i), fullName: $"Khách {i}");
+            await Mk.TagAsync(c, "LEAD", leadId, tag);
+            leads.Add(leadId);
+        }
+        var body = "<p>Chào {{fullName}}</p>" + string.Concat(Enumerable.Range(1, 6).Select(n => $"<a href=\"https://hronline.vn/tinh-nang-{n}\">Tính năng {n}</a> "));
+        var t = await (await admin.PostAsJsonAsync("/api/v1/message-templates", new
+        {
+            code = "CAP_" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(), channel = "EMAIL", purpose = "MARKETING", language = "vi",
+            name = "Giới thiệu tính năng", subject = "Tính năng mới", body
+        })).ReadJsonAsync(HttpStatusCode.Created);
+        var segId = await Mk.SegmentAsync(manager, Mk.TagSegment(tag));
+        var id = (await (await manager.PostAsJsonAsync("/api/v1/marketing/campaigns", new
+        {
+            name = "Tính năng " + Guid.NewGuid().ToString("N")[..6], channel = "EMAIL", templateId = t.GetProperty("id").GetInt64(), segmentId = segId, throttlePerMinute = 100
+        })).ReadJsonAsync(HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        await BuildAudienceAsync(manager, id);
+        (await manager.PostAsJsonAsync($"/api/v1/marketing/campaigns/{id}/approve", new { note = "OK" })).StatusCode.Should().Be(HttpStatusCode.OK);
+        await ScheduleAsync(manager, id);
+        await _f.RunSenderAsync(DateTime.UtcNow);
+        var recipients = await RecipientsAsync(id);
+        recipients.Should().HaveCount(10).And.OnlyContain(r => r.Status == "SENT");
+
+        var anon = _f.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        // every lead clicks the first link once
+        foreach (var r in recipients)
+        {
+            var first = ClickUrl.Match(_f.Email.Sent.Single(m => m.To == r.Recipient).HtmlBody).Groups[1].Value;
+            (await anon.GetAsync($"/api/public/m/c/{first}")).StatusCode.Should().Be(HttpStatusCode.Redirect);
+        }
+        await _f.DispatchAsync();
+        var runs = (await c.QueryAsync<(string Status, string RateLimitKey)>(
+            "SELECT Status, RateLimitKey FROM wf.WorkflowExecutions WHERE WorkflowId=@wfId", new { wfId })).ToList();
+        runs.Should().HaveCount(10).And.OnlyContain(x => x.Status == "COMPLETED", "ten different leads are ten different rate-limit keys");
+        runs.Select(x => x.RateLimitKey).Should().BeEquivalentTo(leads.Select(l => $"LEAD:{l}"));
+
+        // the same lead clicking five more links: six runs for one lead in a day, the sixth hits the cap of 5
+        var lead0Clicks = ClickUrl.Matches(_f.Email.Sent.Single(m => m.To == recipients[0].Recipient).HtmlBody).Select(m => m.Groups[1].Value).ToList();
+        lead0Clicks.Should().HaveCount(6);
+        foreach (var token in lead0Clicks.Skip(1))
+            (await anon.GetAsync($"/api/public/m/c/{token}")).StatusCode.Should().Be(HttpStatusCode.Redirect);
+        await _f.DispatchAsync();
+        var lead0 = (await c.QueryAsync<(string Status, string? Error)>(
+            "SELECT Status, Error FROM wf.WorkflowExecutions WHERE WorkflowId=@wfId AND RateLimitKey=@key ORDER BY Id",
+            new { wfId, key = $"LEAD:{recipients[0].LeadId}" })).ToList();
+        lead0.Should().HaveCount(6);
+        lead0.Take(5).Should().OnlyContain(x => x.Status == "COMPLETED");
+        lead0[5].Status.Should().Be("CANCELLED");
+        lead0[5].Error.Should().Contain("MaxRunsPerEntityPerDay (5)").And.Contain($"LEAD:{recipients[0].LeadId}");
+        (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM wf.WorkflowExecutions WHERE WorkflowId=@wfId AND Status='COMPLETED'", new { wfId })).Should().Be(14);
+        await admin.PostAsync($"/api/v1/workflows/{wfId}/pause", null);
+    }
+
+    [Fact]
     public async Task Stats_report_delivery_engagement_unsubscribes_attribution_and_cost()
     {
         var (_, manager) = await _f.LoginAsAsync("MARKETING_MANAGER");

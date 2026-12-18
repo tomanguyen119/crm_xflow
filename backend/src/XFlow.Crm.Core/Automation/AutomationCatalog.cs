@@ -267,3 +267,45 @@ public static class ReminderBuckets
         return days < staleDays ? null : days / staleDays;
     }
 }
+
+/// <summary>
+/// Key that <c>MaxRunsPerEntityPerDay</c> is counted by (wf.WorkflowExecutions.RateLimitKey). Normally the event's entity
+/// ("LEAD:12"). Campaign events (entity CAMPAIGN) concern one recipient each, so the limit is per person instead of per campaign:
+/// payload <c>leadId</c>, else <c>contactId</c>, else <c>recipientId</c>; only when the payload has none of them the campaign is used.
+/// </summary>
+public static class WorkflowRunLimitKey
+{
+    public static string For(string entityType, long entityId, string? payloadJson)
+    {
+        if (entityType == EntityTypes.Campaign && !string.IsNullOrWhiteSpace(payloadJson))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(payloadJson);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (Id(doc.RootElement, "leadId") is { } lead) return $"{EntityTypes.Lead}:{lead}";
+                    if (Id(doc.RootElement, "contactId") is { } contact) return $"{EntityTypes.Contact}:{contact}";
+                    if (Id(doc.RootElement, "recipientId") is { } recipient) return $"CAMPAIGN_RECIPIENT:{recipient}";
+                }
+            }
+            catch (JsonException) { /* malformed payload: fall back to the campaign entity */ }
+        }
+        return $"{entityType}:{entityId}";
+    }
+
+    private static long? Id(JsonElement root, string name)
+    {
+        foreach (var p in root.EnumerateObject())
+        {
+            if (!p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            return p.Value.ValueKind switch
+            {
+                JsonValueKind.Number when p.Value.TryGetInt64(out var n) && n > 0 => n,
+                JsonValueKind.String when long.TryParse(p.Value.GetString(), out var s) && s > 0 => s,
+                _ => null
+            };
+        }
+        return null;
+    }
+}
