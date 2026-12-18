@@ -2,6 +2,7 @@ using System.Data;
 using Dapper;
 using Microsoft.Extensions.Logging;
 using XFlow.Crm.Core.Crm;
+using XFlow.Crm.Core.Leads;
 
 namespace XFlow.Crm.Infrastructure.Crm;
 
@@ -12,12 +13,48 @@ public interface ILeadAssignmentService
     /// → default owner → unassigned (null). Must be called inside the caller's transaction; takes an exclusive applock.
     /// </summary>
     Task<long?> ChooseOwnerAsync(IDbConnection conn, IDbTransaction tx, string? productLine, long? explicitOwnerUserId, long? defaultOwnerUserId, CancellationToken ct = default);
+
+    /// <summary>
+    /// Like <see cref="ChooseOwnerAsync"/> but first applies the configured assignment rules (crm.LeadAssignmentRules: product line /
+    /// province / source → round robin or least loaded among the rule's active members) and explains the decision for the enrichment log.
+    /// </summary>
+    Task<AssignmentDecision> ChooseAsync(IDbConnection conn, IDbTransaction tx, AssignmentRequest request, CancellationToken ct = default);
 }
+
+public sealed record AssignmentRequest(string? ProductLine, string? Province, string SourceChannel, string? SourceWebsite, long? ExplicitOwnerUserId, long? DefaultOwnerUserId);
+
+/// <summary>Method: EXPLICIT, RULE, ROUND_ROBIN (skill-based default policy), DEFAULT_OWNER or NONE.</summary>
+public sealed record AssignmentDecision(long? OwnerUserId, long? RuleId, string Method, string Detail);
 
 public sealed class LeadAssignmentService : ILeadAssignmentService
 {
     private readonly ILogger<LeadAssignmentService> _log;
     public LeadAssignmentService(ILogger<LeadAssignmentService> log) => _log = log;
+
+    public async Task<AssignmentDecision> ChooseAsync(IDbConnection conn, IDbTransaction tx, AssignmentRequest r, CancellationToken ct = default)
+    {
+        if (r.ExplicitOwnerUserId is not null)
+        {
+            await TaskService.EnsureActiveUserAsync(conn, tx, r.ExplicitOwnerUserId.Value, ct);
+            return new AssignmentDecision(r.ExplicitOwnerUserId, null, "EXPLICIT", "Owner given by the caller.");
+        }
+        await CrmSql.AcquireAppLockAsync(conn, tx, "crm:lead-assignment", ct: ct);
+        var byRule = await LeadAssignmentRuleService.ChooseByRulesAsync(conn, tx, new AssignmentFacts(r.ProductLine, r.Province, r.SourceChannel, r.SourceWebsite), ct);
+        if (byRule is not null)
+        {
+            _log.LogInformation("Assignment rule {RuleId} assigned the lead to user {UserId}", byRule.RuleId, byRule.OwnerUserId);
+            return byRule;
+        }
+        var owner = await ChooseOwnerAsync(conn, tx, r.ProductLine, null, null, ct);
+        if (owner is not null) return new AssignmentDecision(owner, null, "ROUND_ROBIN", "No assignment rule matched: default round robin by product skill / sales staff load.");
+        if (r.DefaultOwnerUserId is not null)
+        {
+            var active = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                "SELECT COUNT(*) FROM sec.Users WHERE Id=@id AND IsActive=1 AND IsDeleted=0", new { id = r.DefaultOwnerUserId }, tx, cancellationToken: ct));
+            if (active > 0) return new AssignmentDecision(r.DefaultOwnerUserId, null, "DEFAULT_OWNER", "Default owner of the source application.");
+        }
+        return new AssignmentDecision(null, null, "NONE", "No active sales user available: lead left unassigned.");
+    }
 
     public async Task<long?> ChooseOwnerAsync(IDbConnection conn, IDbTransaction tx, string? productLine, long? explicitOwnerUserId, long? defaultOwnerUserId, CancellationToken ct = default)
     {

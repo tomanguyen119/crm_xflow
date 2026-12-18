@@ -151,9 +151,10 @@ WHERE IsDeleted = 0
         }, scoring);
 
         // ---- assignment ------------------------------------------------------------------------------
-        long? ownerId = isDuplicate
-            ? original!.OwnerUserId
-            : await _assignment.ChooseOwnerAsync(conn, tx, productLine, cmd.OwnerUserId, cmd.DefaultOwnerUserId, ct);
+        var assignment = isDuplicate
+            ? new AssignmentDecision(original!.OwnerUserId, null, "DUPLICATE", $"Kept the owner of the original lead {original.Code}.")
+            : await _assignment.ChooseAsync(conn, tx, new AssignmentRequest(productLine, n.Province, n.SourceChannel, n.SourceWebsite, cmd.OwnerUserId, cmd.DefaultOwnerUserId), ct);
+        long? ownerId = assignment.OwnerUserId;
 
         // ---- insert ------------------------------------------------------------------------------------
         var inserted = await conn.QuerySingleAsync<(long Id, string Code)>(new CommandDefinition(@"
@@ -218,6 +219,8 @@ UPDATE crm.Leads SET LastActivityAt = @now WHERE Id = @originalId;",
                 $"Nguồn: {websiteLabel}. Điểm {score.Score} ({score.Grade}), ưu tiên {score.Priority}.",
                 $"/leads/{(isDuplicate ? original!.Id : inserted.Id)}", "LEAD", isDuplicate ? original!.Id : inserted.Id, ct);
         }
+
+        await LeadEnrichmentLog.RecordIntakeAsync(conn, tx, inserted.Id, cmd, n, original?.Id, customerId, contactId, assignment, _user.UserId, ct);
 
         await _audit.WriteAsync(conn, tx, "lead.created", "LEAD", inserted.Id, null, new
         {

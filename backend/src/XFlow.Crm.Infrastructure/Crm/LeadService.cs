@@ -78,6 +78,11 @@ public sealed class LeadDto : LeadListItemDto
     public DateTime? ConvertedAt { get; set; }
     public string? UnqualifiedReason { get; set; }
     public string? ExternalRef { get; set; }
+    // intake enrichment (migration 1020)
+    public string? CompanyDomain { get; set; }
+    public long? AssignmentRuleId { get; set; }
+    public long? MergedIntoLeadId { get; set; }
+    public DateTime? MergedAt { get; set; }
     public IReadOnlyList<string> AllowedNextStatuses { get; set; } = Array.Empty<string>();
     public byte[]? RowVersion { get; set; }
 }
@@ -228,14 +233,16 @@ UPDATE crm.Leads SET FullName=@FullName, Phone=@Phone, NormalizedPhone=@Normaliz
   CompanySize=@CompanySize, EmployeeCount=@EmployeeCount, Address=@Address, Province=@Province, Website=@Website, ProductLine=@productLine,
   ProductId=@productId, Needs=@Needs, Message=@Message, Budget=@Budget, HasDecisionMaker=@HasDecisionMaker, MarketingConsent=@MarketingConsent,
   ConsentAt = CASE WHEN @MarketingConsent = 1 AND MarketingConsent = 0 THEN @now WHEN @MarketingConsent = 0 THEN NULL ELSE ConsentAt END,
-  Score=@Score, Grade=@Grade, Qualification=@Qualification, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority, UpdatedAt=@now, UpdatedBy=@me
+  Score=@Score, Grade=@Grade, Qualification=@Qualification, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority, UpdatedAt=@now, UpdatedBy=@me,
+  CompanyDomain=@companyDomain
 WHERE Id=@id AND RowVersion=@rv AND IsDeleted=0",
             new
             {
                 id, rv, n.FullName, n.Phone, n.NormalizedPhone, Email = n.NormalizedEmail, n.NormalizedEmail, n.JobTitle, n.CompanyName, n.NormalizedCompanyName,
                 n.TaxCode, n.Industry, n.CompanySize, n.EmployeeCount, n.Address, n.Province, n.Website, productLine, productId,
                 Needs = CrmSql.Trim(input.Needs, 2000), Message = CrmSql.Trim(input.Message, 4000), input.Budget, input.HasDecisionMaker, input.MarketingConsent,
-                score.Score, score.Grade, score.Qualification, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId
+                score.Score, score.Grade, score.Qualification, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId,
+                companyDomain = LeadEnrichment.CompanyDomain(n.EmailDomain, n.WebsiteDomain)
             }, tx, cancellationToken: ct));
         if (rows == 0) throw new ConflictException("The lead was modified by someone else. Reload and try again.");
         await _audit.WriteAsync(conn, tx, "lead.updated", "LEAD", id, Strip(old), new { input = input with { RowVersion = null }, score.Score, score.Grade, score.Qualification }, ct);
