@@ -4,6 +4,8 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using XFlow.Crm.Core.Discovery;
 using XFlow.Crm.Core.Leads;
+using XFlow.Crm.Core.Security;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Discovery.Connectors;
 
@@ -18,47 +20,16 @@ public sealed class DnsNetworkGuard : IDiscoveryNetworkGuard
 {
     public async Task EnsurePublicHostAsync(string host, CancellationToken ct)
     {
-        if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase)
-            || host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
-            throw new DiscoverySourceException(DiscoverySourceCodes.WebsiteAnalyzer, $"Host '{host}' is not a public host.");
-        var addresses = IPAddress.TryParse(host, out var literal) ? new[] { literal } : await Dns.GetHostAddressesAsync(host, ct);
-        if (addresses.Length == 0 || addresses.Any(a => !IsPublic(a)))
+        if (await PublicNetworkGuard.ResolvePublicAsync(host, ct) is null)
             throw new DiscoverySourceException(DiscoverySourceCodes.WebsiteAnalyzer, $"Host '{host}' does not resolve to a public address.");
     }
 
-    public static bool IsPublic(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any) || ip.Equals(IPAddress.Broadcast)) return false;
-        if (ip.AddressFamily == AddressFamily.InterNetwork)
-        {
-            var b = ip.GetAddressBytes();
-            return !(b[0] == 10 || b[0] == 127 || b[0] == 0 || (b[0] == 169 && b[1] == 254) || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
-                     || (b[0] == 192 && b[1] == 168) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || b[0] >= 224);
-        }
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || (ip.GetAddressBytes()[0] & 0xFE) == 0xFC);
-        return false;
-    }
+    /// <summary>Shared SSRF address policy (<see cref="NetworkAddressPolicy"/>).</summary>
+    public static bool IsPublic(IPAddress ip) => NetworkAddressPolicy.IsPublic(ip);
 
     /// <summary>Socket connect callback that re-checks the resolved address at connect time (defeats DNS rebinding).</summary>
-    public static async ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
-    {
-        var addresses = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
-        if (addresses.Length == 0 || addresses.Any(a => !IsPublic(a)))
-            throw new HttpRequestException($"Connection to non-public host '{ctx.DnsEndPoint.Host}' is blocked.");
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(new IPEndPoint(addresses[0], ctx.DnsEndPoint.Port), ct);
-            return new NetworkStream(socket, ownsSocket: true);
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
-    }
+    public static ValueTask<Stream> ConnectPublicOnlyAsync(SocketsHttpConnectionContext ctx, CancellationToken ct) =>
+        PublicNetworkGuard.ConnectPublicOnlyAsync(ctx, ct);
 }
 
 /// <summary>

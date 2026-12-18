@@ -6,6 +6,7 @@ using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Infrastructure.Ai;
 using XFlow.Crm.Infrastructure.Ai.Tools;
 using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Infrastructure.Foundation;
 using XFlow.Crm.Infrastructure.Projects;
 
 namespace XFlow.Crm.Infrastructure.Modules;
@@ -19,7 +20,8 @@ public static class AiModule
         services.AddSingleton(opt);
 
         services.TryAddScoped<IAiChatClient, AnthropicChatClient>();
-        services.AddHttpClient(AnthropicChatClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10));
+        services.AddHttpClient(AnthropicChatClient.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))
+            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler); // baseUrl is configurable: SSRF guard
 
         services.AddScoped<AgentPolicyStore>();
         services.AddScoped<AiUsageLedger>();

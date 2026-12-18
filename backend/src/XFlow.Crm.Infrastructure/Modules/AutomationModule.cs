@@ -1,12 +1,13 @@
 using System.Net;
-using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using XFlow.Crm.Core.Automation;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Messaging;
+using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Automation;
+using XFlow.Crm.Infrastructure.Foundation;
 using XFlow.Crm.Infrastructure.Messaging;
 
 namespace XFlow.Crm.Infrastructure.Modules;
@@ -34,8 +35,11 @@ public static class AutomationModule
         services.AddScoped<IMessageDispatcher>(sp => sp.GetRequiredService<MessageService>());
         services.AddScoped<IMessageService>(sp => sp.GetRequiredService<MessageService>());
         services.AddScoped<MessagingAdminService>();
-        services.AddHttpClient(ZaloZnsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
-        services.AddHttpClient(EsmsSmsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30));
+        // provider endpoints are administrator-configurable: connect-time public-address guard, no redirects
+        services.AddHttpClient(ZaloZnsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
+        services.AddHttpClient(EsmsSmsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
 
         // automation engine
         services.AddSingleton<EntityContextLoader>();
@@ -45,13 +49,10 @@ public static class AutomationModule
         services.AddScoped<IScheduledScanner, ScheduledScanner>();
         services.AddScoped<WorkflowAdminService>();
         services.TryAddScoped<IAiTextGenerator, AnthropicTextGenerator>();
-        services.AddHttpClient(AnthropicTextGenerator.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10));
+        services.AddHttpClient(AnthropicTextGenerator.HttpClientName, c => c.Timeout = TimeSpan.FromMinutes(10))
+            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler); // baseUrl is configurable: SSRF guard
         services.AddHttpClient(WorkflowEngine.WebhookHttpClient, c => c.Timeout = TimeSpan.FromSeconds(90))
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-            {
-                AllowAutoRedirect = false,
-                ConnectCallback = PublicOnlyConnectAsync,
-            });
+            .ConfigurePrimaryHttpMessageHandler(PublicNetworkGuard.CreateHandler);
 
         if (configuration.GetValue("Workers:Enabled", true))
         {
@@ -61,33 +62,6 @@ public static class AutomationModule
         return services;
     }
 
-    /// <summary>SSRF guard for workflow webhooks: only connect to public IP addresses.</summary>
-    private static async ValueTask<Stream> PublicOnlyConnectAsync(SocketsHttpConnectionContext ctx, CancellationToken ct)
-    {
-        var addresses = await Dns.GetHostAddressesAsync(ctx.DnsEndPoint.Host, ct);
-        var target = addresses.FirstOrDefault(IsPublic)
-                     ?? throw new HttpRequestException($"Webhook host '{ctx.DnsEndPoint.Host}' does not resolve to a public address");
-        var socket = new Socket(target.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-        try
-        {
-            await socket.ConnectAsync(new IPEndPoint(target, ctx.DnsEndPoint.Port), ct);
-            return new NetworkStream(socket, ownsSocket: true);
-        }
-        catch
-        {
-            socket.Dispose();
-            throw;
-        }
-    }
-
-    public static bool IsPublic(IPAddress ip)
-    {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any)) return false;
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-            return !(ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast || (ip.GetAddressBytes()[0] & 0xFE) == 0xFC);
-        var b = ip.GetAddressBytes();
-        return !(b[0] == 10 || b[0] == 127 || b[0] == 0 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) || (b[0] == 192 && b[1] == 168)
-                 || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] <= 127) || b[0] >= 224);
-    }
+    /// <summary>Shared SSRF address policy (<see cref="NetworkAddressPolicy"/>), kept for callers of the automation module.</summary>
+    public static bool IsPublic(IPAddress ip) => NetworkAddressPolicy.IsPublic(ip);
 }
