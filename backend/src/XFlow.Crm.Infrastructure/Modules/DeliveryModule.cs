@@ -21,6 +21,7 @@ public static class DeliveryModule
         services.AddSingleton(opt);
         services.AddSingleton(sp => new SlaCalculator(sp.GetRequiredService<IHolidayCalendar>()));
         services.AddScoped<ProjectService>();
+        services.AddScoped<ProjectDocumentService>();
         services.AddScoped<IProjectHolidayNotifier>(sp => sp.GetRequiredService<ProjectService>());
         services.AddScoped<SupportService>();
         services.AddScoped<PortalService>();

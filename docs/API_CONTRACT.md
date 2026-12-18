@@ -108,6 +108,10 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
 | POST | /api/v1/projects/{id}/data-submissions/{sid}/review | projects.tasks.update — `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote (required for NEEDS_INFO/REJECTED, customer-visible), internalNote? }`; latest version only (422 `data_submission_superseded`) |
 | GET | /api/v1/projects/{id}/data-submissions/{sid}/history | `{ rootSubmissionId, versions[], history[] }` (all versions newest first, actions oldest first, incl. internalNote) |
+| GET/POST | /api/v1/projects/{id}/documents | project documents (projects.view + project access). GET `?phaseId&docType&unclassified`; POST multipart `file, docType, phaseId?, title?, previousFileId?` (projects.manage) |
+| PUT | /api/v1/projects/{id}/documents/{fileId} | `{ docType, phaseId?, title? }` classify all versions (projects.manage or PM) |
+| POST | /api/v1/projects/{id}/documents/{fileId}/share | `{ shared }` (projects.manage or PM); only CLEAN files → else 422 `document_not_clean`; 422 `document_unclassified`, `document_customer_upload` |
+| GET | /api/v1/projects/{id}/documents/{fileId}/versions | version history |
 | GET | /api/v1/projects/staff-suggestions?skillCode&minLevel | ranked staff with reason |
 | GET/POST | /api/v1/projects/checklist-templates | `projects.templates.manage` for POST |
 
@@ -120,6 +124,7 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404. GET returns the latest version of each submission (`versionNo`, `versionCount`, `canResubmit`) |
 | GET | /api/v1/portal/projects/{id}/data-submissions/{sid}/history | portal.access — versions + action history, `internalNote` always null |
 | POST | /api/v1/portal/projects/{id}/data-submissions/{sid}/resubmit | portal.access — `{ fileId, title?, note? }` → `{ id }` of the new version; only NEEDS_INFO/REJECTED latest versions submitted by the same company (422 `data_submission_accepted` / `data_submission_not_reviewed` / `data_submission_superseded`, other company → 404) |
+| GET | /api/v1/portal/projects/{id}/documents | portal.access — shared, CLEAN, classified documents of the customer's own project (latest shared version each); other company → 404; download via /api/v1/files/{id}/download |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
 | POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |

@@ -1,7 +1,7 @@
 # Module: Delivery — Dự án triển khai, Cổng khách hàng, Hỗ trợ (Projects · Customer Portal · Support)
 
 Code: `Core/Projects`, `Core/Support`, `Infrastructure/Projects`, `Infrastructure/Support`, `Infrastructure/Delivery`, `Api/Controllers/Delivery`.
-Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`), `0870_Sla_Holiday_Recalculation.sql` (tính lại SLA khi đổi ngày nghỉ lễ). Registration: `Modules/DeliveryModule.cs`.
+Migrations: `0800_Projects.sql` (schema `prj`), `0885_Project_Documents.sql` (tài liệu dự án), `0850_Support.sql` (schema `sup`), `0870_Sla_Holiday_Recalculation.sql` (tính lại SLA khi đổi ngày nghỉ lễ). Registration: `Modules/DeliveryModule.cs`.
 
 ## 1. Khởi tạo dự án từ hợp đồng
 - Sales phát `contract.deployment_ready` khi hợp đồng **đã ký** và **đợt thanh toán điều kiện triển khai đã được xác nhận**.
@@ -36,6 +36,20 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 | PM phạm vi DEPARTMENT/OWN chỉ thấy dự án mình quản lý hoặc là thành viên | 403 |
 | Tệp đính kèm dự án (`/api/v1/files`, entityType `PROJECT`) theo cùng quy tắc: phạm vi ALL, PM hoặc thành viên dự án (`ProjectService.StaffAccessFilter`) | 403 |
 | Phê duyệt có `fileId`: tệp phải thuộc chính dự án và đã chia sẻ với khách (`isCustomerVisible`) | 400 / 422 `file_not_customer_visible` |
+
+## 3b. Tài liệu dự án (`ProjectDocumentService`, `prj.ProjectDocuments`)
+- Tài liệu là tệp dự án (`core.Files`, entityType `PROJECT`, vẫn dùng chung lưu trữ, quét virus, chuỗi phiên bản `PreviousFileId`). `prj.ProjectDocuments` (khoá `FileId`) bổ sung: loại cố định `CONTRACT, APPENDIX, SURVEY, BRD, DESIGN, MEETING_MINUTES, TRAINING_MINUTES, SAMPLE_DATA, IMPORT_FILE, USER_GUIDE, ACCEPTANCE, HANDOVER, OTHER`, giai đoạn (`prj.ProjectPhases`), tiêu đề, `RootFileId` (phiên bản đầu của chuỗi) và `SharedAt/SharedBy`.
+- Mức hiển thị: `INTERNAL` (chỉ đội dự án) / `CUSTOMER` (chia sẻ cho khách) = cờ `core.Files.IsCustomerVisible` mà API tải tệp bảo mật đã kiểm tra.
+- API nhân viên (`projects.view` + quy tắc truy cập dự án: phạm vi ALL, PM hoặc thành viên; ngoài dự án → 403):
+  - `GET /api/v1/projects/{id}/documents?phaseId=&docType=&unclassified=` — phiên bản mới nhất của mọi tệp dự án kèm loại/giai đoạn; tệp tải lên ngoài màn hình tài liệu (vd. dữ liệu khách gửi) hiện là "chưa phân loại" (`docType` null).
+  - `POST /api/v1/projects/{id}/documents` (multipart `file, docType, phaseId?, title?, previousFileId?`) — tải lên (cần `projects.manage`, quét virus bởi FileService), luôn bắt đầu ở INTERNAL. Phiên bản mới (`previousFileId`) giữ loại/giai đoạn/tiêu đề; chỉ tự chia sẻ tiếp nếu bản trước đang chia sẻ và bản mới CLEAN.
+  - `PUT /api/v1/projects/{id}/documents/{fileId}` `{ docType, phaseId?, title? }` — phân loại, áp dụng cho mọi phiên bản của tài liệu.
+  - `POST /api/v1/projects/{id}/documents/{fileId}/share` `{ shared }` — chia sẻ/ngừng chia sẻ.
+  - `GET /api/v1/projects/{id}/documents/{fileId}/versions` — lịch sử phiên bản.
+  - Phân loại / chia sẻ: `projects.manage` hoặc chính PM của dự án; khác → 403. Audit `DOCUMENT_UPLOADED`, `DOCUMENT_CLASSIFIED`, `DOCUMENT_SHARED`, `DOCUMENT_UNSHARED` (entity `PROJECT`).
+- Quy tắc: chỉ chia sẻ tệp có `ScanStatus = CLEAN` (PENDING/INFECTED/ERROR/SKIPPED → 422 `document_not_clean`; khi chưa cấu hình ClamAV mọi tệp là SKIPPED nên không chia sẻ được); phải phân loại trước khi chia sẻ (422 `document_unclassified`); tệp do khách tải lên luôn hiển thị với khách (422 `document_customer_upload` khi ngừng chia sẻ).
+- Cổng khách: `GET /api/v1/portal/projects/{id}/documents` (`portal.access`) — chỉ tài liệu đã phân loại, đang chia sẻ, CLEAN, của dự án thuộc công ty mình (công ty khác → 404); mỗi tài liệu trả phiên bản mới nhất thoả điều kiện; không trả trạng thái quét hay tên nhân viên. Tải qua `GET /api/v1/files/{id}/download`.
+- UI: tab "Tài liệu" của dự án (`components/delivery/ProjectDocumentsPanel.tsx`, thay tab tệp chung): thư mục giai đoạn → loại, lọc, tải lên kèm loại + giai đoạn, phiên bản mới, lịch sử, công tắc chia sẻ (tắt khi tệp chưa CLEAN). Cổng khách: tab "Tài liệu" (`PortalDocumentsPanel.tsx`).
 
 ## 4. Cổng khách hàng (`/api/v1/portal/*`)
 - Chỉ tài khoản khách hàng (`sec.Users.CustomerId` có giá trị, quyền `portal.access`); nhân viên bị từ chối.

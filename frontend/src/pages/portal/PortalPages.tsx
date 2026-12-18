@@ -24,6 +24,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { CommentsPanel } from '@/components/delivery/CommentsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
+import { PortalDocumentsPanel } from '@/components/delivery/PortalDocumentsPanel';
 import { ProgressBar } from '@/pages/projects/ProjectsPage';
 import { ProjectGanttTab } from '@/pages/projects/ProjectDetailPage';
 import { orderTasks } from '@/pages/projects/ProjectTaskDialogs';
@@ -151,6 +152,7 @@ export function PortalProjectDetailPage() {
         { key: 'gantt', label: t('projects.tabGantt') },
         { key: 'approvals', label: t('projects.tabApprovals'), count: pending || undefined },
         { key: 'data', label: t('projects.tabData') },
+        { key: 'documents', label: t('projectDocuments.tab') },
         { key: 'discussion', label: t('projects.tabComments') },
       ]} />
       <div className="mt-4">
@@ -199,6 +201,7 @@ export function PortalProjectDetailPage() {
         {tab === 'gantt' && <Card><ProjectGanttTab path={`portal/projects/${id}/gantt`} /></Card>}
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="portal" projectId={id} canRespond={can(P.PortalApprove)} invalidate={[['portal']]} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`portal/projects/${id}`} canUpload canResubmit /></Card>}
+        {tab === 'documents' && <Card><PortalDocumentsPanel projectId={id} phases={phases} /></Card>}
         {tab === 'discussion' && <Card><CommentsPanel comments={comments.data} posting={post.isPending} onPost={(c) => post.mutateAsync(c)} taskTitle={(tid) => tasks.find((x) => x.id === tid)?.title} /></Card>}
       </div>
     </div>
