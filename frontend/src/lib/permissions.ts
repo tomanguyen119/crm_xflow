@@ -13,7 +13,7 @@ export const P = {
   ContractsApprove: 'contracts.approve', ContractsSign: 'contracts.sign',
   RenewalsView: 'renewals.view', RenewalsManage: 'renewals.manage', RenewalsTermsManage: 'renewals.terms.manage',
   PaymentsView: 'payments.view', PaymentsRecord: 'payments.record', PaymentsConfirm: 'payments.confirm', ReceivablesView: 'receivables.view',
-  IntegrationManage: 'integration.manage',
+  IntegrationManage: 'integration.manage', TrialsManage: 'trials.manage', LicensesManage: 'licenses.manage',
   AutomationView: 'automation.view', AutomationManage: 'automation.manage', AutomationApprove: 'automation.approve',
   MessagingManage: 'messaging.manage',
   DiscoveryView: 'discovery.view', DiscoveryManage: 'discovery.manage',

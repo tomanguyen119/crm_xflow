@@ -105,6 +105,8 @@ public sealed partial class IntegrationInboundService
                 ["status"] = "accepted",
                 ["duplicate"] = result.IsDuplicate,
             };
+            if (requestType == RequestTypes.Trial)
+                response["trialCode"] = await _sp.GetRequiredService<TrialService>().CreateFromWebsiteAsync(caller, requestId, payload, result.LeadId, ct);
             await _requests.CompleteAsync(requestId, 201, response.ToJsonString(), "LEAD", result.LeadId, result.IsDuplicate, ct);
             response["idempotentReplay"] = false;
             _log.LogInformation("Integration {App} {Endpoint}: request {RequestId} → lead {LeadCode} (duplicate={Duplicate})",
@@ -252,6 +254,9 @@ ORDER BY CASE WHEN @externalRef IS NOT NULL AND ExternalRef = @externalRef AND S
                 new { externalRef, email, phone, app = caller.ApplicationId }, tx, cancellationToken: ct));
 
         var activityAt = occurredAt ?? now;
+        long? trialId = null;
+        if (eventType == "trial.activated")
+            trialId = await _sp.GetRequiredService<TrialService>().ActivateFromWebsiteAsync(conn, tx, caller, lead?.Id, externalRef, data, activityAt, ct);
         if (lead is not null)
         {
             var content = data is null ? null : PayloadSanitizer.Sanitize(data.ToJsonString(), 4000);
@@ -280,7 +285,7 @@ WHERE Id = @leadId;",
 UPDATE intg.WebhookEvents SET Status = 'PROCESSED', LeadId = @leadId, ProcessedAt = @now, ErrorMessage = @msg WHERE Id = @webhookId",
             new { webhookId, leadId = lead?.Id, now, msg = lead is null ? "No matching lead found (externalRef/email/phone)." : null }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "WEBHOOK_EVENT_RECEIVED", "WEBHOOK_EVENT", webhookId, null,
-            new { caller.Code, eventId, eventType, leadId = lead?.Id }, ct);
+            new { caller.Code, eventId, eventType, leadId = lead?.Id, trialId }, ct);
         await tx.CommitAsync(ct);
         return (WebhookEventStatuses.Processed, false, webhookId, lead?.Id);
     }

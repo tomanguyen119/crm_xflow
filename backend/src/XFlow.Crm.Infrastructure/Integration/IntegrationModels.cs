@@ -33,6 +33,8 @@ public sealed class IntegrationApplication
     public bool SyncEnabled { get; set; }
     public string? SyncEventsCsv { get; set; }
     public long? DefaultOwnerUserId { get; set; }
+    public string? ScopesCsv { get; set; }
+    public string? Description { get; set; }
     public bool IsActive { get; set; }
     public DateTime? KeyRotatedAt { get; set; }
     public DateTime? LastRequestAt { get; set; }

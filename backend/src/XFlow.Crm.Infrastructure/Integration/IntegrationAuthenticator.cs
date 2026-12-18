@@ -92,14 +92,27 @@ public sealed class IntegrationAuthenticator
         if (prefix is null)
             return new AuthOutcome(false, 401, "invalid_api_key", "Missing or malformed X-Api-Key.", ClientIp: ip);
 
-        IntegrationApplication? app;
+        // Keys live in intg.IntegrationApiKeys: several can be valid during a rotation overlap.
+        IntegrationApplication? app = null;
+        IntegrationApiKeyRow? key;
         await using (var conn = await _db.OpenAsync(ct))
-            app = await conn.QuerySingleOrDefaultAsync<IntegrationApplication>(new CommandDefinition(
-                "SELECT * FROM intg.IntegrationApplications WHERE ApiKeyPrefix = @prefix", new { prefix }, cancellationToken: ct));
+        {
+            key = await conn.QuerySingleOrDefaultAsync<IntegrationApiKeyRow>(new CommandDefinition(
+                "SELECT Id, ApplicationId, KeyHash, HmacSecretEnc, Status, ExpiresAt, LastUsedAt FROM intg.IntegrationApiKeys WHERE KeyPrefix = @prefix",
+                new { prefix }, cancellationToken: ct));
+            if (key is not null)
+                app = await conn.QuerySingleOrDefaultAsync<IntegrationApplication>(new CommandDefinition(
+                    "SELECT * FROM intg.IntegrationApplications WHERE Id = @id", new { id = key.ApplicationId }, cancellationToken: ct));
+        }
 
         var providedHash = RequestSigning.Sha256Hex(apiKey);
-        if (app?.ApiKeyHash is null || !RequestSigning.FixedTimeEquals(app.ApiKeyHash.Trim(), providedHash))
+        if (key is null || app is null || !RequestSigning.FixedTimeEquals(key.KeyHash.Trim(), providedHash))
             return new AuthOutcome(false, 401, "invalid_api_key", "Invalid API key.", app, ClientIp: ip);
+        var now = _clock.UtcNow;
+        if (key.Status != IntegrationApiKeyStatuses.Active)
+            return new AuthOutcome(false, 401, "api_key_revoked", "This API key has been revoked.", app, ClientIp: ip);
+        if (key.ExpiresAt is { } exp && exp <= now)
+            return new AuthOutcome(false, 401, "api_key_expired", "This API key expired after a key rotation; use the new key.", app, ClientIp: ip);
         if (!app.IsActive)
             return new AuthOutcome(false, 401, "application_inactive", "This integration application is disabled.", app, ClientIp: ip);
 
@@ -109,6 +122,13 @@ public sealed class IntegrationAuthenticator
             return new AuthOutcome(false, 403, "ip_not_allowed", "Source IP address is not allowed.", app, ClientIp: ip);
         }
 
+        var endpoint = EndpointOf(ctx);
+        if (IntegrationScopes.RequiredFor(endpoint) is { } scope && !IntegrationScopes.Parse(app.ScopesCsv).Contains(scope))
+        {
+            _log.LogWarning("Integration {App}: {Endpoint} rejected, scope {Scope} not granted", app.Code, endpoint, scope);
+            return new AuthOutcome(false, 403, "insufficient_scope", $"The application is not granted the '{scope}' scope.", app, ClientIp: ip);
+        }
+
         var retryAfter = _limiter.TryAcquire(app.Id, app.RateLimitPerMinute);
         if (retryAfter is not null)
             return new AuthOutcome(false, 429, "rate_limited", "Rate limit exceeded.", app, retryAfter, ip);
@@ -116,20 +136,50 @@ public sealed class IntegrationAuthenticator
         var signature = ctx.Request.Headers[SignatureHeader].ToString();
         if (app.RequireSignature || !string.IsNullOrEmpty(signature))
         {
-            if (string.IsNullOrEmpty(app.HmacSecretEnc))
-                return new AuthOutcome(false, 401, "signature_not_configured", "No signing secret is configured for this application; rotate the key.", app, ClientIp: ip);
             var timestamp = ctx.Request.Headers[TimestampHeader].ToString().Trim();
             if (!long.TryParse(timestamp, out var ts))
                 return new AuthOutcome(false, 401, "invalid_timestamp", "Missing or malformed X-Timestamp (unix seconds).", app, ClientIp: ip);
-            var now = new DateTimeOffset(DateTime.SpecifyKind(_clock.UtcNow, DateTimeKind.Utc));
-            if (Math.Abs(now.ToUnixTimeSeconds() - ts) > RequestSigning.AllowedClockSkewSeconds)
+            var nowOffset = new DateTimeOffset(DateTime.SpecifyKind(now, DateTimeKind.Utc));
+            if (Math.Abs(nowOffset.ToUnixTimeSeconds() - ts) > RequestSigning.AllowedClockSkewSeconds)
                 return new AuthOutcome(false, 401, "timestamp_expired", $"X-Timestamp is outside the allowed window of ±{RequestSigning.AllowedClockSkewSeconds}s.", app, ClientIp: ip);
-            var secret = _protector.Unprotect(app.HmacSecretEnc);
+            var secret = _protector.Unprotect(key.HmacSecretEnc);
             var path = ctx.Request.PathBase.Add(ctx.Request.Path).Value ?? "/";
-            if (!RequestSigning.Verify(secret, timestamp, ctx.Request.Method, path, body, signature, now))
+            if (!RequestSigning.Verify(secret, timestamp, ctx.Request.Method, path, body, signature, nowOffset))
                 return new AuthOutcome(false, 401, "invalid_signature", "Invalid X-Signature.", app, ClientIp: ip);
         }
 
+        // last-used tracking (at most once a minute per key to keep the hot path cheap)
+        if (key.LastUsedAt is null || key.LastUsedAt < now.AddMinutes(-1))
+        {
+            await using var conn = await _db.OpenAsync(ct);
+            await conn.ExecuteAsync(new CommandDefinition(
+                "UPDATE intg.IntegrationApiKeys SET LastUsedAt = @now, LastUsedIp = @ip WHERE Id = @id",
+                new { now, ip = ip?.ToString(), id = key.Id }, cancellationToken: ct));
+        }
         return AuthOutcome.Ok(app, ip);
     }
+
+    /// <summary>Public endpoint relative to /api/integration/v1 (e.g. "trial-requests").</summary>
+    public static string EndpointOf(HttpContext ctx)
+    {
+        const string basePath = "/api/integration/v1/";
+        var p = ctx.Request.Path.Value ?? "";
+        return p.StartsWith(basePath, StringComparison.OrdinalIgnoreCase) ? p[basePath.Length..].Trim('/').ToLowerInvariant() : p.Trim('/').ToLowerInvariant();
+    }
+}
+
+public sealed class IntegrationApiKeyRow
+{
+    public long Id { get; set; }
+    public long ApplicationId { get; set; }
+    public string KeyHash { get; set; } = "";
+    public string HmacSecretEnc { get; set; } = "";
+    public string Status { get; set; } = "";
+    public DateTime? ExpiresAt { get; set; }
+    public DateTime? LastUsedAt { get; set; }
+}
+
+public static class IntegrationApiKeyStatuses
+{
+    public const string Active = "ACTIVE", Revoked = "REVOKED";
 }

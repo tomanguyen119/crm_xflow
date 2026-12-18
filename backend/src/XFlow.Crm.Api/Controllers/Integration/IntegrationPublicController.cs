@@ -14,6 +14,7 @@ namespace XFlow.Crm.Api.Controllers.Integration;
 [AllowAnonymous]
 [Route("api/integration/v1")]
 [Produces("application/json")]
+[Tags(IntegrationOpenApi.PublicTag)]
 public sealed class IntegrationPublicController : ControllerBase
 {
     private readonly IntegrationInboundService _inbound;
@@ -42,4 +43,19 @@ public sealed class IntegrationPublicController : ControllerBase
     [Consumes("application/json")]
     public async Task<IActionResult> WebhookEvent(CancellationToken ct) =>
         ToResult(await _inbound.ReceiveWebhookAsync(Caller, Body, IdempotencyKey, ct));
+
+    /// <summary>Sync-safe status of this application's registrations (scope customer.read).</summary>
+    [HttpGet("customers/status")]
+    public async Task<IActionResult> CustomerStatus([FromQuery] string? externalRef, [FromQuery] string? email, CancellationToken ct) =>
+        ToResult(await _inbound.CustomerStatusAsync(Caller, externalRef, email, ct));
+
+    /// <summary>Activates a licence key on { instanceId, domain } (scope license.activate). Idempotent for the same instance.</summary>
+    [HttpPost("licenses/activate")]
+    [Consumes("application/json")]
+    public async Task<IActionResult> ActivateLicense(CancellationToken ct) => ToResult(await _inbound.ActivateLicenseAsync(Caller, Body, ct));
+
+    /// <summary>Verifies a licence key for { instanceId } (scope license.read).</summary>
+    [HttpPost("licenses/verify")]
+    [Consumes("application/json")]
+    public async Task<IActionResult> VerifyLicense(CancellationToken ct) => ToResult(await _inbound.VerifyLicenseAsync(Caller, Body, ct));
 }

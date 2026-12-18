@@ -54,6 +54,27 @@ VALUES (@applicationId, @endpoint, @key, @clientKey, @hash, @payload, 'REJECTED'
             }, cancellationToken: ct));
     }
 
+    /// <summary>Logs a processed call that needs no idempotency reservation (reads, licence activation / verification).</summary>
+    public async Task<long> LogProcessedAsync(IntegrationCaller caller, string endpoint, string payloadJson, int httpStatus, string resultJson,
+        string? entityType, long? entityId, CancellationToken ct = default)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
+INSERT INTO intg.IntegrationRequests (ApplicationId, Endpoint, IdempotencyKey, RequestHash, PayloadJson, Status, HttpStatus, ResultJson,
+    ResultEntityType, ResultEntityId, IpAddress, UserAgent, ProcessedAt)
+OUTPUT INSERTED.Id
+VALUES (@app, @endpoint, @key, @hash, @payload, 'PROCESSED', @httpStatus, @resultJson, @entityType, @entityId, @ip, @ua, @now)",
+            new
+            {
+                app = caller.ApplicationId, endpoint = Trunc(endpoint, 100), key = Synthetic("ok"), hash = RequestSigning.Sha256Hex(payloadJson),
+                payload = PayloadSanitizer.Sanitize(payloadJson), httpStatus, resultJson, entityType, entityId,
+                ip = Trunc(caller.IpAddress, 64), ua = Trunc(caller.UserAgent, 300), now = _clock.UtcNow
+            }, cancellationToken: ct));
+        await conn.ExecuteAsync(new CommandDefinition("UPDATE intg.IntegrationApplications SET LastRequestAt = @now WHERE Id = @app",
+            new { now = _clock.UtcNow, app = caller.ApplicationId }, cancellationToken: ct));
+        return id;
+    }
+
     /// <summary>
     /// Reserves (application, Idempotency-Key). Same key + same body hash → replay of the stored response;
     /// same key + different body → conflict; key still being processed → conflict.

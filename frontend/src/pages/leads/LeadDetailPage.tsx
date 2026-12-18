@@ -19,6 +19,7 @@ import { QueryView } from '@/components/ui/states';
 import { ActivityTimeline } from '@/components/shared/ActivityTimeline';
 import { TasksPanel } from '@/components/shared/TasksPanel';
 import { FilesPanel } from '@/components/shared/FilesPanel';
+import { TrialsPanel } from '@/components/integrationX/TrialsPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { LeadFormDialog } from './LeadFormDialog';
 import { QualificationBadge } from './LeadQualification';
@@ -146,6 +147,7 @@ export default function LeadDetailPage() {
               </Card>
               <ActivityTimeline entityType="LEAD" entityId={lead.id} customerId={lead.customerId} />
               <TasksPanel entityType="LEAD" entityId={lead.id} />
+              <TrialsPanel leadId={lead.id} />
               <FilesPanel entityType="LEAD" entityId={lead.id} canUpload={can(P.LeadsUpdate)} />
             </div>
             <div className="space-y-4">
