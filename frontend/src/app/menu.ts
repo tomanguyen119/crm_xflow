@@ -100,7 +100,7 @@ export const menu: MenuGroup[] = [
     ],
   },
   {
-    key: 'reports', label: 'reports', items: [{ key: 'reports', label: 'reports', to: '/reports', icon: BarChart3, perm: { anyOf: [P.DashboardView, P.ReceivablesView] } }],
+    key: 'reports', label: 'reports', items: [{ key: 'reports', label: 'reports', to: '/reports', icon: BarChart3, perm: { anyOf: [P.DashboardView, P.ReceivablesView, P.ProjectsView, P.TicketsView, P.ContractsView] } }],
   },
   {
     key: 'system', label: 'system', items: [

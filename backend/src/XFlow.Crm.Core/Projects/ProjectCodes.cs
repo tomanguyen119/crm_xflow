@@ -44,3 +44,15 @@ public static class ProjectEvents
         ApprovalRequested = "project.approval_requested", ApprovalResponded = "project.approval_responded", CustomerCommented = "project.customer_commented",
         DataSubmitted = "project.data_submitted", ProjectAccepted = "project.accepted";
 }
+
+/// <summary>Actual cost entries of a deployment project (prj.ProjectCostEntries), compared with the planned budget (prj.Projects.Budget).</summary>
+public static class ProjectCostPermissions
+{
+    public const string View = "projects.costs.view", Manage = "projects.costs.manage";
+}
+
+public static class ProjectCostCategories
+{
+    public const string Labor = "LABOR", Travel = "TRAVEL", License = "LICENSE", Outsourcing = "OUTSOURCING", Hardware = "HARDWARE", Other = "OTHER";
+    public static readonly string[] All = { Labor, Travel, License, Outsourcing, Hardware, Other };
+}

@@ -141,6 +141,8 @@ Tham số `section=projects|support` chỉ tính phần được yêu cầu (thi
 - Drill-down: mỗi số liệu mở danh sách đã lọc. Định nghĩa dùng chung trong `Projects/DeliveryFilters.cs` với bộ lọc danh sách: `GET /projects?bucket=ACTIVE|LATE|COMPLETED_ON_TIME`, `GET /tickets?statusGroup=PROCESSING|SLA_OVERDUE&productLine=` (giá trị lạ → 400). Trang danh sách đọc bộ lọc ban đầu từ query string.
 - Dashboard điều hành có thêm nhóm `delivery { projectsInProgress, lateProjects, openTickets }` (cùng định nghĩa/phạm vi; trường null khi thiếu quyền, cả nhóm null khi không có quyền dự án lẫn ticket).
 
+Báo cáo phân tích dự án / ticket (lọc, drill-down, xuất Excel/PDF) và chi phí thực tế của dự án (tab **Chi phí**, `prj.ProjectCostEntries`, quyền `projects.costs.view` / `projects.costs.manage`): xem [reports.md](reports.md).
+
 ## 8. Kiểm thử
 `tests/XFlow.Crm.Tests/Delivery/SupportSlaUpgradeTests.cs` (gói SLA, cảnh báo/vượt cấp một lần, hạn thống nhất, chuyển thành cơ hội/CR), `tests/XFlow.Crm.Tests/Delivery/DeliveryTests.cs` (integration, SQL Server thật) và `Core/CoreLogicTests.cs` (CPM, lịch làm việc, SLA). Các kịch bản đã kiểm thử:
 - tạo dự án idempotent; hợp đồng chưa ký không tạo dự án;

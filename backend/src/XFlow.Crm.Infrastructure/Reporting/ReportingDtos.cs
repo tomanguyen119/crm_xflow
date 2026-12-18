@@ -78,7 +78,8 @@ public sealed record SalesDashboard(
 
 public sealed record MarketingDashboard(
     PeriodDto Period, int TotalLeads, IReadOnlyList<SourceRow> BySource, IReadOnlyList<KeyCountRow> ByWebsite, IReadOnlyList<UtmRow> ByUtmCampaign,
-    IReadOnlyList<KeyCountRow> ByRequestType, IReadOnlyList<KeyCountRow> ByProductLine, IReadOnlyList<DeliveryRow>? MessageDelivery);
+    IReadOnlyList<KeyCountRow> ByRequestType, IReadOnlyList<KeyCountRow> ByProductLine, IReadOnlyList<DeliveryRow>? MessageDelivery,
+    MarketingEfficiency? Efficiency = null);
 
 public sealed class ReceivableRow
 {
