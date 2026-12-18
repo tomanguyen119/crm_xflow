@@ -32,7 +32,10 @@ public static class BlockReasons
         /// <summary>The address is on the email suppression list (hard bounce, complaint, repeated soft bounces or manual).</summary>
         Suppressed = "SUPPRESSED",
         /// <summary>Marketing email whose sender domain is not a verified sending domain.</summary>
-        DomainUnverified = "DOMAIN_UNVERIFIED";
+        DomainUnverified = "DOMAIN_UNVERIFIED",
+
+        /// <summary>Marketing SMS blocked because the monthly SMS budget is used up.</summary>
+        SmsBudget = "SMS_BUDGET";
 }
 
 /// <summary>Input facts for the send policy (pure, unit-testable).</summary>
@@ -162,7 +165,8 @@ public interface IZaloProvider
     Task<ProviderSendResult> SendAsync(ZaloEnvelope message, CancellationToken ct = default);
 }
 
-public sealed record SmsEnvelope(string Phone, string Text, string RequestId);
+/// <summary>Purpose selects the brandname / SMS type (marketing brandname for MARKETING when configured).</summary>
+public sealed record SmsEnvelope(string Phone, string Text, string RequestId, string Purpose = MessagePurposes.Transactional);
 
 public interface ISmsProvider
 {

@@ -98,10 +98,12 @@ public sealed class MessageService : IMessageDispatcher
     private readonly IClock _clock;
     private readonly ILogger<MessageService> _log;
     private readonly Email.SendingDomainStore? _domains;
+    private readonly ZaloSms.ISmsBudgetGuard? _smsBudget;
 
     public MessageService(IDbConnectionFactory db, IEmailProvider email, IZaloProvider zalo, ISmsProvider sms, IProviderSettingsStore settings,
-        UnsubscribeKey unsubKey, MessagingOptions opt, IClock clock, ILogger<MessageService> log, Email.SendingDomainStore? domains = null)
-    { _db = db; _email = email; _zalo = zalo; _sms = sms; _settings = settings; _unsubKey = unsubKey; _opt = opt; _clock = clock; _log = log; _domains = domains; }
+        UnsubscribeKey unsubKey, MessagingOptions opt, IClock clock, ILogger<MessageService> log, Email.SendingDomainStore? domains = null,
+        ZaloSms.ISmsBudgetGuard? smsBudget = null)
+    { _db = db; _email = email; _zalo = zalo; _sms = sms; _settings = settings; _unsubKey = unsubKey; _opt = opt; _clock = clock; _log = log; _domains = domains; _smsBudget = smsBudget; }
 
     public Task<SendResult> SendAsync(OutboundMessage message, CancellationToken ct = default) => SendAsync(message, new SendOptions(), ct);
 
@@ -204,6 +206,9 @@ WHERE Recipient IN @addresses AND Purpose='MARKETING' AND CreatedAt >= @sinceWee
 WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','DELIVERED')", new { dayStart }, tx, cancellationToken: ct));
                     if (sentToday >= limit) blockReason = BlockReasons.DailyLimit;
                 }
+                // monthly SMS budget: marketing is blocked when exceeded, transactional is sent and the overrun logged
+                if (blockReason is null && _smsBudget is not null)
+                    blockReason = await _smsBudget.CheckAsync(conn, tx, purpose, recipient, log.Body, m.TemplateCode, ct);
             }
 
             if (options.DryRun)
@@ -261,7 +266,7 @@ WHERE Channel='SMS' AND CreatedAt >= @dayStart AND Status IN ('QUEUED','SENT','D
                 var data = JsonSerializer.Deserialize<Dictionary<string, string>>(log.Body!)!;
                 return await _zalo.SendAsync(new ZaloEnvelope(log.Recipient, t.ProviderTemplateId!, data, $"xflow-{logId}"), ct);
             default:
-                return await _sms.SendAsync(new SmsEnvelope(log.Recipient, log.Body!, $"xflow-{logId}"), ct);
+                return await _sms.SendAsync(new SmsEnvelope(log.Recipient, log.Body!, $"xflow-{logId}", log.Purpose), ct);
         }
     }
 

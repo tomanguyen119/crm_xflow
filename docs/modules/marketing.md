@@ -101,7 +101,7 @@ unsubscribe footer is appended), `CampaignSender` rewrites the HTML:
 | SCHEDULED | `unschedule` | DRAFT |
 | SCHEDULED | worker when `ScheduledAt` ≤ now | SENDING |
 | SENDING | worker when no QUEUED recipient remains | COMPLETED |
-| SCHEDULED, SENDING | `pause {reason?}` (also automatic on NO_PROVIDER / SMS DAILY_LIMIT) | PAUSED |
+| SCHEDULED, SENDING | `pause {reason?}` (also automatic on NO_PROVIDER / SMS DAILY_LIMIT / SMS_BUDGET) | PAUSED |
 | PAUSED | `resume` | SENDING (if started) / SCHEDULED |
 | DRAFT, SCHEDULED, SENDING, PAUSED | `cancel {reason}` (queued recipients → SKIPPED `CAMPAIGN_CANCELLED`) | CANCELLED |
 
@@ -127,7 +127,7 @@ exist, a public base URL (`Messaging:PublicBaseUrl` or `messaging.email.publicBa
 - Result mapping: SENT → `SENT` (+ `campaign.sent` event); BLOCKED → `SKIPPED` with the block reason (`NO_CONSENT`, `UNSUBSCRIBED`,
   `FREQUENCY_CAP`, …); FAILED → `FAILED`; a dedupe hit still QUEUED (crash between MessageService's claim and the provider answer) →
   `FAILED`/`INTERRUPTED` (not retried, to avoid duplicates); lead/contact deleted since the snapshot → `SKIPPED RECORD_DELETED`.
-- `NO_PROVIDER` / `DAILY_LIMIT`: nothing left the system, so the recipient stays QUEUED (its next attempt uses `…:{n}` as dedupe key) and the
+- `NO_PROVIDER` / `DAILY_LIMIT` / `SMS_BUDGET` (monthly SMS budget, see automation.md): nothing left the system, so the recipient stays QUEUED (its next attempt uses `…:{n}` as dedupe key) and the
   campaign is PAUSED with the reason.
 - The person's current consent is re-read at send time (withdrawn consent → `SKIPPED NO_CONSENT`).
 - `MessageService` checks consent again for the address itself (a lead/contact with that email/phone and `MarketingConsent = 1`) and applies the weekly cap per person across channels (all emails/mobiles of the matching leads/contacts). Unsubscribe remains per address and channel.

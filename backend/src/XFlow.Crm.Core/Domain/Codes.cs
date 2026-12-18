@@ -80,7 +80,8 @@ public static class EventTypes
         "ticket.customer_replied", "ticket.closed", "change_request.created", "change_request.status_changed", "change_request.billing_changed",
         "customer.health_changed",
         CampaignSent, CampaignLinkClicked,
-        "renewal.succeeded", "renewal.expired", "contract.service_expiring"
+        "renewal.succeeded", "renewal.expired", "contract.service_expiring",
+        Messaging.ZaloSmsCodes.MessageReplied
     };
 }
 

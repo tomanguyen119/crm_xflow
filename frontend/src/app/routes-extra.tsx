@@ -20,6 +20,7 @@ const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
 const nurture = () => import('@/pages/nurture/NurturePages') as unknown as Promise<Mod>;
+const zaloSms = () => import('@/pages/messaging/ZaloSmsPages') as unknown as Promise<Mod>;
 const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -39,6 +40,9 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/messaging/unsubscribes', perm: P.MessagingManage, element: named(messaging, 'UnsubscribesPage') },
   { path: '/email', perm: P.MessagingManage, element: page(() => import('@/pages/email/EmailPlatformPage')) },
   { path: '/email/templates/:id', perm: P.MessagingManage, element: page(() => import('@/pages/email/EmailDesignerPage')) },
+  { path: '/messaging/zalo', perm: P.MessagingManage, element: named(zaloSms, 'ZaloOaPage') },
+  { path: '/messaging/zalo/callback', perm: P.MessagingManage, element: named(zaloSms, 'ZaloCallbackPage') },
+  { path: '/messaging/sms', perm: P.MessagingManage, element: named(zaloSms, 'SmsPage') },
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
   { path: '/discovery/campaigns/:id', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignDetailPage') },
   { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Pencil, Trash2 } from 'lucide-react';
+import { BellRing, Pencil, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -13,6 +13,7 @@ import { DataTable } from '@/components/ui/DataTable';
 import { ConfirmDialog } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { ContactFormDialog } from './ContactFormDialog';
+import { ContactReminderDialog } from './ContactReminderDialog';
 
 export function ContactsTable({ rows, loading, error, showCustomer, customerId }: { rows?: Contact[]; loading?: boolean; error?: unknown; showCustomer?: boolean; customerId?: number }) {
   const { t } = useTranslation();
@@ -20,6 +21,7 @@ export function ContactsTable({ rows, loading, error, showCustomer, customerId }
   const { can } = useAuth();
   const [editing, setEditing] = useState<Contact | null>(null);
   const [toDelete, setToDelete] = useState<Contact | null>(null);
+  const [reminders, setReminders] = useState<Contact | null>(null);
   const remove = useApiMutation({ fn: (id: number) => api.del(`contacts/${id}`), invalidate: [['contacts'], ['customers']], success: t('common.deleted'), onSuccess: () => setToDelete(null) });
   return (
     <>
@@ -36,6 +38,7 @@ export function ContactsTable({ rows, loading, error, showCustomer, customerId }
           {
             key: 'actions', header: '', align: 'right', render: (c) => can(P.CustomersUpdate) && (
               <div className="flex justify-end gap-1">
+                <Button size="sm" variant="ghost" icon={<BellRing className="h-4 w-4" />} onClick={() => setReminders(c)} aria-label={t('zaloSms.contact.open')} title={t('zaloSms.contact.open')} />
                 <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(c)} aria-label={t('common.edit')} />
                 {can(P.CustomersDelete) && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => setToDelete(c)} aria-label={t('common.delete')} />}
               </div>
@@ -44,6 +47,7 @@ export function ContactsTable({ rows, loading, error, showCustomer, customerId }
         ]}
       />
       <ContactFormDialog open={!!editing} onClose={() => setEditing(null)} contact={editing} customerId={customerId} />
+      <ContactReminderDialog contactId={reminders?.id ?? null} contactName={reminders?.fullName} canEdit={can(P.CustomersUpdate)} onClose={() => setReminders(null)} />
       <ConfirmDialog open={!!toDelete} onClose={() => setToDelete(null)} danger loading={remove.isPending} onConfirm={() => toDelete && remove.mutate(toDelete.id)} />
     </>
   );
