@@ -8,26 +8,77 @@ namespace XFlow.Crm.Core.Marketing;
 /// Finds and rewrites the <c>href</c> attributes of <c>&lt;a&gt;</c> / <c>&lt;area&gt;</c> tags of an HTML e-mail body without re-serialising the
 /// document: a small tokenizer walks tags and attributes (double-quoted, single-quoted and unquoted values, '&gt;' inside quoted values,
 /// comments, script/style contents) and only the value span of each href is replaced, so every other byte of the body stays as written.
+/// <para>
+/// Ordinary comments are skipped. Downlevel-hidden conditional comments (<c>&lt;!--[if mso]&gt; … &lt;![endif]--&gt;</c>, read by Outlook only) are
+/// scanned like normal markup: there the hrefs of <c>a</c>, <c>area</c> and VML elements (<c>v:roundrect</c>, <c>v:rect</c>, …, the "bulletproof
+/// button" pattern) are found too. Conditionals may nest; one without a closing <c>&lt;![endif]--&gt;</c> is treated as an ordinary comment.
+/// Downlevel-revealed markers (<c>&lt;!--[if !mso]&gt;&lt;!--&gt;</c> … <c>&lt;!--&lt;![endif]--&gt;</c>) are plain comments around normal markup.
+/// </para>
 /// </summary>
 public static class HtmlLinkRewriter
 {
-    /// <summary>One href attribute: the span of its raw value in the HTML, the quote character ('\0' = unquoted) and the HTML-decoded URL.</summary>
-    public sealed record Href(int ValueStart, int ValueLength, char Quote, string Url);
+    /// <summary>One href attribute: the span of its raw value in the HTML, the quote character ('\0' = unquoted), the HTML-decoded URL and
+    /// whether it sits inside a downlevel-hidden conditional comment.</summary>
+    public sealed record Href(int ValueStart, int ValueLength, char Quote, string Url, bool InConditionalComment = false);
+
+    private const string EndIf = "<![endif]-->";
 
     public static IReadOnlyList<Href> FindHrefs(string html)
     {
         var result = new List<Href>();
         if (string.IsNullOrEmpty(html)) return result;
+        Scan(html, result, null);
+        return result;
+    }
+
+    /// <summary>[start, end) spans of every comment (ordinary or conditional, including the markup inside a conditional).</summary>
+    public static IReadOnlyList<(int Start, int End)> CommentSpans(string html)
+    {
+        var spans = new List<(int Start, int End)>();
+        if (!string.IsNullOrEmpty(html)) Scan(html, null, spans);
+        return spans;
+    }
+
+    private static void Scan(string html, List<Href>? hrefs, List<(int Start, int End)>? comments)
+    {
         var i = 0;
         var n = html.Length;
+        var open = new Stack<int>();   // start index of each conditional comment we are inside
         while (i < n)
         {
             var lt = html.IndexOf('<', i);
             if (lt < 0 || lt + 1 >= n) break;
             if (string.CompareOrdinal(html, lt, "<!--", 0, 4) == 0)
             {
+                var cond = ConditionalOpenEnd(html, lt);
+                if (cond > 0)
+                {
+                    if (StartsWith(html, cond, "<!-->") || StartsWith(html, cond, "<!-- -->"))
+                    {
+                        // downlevel-revealed opener <!--[if !mso]><!--> : an ordinary comment, the markup after it is normal HTML
+                        var e = html.IndexOf("-->", cond, StringComparison.Ordinal) + 3;
+                        comments?.Add((lt, e));
+                        i = e;
+                        continue;
+                    }
+                    if (HasMatchingEndIf(html, cond))
+                    {
+                        open.Push(lt);
+                        i = cond;
+                        continue;
+                    }
+                }
                 var end = html.IndexOf("-->", lt + 4, StringComparison.Ordinal);
-                i = end < 0 ? n : end + 3;
+                var after = end < 0 ? n : end + 3;
+                comments?.Add((lt, after));
+                i = after;
+                continue;
+            }
+            if (open.Count > 0 && StartsWith(html, lt, EndIf))
+            {
+                var start = open.Pop();
+                i = lt + EndIf.Length;
+                if (open.Count == 0) comments?.Add((start, i));
                 continue;
             }
             var p = lt + 1;
@@ -45,8 +96,10 @@ public static class HtmlLinkRewriter
             var nameStart = p;
             while (p < n && (char.IsAsciiLetterOrDigit(html[p]) || html[p] is '-' or ':')) p++;
             var tagName = html[nameStart..p];
-            var isLink = tagName.Equals("a", StringComparison.OrdinalIgnoreCase) || tagName.Equals("area", StringComparison.OrdinalIgnoreCase);
-            p = ParseAttributes(html, p, isLink ? result : null);
+            var inConditional = open.Count > 0;
+            var isLink = tagName.Equals("a", StringComparison.OrdinalIgnoreCase) || tagName.Equals("area", StringComparison.OrdinalIgnoreCase)
+                         || (inConditional && tagName.StartsWith("v:", StringComparison.OrdinalIgnoreCase));
+            p = ParseAttributes(html, p, isLink ? hrefs : null, inConditional);
             i = p;
             if (tagName.Equals("script", StringComparison.OrdinalIgnoreCase) || tagName.Equals("style", StringComparison.OrdinalIgnoreCase))
             {
@@ -54,11 +107,56 @@ public static class HtmlLinkRewriter
                 i = close < 0 ? n : close;
             }
         }
-        return result;
+        // an unterminated conditional cannot occur (checked when it opened); nothing left open to report
+    }
+
+    private static bool StartsWith(string html, int at, string token) =>
+        at + token.Length <= html.Length && string.Compare(html, at, token, 0, token.Length, StringComparison.OrdinalIgnoreCase) == 0;
+
+    /// <summary>At "&lt;!--[if …]&gt;": the index after "]&gt;"; otherwise -1.</summary>
+    private static int ConditionalOpenEnd(string html, int lt)
+    {
+        var p = lt + 4;
+        if (!StartsWith(html, p, "[if") || p + 3 >= html.Length || !(char.IsWhiteSpace(html[p + 3]) || html[p + 3] == '!')) return -1;
+        var close = html.IndexOf("]>", p + 3, StringComparison.Ordinal);
+        if (close < 0) return -1;
+        // the condition itself never contains markup or a comment end
+        var condition = html.AsSpan(p, close - p);
+        if (condition.IndexOfAny('<', '>') >= 0 || condition.Contains("--".AsSpan(), StringComparison.Ordinal)) return -1;
+        return close + 2;
+    }
+
+    /// <summary>True when the conditional whose content starts at <paramref name="from"/> is closed (nested conditionals balanced).</summary>
+    private static bool HasMatchingEndIf(string html, int from)
+    {
+        var depth = 1;
+        var i = from;
+        while (i < html.Length)
+        {
+            var lt = html.IndexOf('<', i);
+            if (lt < 0) return false;
+            if (StartsWith(html, lt, EndIf))
+            {
+                if (--depth == 0) return true;
+                i = lt + EndIf.Length;
+                continue;
+            }
+            if (StartsWith(html, lt, "<!--"))
+            {
+                var c = ConditionalOpenEnd(html, lt);
+                if (c > 0 && !StartsWith(html, c, "<!-->") && !StartsWith(html, c, "<!-- -->")) { depth++; i = c; continue; }
+                var e = html.IndexOf("-->", lt + 4, StringComparison.Ordinal);
+                if (e < 0) return false;
+                i = e + 3;
+                continue;
+            }
+            i = lt + 1;
+        }
+        return false;
     }
 
     /// <summary>Parses the attributes of a start tag from <paramref name="p"/> (just after the tag name); returns the index after '&gt;'.</summary>
-    private static int ParseAttributes(string html, int p, List<Href>? hrefs)
+    private static int ParseAttributes(string html, int p, List<Href>? hrefs, bool inConditional)
     {
         var n = html.Length;
         while (p < n)
@@ -94,7 +192,7 @@ public static class HtmlLinkRewriter
                 p = q;
             }
             if (hrefs is not null && attr.Equals("href", StringComparison.OrdinalIgnoreCase))
-                hrefs.Add(new Href(valueStart, valueEnd - valueStart, quote, WebUtility.HtmlDecode(html[valueStart..valueEnd]).Trim()));
+                hrefs.Add(new Href(valueStart, valueEnd - valueStart, quote, WebUtility.HtmlDecode(html[valueStart..valueEnd]).Trim(), inConditional));
         }
         return n;
     }
@@ -129,14 +227,21 @@ public static class HtmlLinkRewriter
         s.Replace("&", "&amp;").Replace("\"", "&quot;").Replace("'", "&#39;").Replace("<", "&lt;").Replace(">", "&gt;");
 
     /// <summary>
-    /// Adds the 1×1 open pixel before the last &lt;/body&gt; (appended when there is none), unless the body already contains the pixel URL.
+    /// Adds the 1×1 open pixel before the last &lt;/body&gt; that is not inside a comment (appended when there is none), unless the body already
+    /// contains the pixel URL. It is therefore never placed inside a conditional comment (it would only load in Outlook).
     /// </summary>
     public static string InjectOpenPixel(string html, string pixelUrl)
     {
         if (html.Contains(pixelUrl, StringComparison.Ordinal) || html.Contains(EncodeAttribute(pixelUrl), StringComparison.Ordinal)) return html;
         var img = $"<img src=\"{EncodeAttribute(pixelUrl)}\" width=\"1\" height=\"1\" alt=\"\" style=\"display:block;border:0;width:1px;height:1px\">";
+        var comments = CommentSpans(html);
         var body = html.LastIndexOf("</body", StringComparison.OrdinalIgnoreCase);
-        return body < 0 ? html + img : html.Insert(body, img);
+        while (body >= 0 && comments.Any(c => body >= c.Start && body < c.End))
+            body = body == 0 ? -1 : html.LastIndexOf("</body", body - 1, StringComparison.OrdinalIgnoreCase);
+        if (body >= 0) return html.Insert(body, img);
+        // no </body> outside comments: append, after an unterminated comment would swallow it otherwise
+        var open = comments.Count > 0 && comments[^1].End >= html.Length && !html.EndsWith("-->", StringComparison.Ordinal);
+        return open ? html + "-->" + img : html + img;
     }
 }
 
