@@ -1101,8 +1101,34 @@ Index: `UQ_ChecklistTemplates_Code` (Code) UNIQUE
 | SubmittedBy | bigint | NOT NULL |  | sec.Users |  |
 | SubmittedAt | datetime2 | NOT NULL |  |  |  |
 | IsDeleted | bit | NOT NULL |  |  |  |
+| VersionNo | int | NOT NULL |  |  | 1 = first submission (0875) |
+| RootSubmissionId | bigint | NULL |  | prj.DataSubmissions | first version of the chain (0875) |
+| PreviousSubmissionId | bigint | NULL |  | prj.DataSubmissions | version this one corrects (0875) |
+| SupersededById | bigint | NULL |  | prj.DataSubmissions | newer version; set = closed, read-only (0875) |
+| SupersededAt | datetime2 | NULL |  |  | (0875) |
 
-Index: `IX_DataSubmissions_Project` (ProjectId, Status) WHERE ([IsDeleted]=(0))
+Index: `IX_DataSubmissions_Project` (ProjectId, Status) WHERE ([IsDeleted]=(0)); `UX_DataSubmissions_Previous` (PreviousSubmissionId) UNIQUE WHERE NOT NULL; `IX_DataSubmissions_Root` (RootSubmissionId, VersionNo)
+
+### prj.DataSubmissionHistory
+
+One row per action on a data submission chain (0875), written in the action's transaction.
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| SubmissionId | bigint | NOT NULL |  | prj.DataSubmissions | version acted on |
+| RootSubmissionId | bigint | NOT NULL |  | prj.DataSubmissions |  |
+| VersionNo | int | NOT NULL |  |  |  |
+| Action | varchar(20) | NOT NULL |  |  | SUBMITTED / RESUBMITTED / REVIEWED |
+| FromStatus | varchar(20) | NULL |  |  |  |
+| ToStatus | varchar(20) | NOT NULL |  |  |  |
+| Note | nvarchar(2000) | NULL |  |  | customer-visible |
+| InternalNote | nvarchar(2000) | NULL |  |  | staff only, never returned to the portal |
+| FileId | bigint | NULL |  | core.Files | file sent with (re)submission |
+| ActorUserId | bigint | NOT NULL |  | sec.Users |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+
+Index: `IX_DataSubmissionHistory_Root` (RootSubmissionId, CreatedAt, Id)
 
 ### prj.ProjectApprovals
 

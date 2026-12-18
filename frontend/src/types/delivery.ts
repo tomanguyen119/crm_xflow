@@ -38,9 +38,21 @@ export interface Comment {
   body: string; isInternal?: boolean; createdAt: string; editedAt?: string | null; attachmentsJson?: string | null;
 }
 export interface DataSubmission {
-  id: number; fileId: number; fileName: string; contentType?: string; sizeBytes?: number; versionNo?: number; scanStatus?: string; category: string; title: string;
+  id: number; fileId: number; fileName: string; contentType?: string; sizeBytes?: number; fileVersionNo?: number; scanStatus?: string; category: string; title: string;
   note?: string | null; status: string; reviewNote?: string | null; reviewedByName?: string | null; reviewedAt?: string | null; submittedByName?: string; submittedAt: string;
+  /** Version of the submission in its correction chain (1 = first submission). */
+  versionNo: number; versionCount: number; rootSubmissionId: number; previousSubmissionId?: number | null; canResubmit: boolean;
 }
+export interface DataSubmissionVersion {
+  id: number; versionNo: number; previousSubmissionId?: number | null; supersededById?: number | null; supersededAt?: string | null; fileId: number; fileName: string;
+  contentType?: string; sizeBytes?: number; scanStatus?: string; category: string; title: string; note?: string | null; status: string; reviewNote?: string | null;
+  reviewedByName?: string | null; reviewedAt?: string | null; submittedByName?: string; submittedAt: string;
+}
+export interface DataSubmissionAction {
+  id: number; submissionId: number; versionNo: number; action: 'SUBMITTED' | 'RESUBMITTED' | 'REVIEWED'; fromStatus?: string | null; toStatus: string;
+  note?: string | null; internalNote?: string | null; fileId?: number | null; fileName?: string | null; actorName: string; actorType: string; createdAt: string;
+}
+export interface DataSubmissionHistory { rootSubmissionId: number; versions: DataSubmissionVersion[]; history: DataSubmissionAction[] }
 export interface StaffSuggestion { userId: number; fullName: string; skillCode?: string | null; skillLevel: number; yearsOfExperience?: number | null; openTasks: number; activeProjects: number; score: number; reason: string }
 
 export interface TicketListItem {

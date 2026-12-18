@@ -108,13 +108,17 @@ public sealed class ProjectsController : ControllerBase
     [HttpGet("{id:long}/data-submissions"), HasPermission(ProjectPermissions.View)]
     public Task<IEnumerable<dynamic>> DataSubmissions(long id, CancellationToken ct) => _svc.ListDataSubmissionsAsync(id, ct);
 
+    /// <summary>All versions and the action history (incl. internal notes) of the submission chain containing <paramref name="submissionId"/>.</summary>
+    [HttpGet("{id:long}/data-submissions/{submissionId:long}/history"), HasPermission(ProjectPermissions.View)]
+    public Task<object> DataSubmissionHistory(long id, long submissionId, CancellationToken ct) => _svc.GetDataSubmissionHistoryAsync(id, submissionId, ct);
+
     public sealed record SubmitDataBody(long FileId, string Category, string Title, string? Note);
 
     [HttpPost("{id:long}/data-submissions"), HasPermission(ProjectPermissions.TasksUpdate)]
     public async Task<IActionResult> SubmitData(long id, [FromBody] SubmitDataBody body, CancellationToken ct)
         => Ok(new { id = await _svc.SubmitDataAsync(id, body.FileId, body.Category, body.Title, body.Note, ct) });
 
-    [HttpPost("{id:long}/data-submissions/{submissionId:long}/review"), HasPermission(ProjectPermissions.Manage)]
+    [HttpPost("{id:long}/data-submissions/{submissionId:long}/review"), HasPermission(ProjectPermissions.TasksUpdate)]
     public async Task<IActionResult> ReviewData(long id, long submissionId, [FromBody] DataReviewRequest body, CancellationToken ct)
     { await _svc.ReviewDataAsync(id, submissionId, body, ct); return NoContent(); }
 

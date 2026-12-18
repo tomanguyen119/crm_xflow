@@ -106,7 +106,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` — fileId must be a file of this project (400) shared with the customer (422 `file_not_customer_visible`) |
 | POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
 | GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
-| POST | /api/v1/projects/{id}/data-submissions/{sid}/review | `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote }` |
+| POST | /api/v1/projects/{id}/data-submissions/{sid}/review | projects.tasks.update — `{ status: IN_REVIEW/NEEDS_INFO/VALID/PROCESSED/REJECTED, reviewNote (required for NEEDS_INFO/REJECTED, customer-visible), internalNote? }`; latest version only (422 `data_submission_superseded`) |
+| GET | /api/v1/projects/{id}/data-submissions/{sid}/history | `{ rootSubmissionId, versions[], history[] }` (all versions newest first, actions oldest first, incl. internalNote) |
 | GET | /api/v1/projects/staff-suggestions?skillCode&minLevel | ranked staff with reason |
 | GET/POST | /api/v1/projects/checklist-templates | `projects.templates.manage` for POST |
 
@@ -116,7 +117,9 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET | /api/v1/portal/dashboard | portal.access — `{ customerName, projects, pendingApprovals, openTickets, ticketsWaitingForYou, contracts, openReceivables }` |
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
 | GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
-| GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404 |
+| GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404. GET returns the latest version of each submission (`versionNo`, `versionCount`, `canResubmit`) |
+| GET | /api/v1/portal/projects/{id}/data-submissions/{sid}/history | portal.access — versions + action history, `internalNote` always null |
+| POST | /api/v1/portal/projects/{id}/data-submissions/{sid}/resubmit | portal.access — `{ fileId, title?, note? }` → `{ id }` of the new version; only NEEDS_INFO/REJECTED latest versions submitted by the same company (422 `data_submission_accepted` / `data_submission_not_reviewed` / `data_submission_superseded`, other company → 404) |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
 | POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |

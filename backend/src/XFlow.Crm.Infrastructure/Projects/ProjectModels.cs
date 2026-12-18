@@ -43,7 +43,11 @@ public sealed record ApprovalRequest(string ApprovalType, string Title, string? 
 
 public sealed record ApprovalResponse(bool Approve, string? Note);
 
-public sealed record DataReviewRequest(string Status, string? ReviewNote);
+/// <summary>Staff review of the latest version of a data submission. ReviewNote is shown to the customer; InternalNote is staff-only.</summary>
+public sealed record DataReviewRequest(string Status, string? ReviewNote, string? InternalNote = null);
+
+/// <summary>Customer re-submits a corrected file for a submission that needs correction (new version linked to the previous one).</summary>
+public sealed record DataResubmitRequest(long FileId, string? Title, string? Note);
 
 public sealed record GanttBar(long Id, long? ParentId, string? PhaseCode, string Title, DateTime Start, DateTime End, DateTime? BaselineStart,
     DateTime? BaselineEnd, int Progress, string Status, bool IsMilestone, bool IsCritical, int TotalFloatDays, bool IsDelayed, string? AssigneeName);

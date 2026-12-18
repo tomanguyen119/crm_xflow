@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Upload } from 'lucide-react';
+import { Download, History, RotateCcw, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { DataCategories, DataReviewStatuses } from '@/lib/codes';
@@ -15,6 +15,7 @@ import { DataTable } from '@/components/ui/DataTable';
 import { EnumSelect, Field, Input, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { StatusBadge } from '@/components/ui/Badge';
+import { DataSubmissionHistoryDialog, ResubmitDialog } from './DataSubmissionVersions';
 
 /** Uploads a file attached to a project (POST /files, entityType=PROJECT) and returns its id. */
 export async function uploadProjectFile(projectId: number, file: File, category?: string): Promise<number> {
@@ -60,31 +61,56 @@ function ReviewDialog({ item, onClose, basePath }: { item: DataSubmission | null
   const { t } = useTranslation();
   const [status, setStatus] = useState('VALID');
   const [note, setNote] = useState('');
-  const save = useApiMutation({ fn: () => api.post(`${basePath}/data-submissions/${item!.id}/review`, { status, reviewNote: note || null }), invalidate: [[basePath, 'data']], onSuccess: onClose });
+  const [internalNote, setInternalNote] = useState('');
+  const [touched, setTouched] = useState(false);
+  const close = () => { setStatus('VALID'); setNote(''); setInternalNote(''); setTouched(false); onClose(); };
+  const save = useApiMutation({
+    fn: () => api.post(`${basePath}/data-submissions/${item!.id}/review`, { status, reviewNote: note.trim() || null, internalNote: internalNote.trim() || null }),
+    invalidate: [[basePath, 'data']], onSuccess: close,
+  });
+  const needsReason = (status === 'NEEDS_INFO' || status === 'REJECTED') && !note.trim();
   return (
-    <Modal open={!!item} onClose={onClose} size="sm" title={`${t('projects.review')} — ${item?.title ?? ''}`}
-      footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button></>}>
+    <Modal open={!!item} onClose={close} size="sm" title={`${t('projects.review')} — ${item?.title ?? ''} (${t('dataCenter.versionShort', { n: item?.versionNo ?? 1 })})`}
+      footer={<><Button variant="secondary" onClick={close}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => { setTouched(true); if (!needsReason) save.mutate(); }}>{t('common.save')}</Button></>}>
       <div className="space-y-3">
         <Field label={t('common.status')}><EnumSelect group="dataStatus" codes={DataReviewStatuses} placeholder={false} value={status} onChange={(e) => setStatus(e.target.value)} /></Field>
-        <Field label={t('projects.reviewNote')}><Textarea value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+        <Field label={t('dataCenter.reviewReason')} required={status === 'NEEDS_INFO' || status === 'REJECTED'} error={touched && needsReason ? t('dataCenter.reviewNoteRequired') : undefined}>
+          <Textarea value={note} onChange={(e) => setNote(e.target.value)} />
+        </Field>
+        <Field label={t('dataCenter.internalNote')}><Textarea value={internalNote} onChange={(e) => setInternalNote(e.target.value)} /></Field>
       </div>
     </Modal>
   );
 }
 
-/** Customer data submissions of a project. `basePath` is `projects/{id}` (staff) or `portal/projects/{id}` (customer). */
-export function DataSubmissionsPanel({ projectId, basePath, canUpload, canReview }: { projectId: number; basePath: string; canUpload?: boolean; canReview?: boolean }) {
+/**
+ * Customer data submissions of a project (latest version of each; history dialog shows every version and action).
+ * `basePath` is `projects/{id}` (staff) or `portal/projects/{id}` (customer). `canResubmit`: portal users may send corrected versions.
+ */
+export function DataSubmissionsPanel({ projectId, basePath, canUpload, canReview, canResubmit }: {
+  projectId: number; basePath: string; canUpload?: boolean; canReview?: boolean; canResubmit?: boolean;
+}) {
   const { t } = useTranslation();
   const toast = useToast();
   const label = useEnumLabel();
   const q = useQuery({ queryKey: [basePath, 'data'], queryFn: () => api.get<DataSubmission[]>(`${basePath}/data-submissions`) });
   const [uploading, setUploading] = useState(false);
   const [reviewing, setReviewing] = useState<DataSubmission | null>(null);
+  const [historyOf, setHistoryOf] = useState<DataSubmission | null>(null);
+  const [resubmitting, setResubmitting] = useState<DataSubmission | null>(null);
   return (
     <div>
       {canUpload && <div className="mb-3 flex justify-end"><Button size="sm" icon={<Upload className="h-4 w-4" />} onClick={() => setUploading(true)}>{t('projects.uploadData')}</Button></div>}
       <DataTable<DataSubmission> rows={q.data} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} columns={[
-        { key: 'title', header: t('projects.dataTitle'), render: (d) => <div><div className="font-medium">{d.title}</div>{d.note && <div className="text-xs text-slate-500">{d.note}</div>}</div> },
+        { key: 'title', header: t('projects.dataTitle'), render: (d) => (
+          <div>
+            <div className="flex items-center gap-2 font-medium">{d.title}
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs font-normal" title={t('dataCenter.version')}>{t('dataCenter.versionShort', { n: d.versionNo })}</span>
+            </div>
+            {d.note && <div className="text-xs text-slate-500">{d.note}</div>}
+            {d.versionCount > 1 && <div className="text-xs text-slate-400">{t('dataCenter.versionsCount', { count: d.versionCount })}</div>}
+          </div>
+        ) },
         { key: 'category', header: t('projects.category'), render: (d) => label('dataCategory', d.category) },
         { key: 'file', header: t('projects.file'), render: (d) => (
           <button type="button" className="inline-flex items-center gap-1 text-brand-700 hover:underline" onClick={() => api.download(`files/${d.fileId}/download`, d.fileName).catch((e) => toast.error(errorMessage(e)))}>
@@ -93,10 +119,18 @@ export function DataSubmissionsPanel({ projectId, basePath, canUpload, canReview
         ) },
         { key: 'submitted', header: t('projects.submittedBy'), render: (d) => <div className="text-xs">{d.submittedByName}<div className="text-slate-500">{formatDateTime(d.submittedAt)}</div></div> },
         { key: 'status', header: t('common.status'), render: (d) => <div><StatusBadge group="dataStatus" code={d.status} />{d.reviewNote && <div className="mt-1 text-xs text-slate-500">{d.reviewNote}</div>}</div> },
-        { key: 'actions', header: '', align: 'right', render: (d) => canReview && <Button size="sm" variant="secondary" onClick={() => setReviewing(d)}>{t('projects.review')}</Button> },
+        { key: 'actions', header: '', align: 'right', render: (d) => (
+          <div className="flex justify-end gap-1">
+            <Button size="sm" variant="ghost" icon={<History className="h-4 w-4" />} onClick={() => setHistoryOf(d)}>{t('dataCenter.history')}</Button>
+            {canResubmit && d.canResubmit && <Button size="sm" icon={<RotateCcw className="h-4 w-4" />} onClick={() => setResubmitting(d)}>{t('dataCenter.resubmit')}</Button>}
+            {canReview && <Button size="sm" variant="secondary" onClick={() => setReviewing(d)}>{t('projects.review')}</Button>}
+          </div>
+        ) },
       ]} />
       <UploadDialog open={uploading} onClose={() => setUploading(false)} projectId={projectId} basePath={basePath} />
       <ReviewDialog item={reviewing} onClose={() => setReviewing(null)} basePath={basePath} />
+      <DataSubmissionHistoryDialog item={historyOf} onClose={() => setHistoryOf(null)} basePath={basePath} />
+      <ResubmitDialog item={resubmitting} onClose={() => setResubmitting(null)} basePath={basePath} upload={(file, category) => uploadProjectFile(projectId, file, category)} />
     </div>
   );
 }

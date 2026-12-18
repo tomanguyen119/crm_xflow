@@ -58,6 +58,19 @@ public sealed class PortalController : ControllerBase
         return Ok(new { id = await _projects.SubmitDataAsync(id, body.FileId, body.Category, body.Title, body.Note, ct) });
     }
 
+    /// <summary>Versions and action history of a submission (internal notes are never returned).</summary>
+    [HttpGet("projects/{id:long}/data-submissions/{submissionId:long}/history"), HasPermission(ProjectPermissions.PortalAccess)]
+    public Task<object> DataSubmissionHistory(long id, long submissionId, CancellationToken ct)
+    { _portal.RequireCustomer(); return _projects.GetDataSubmissionHistoryAsync(id, submissionId, ct); }
+
+    /// <summary>Sends a corrected file as a new version of a submission that needs correction.</summary>
+    [HttpPost("projects/{id:long}/data-submissions/{submissionId:long}/resubmit"), HasPermission(ProjectPermissions.PortalAccess)]
+    public async Task<IActionResult> ResubmitData(long id, long submissionId, [FromBody] DataResubmitRequest body, CancellationToken ct)
+    {
+        _portal.RequireCustomer();
+        return Ok(new { id = await _projects.ResubmitDataAsync(id, submissionId, body, ct) });
+    }
+
     /// <summary>Approve / reject a pending approval (requires portal.approve). IP, time and content hash are recorded.</summary>
     [HttpPost("projects/{id:long}/approvals/{approvalId:long}/respond"), HasPermission(ProjectPermissions.PortalApprove)]
     public async Task<IActionResult> RespondApproval(long id, long approvalId, [FromBody] ApprovalResponse body, CancellationToken ct)

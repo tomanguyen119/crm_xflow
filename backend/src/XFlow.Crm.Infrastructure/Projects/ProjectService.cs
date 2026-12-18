@@ -18,7 +18,7 @@ namespace XFlow.Crm.Infrastructure.Projects;
 /// baseline, members, staffing suggestions, comments, customer approvals and the customer data center.
 /// Customer-portal callers (ICurrentUser.CustomerId set) only ever see customer-visible, non-internal data of their own company.
 /// </summary>
-public sealed class ProjectService : IProjectHolidayNotifier
+public sealed partial class ProjectService : IProjectHolidayNotifier
 {
     private readonly IDbConnectionFactory _db;
     private readonly ICurrentUser _user;
@@ -873,79 +873,7 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
         if (n == 0) throw new BusinessRuleException("approval_closed", "Only pending requests can be cancelled.");
     }
 
-    // ------------------------------------------------------------------ customer data center
-    private static readonly string[] DataCategories = { "EMPLOYEES", "DEPARTMENTS", "MATERIALS", "PROJECTS", "PRODUCTS", "CUSTOMERS", "FORMS", "OTHER" };
-
-    /// <summary>Registers an uploaded file (core.Files, EntityType PROJECT, uploaded through the files API) as a data submission.</summary>
-    public async Task<long> SubmitDataAsync(long projectId, long fileId, string category, string title, string? note, CancellationToken ct = default)
-    {
-        if (IsCustomer ? !_user.Has(ProjectPermissions.PortalAccess) : !_user.Has(ProjectPermissions.TasksUpdate) && !_user.Has(ProjectPermissions.Manage)) throw new ForbiddenException();
-        Validate(DataCategories.Contains(category), "category", "Invalid category.");
-        Validate(!string.IsNullOrWhiteSpace(title), "title", "Title is required.");
-        await using var c = await _db.OpenAsync(ct);
-        var p = await LoadAccessibleAsync(c, projectId);
-        // A portal user may only submit a file that a user of their own customer uploaded to this project through the portal
-        // (such uploads are customer-visible by construction). Staff files are never re-classified: an internal file id –
-        // sequential and guessable – is answered with 404 so its existence is not revealed.
-        var file = await c.QuerySingleOrDefaultAsync<(long Id, string ScanStatus)>(@"
-SELECT f.Id, f.ScanStatus FROM core.Files f
-WHERE f.Id=@fileId AND f.EntityType='PROJECT' AND f.EntityId=@projectId AND f.IsDeleted=0
-  AND (@cust=0 OR (f.IsCustomerVisible=1 AND EXISTS (SELECT 1 FROM sec.Users u WHERE u.Id=f.CreatedBy AND u.UserType='CUSTOMER' AND u.CustomerId=@customerId)))",
-            new { fileId, projectId, cust = IsCustomer ? 1 : 0, customerId = _user.CustomerId });
-        if (file.Id == 0)
-        {
-            if (IsCustomer)
-            {
-                _log.LogWarning("Portal user {UserId} tried to submit file {FileId} that is not their own upload on project {ProjectId}", _user.UserId, fileId, projectId);
-                throw new NotFoundException("File", fileId);
-            }
-            throw ValidationException.For("fileId", "Upload the file to this project first.");
-        }
-        if (file.ScanStatus == "INFECTED") throw new BusinessRuleException("file_infected", "The file failed the virus scan.");
-        await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var id = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.DataSubmissions (ProjectId, FileId, Category, Title, Note, SubmittedBy)
-OUTPUT INSERTED.Id VALUES (@projectId, @fileId, @category, @title, @note, @uid)", new { projectId, fileId, category, title, note, uid = _user.UserId }, tx);
-        if (IsCustomer && Notifier is { } n)
-        {
-            var team = await c.QueryAsync<long>(@"SELECT m.UserId FROM prj.ProjectMembers m JOIN sec.Users u ON u.Id=m.UserId WHERE m.ProjectId=@projectId AND u.UserType='STAFF'
-UNION SELECT ProjectManagerId FROM prj.Projects WHERE Id=@projectId AND ProjectManagerId IS NOT NULL", new { projectId }, tx);
-            foreach (var uid in team)
-                await n.NotifyAsync(c, tx, uid, "PROJECT_DATA_SUBMITTED", $"Khách hàng gửi dữ liệu: {title}", note, $"/projects/{projectId}?tab=data", "PROJECT", projectId, ct);
-        }
-        await _audit.WriteAsync(c, tx, "SUBMIT_DATA", "PROJECT", projectId, null, new { submissionId = id, fileId, category, title }, ct);
-        await _events.PublishAsync(c, tx, new DomainEventMessage(ProjectEvents.DataSubmitted, "PROJECT", projectId, new { projectId, submissionId = id, category, customerId = p.CustomerId }), ct);
-        await tx.CommitAsync(ct);
-        return id;
-    }
-
-    public async Task<IEnumerable<dynamic>> ListDataSubmissionsAsync(long projectId, CancellationToken ct = default)
-    {
-        await using var c = await _db.OpenAsync(ct);
-        await LoadAccessibleAsync(c, projectId);
-        return await c.QueryAsync(@"
-SELECT d.Id, d.FileId, f.FileName, f.ContentType, f.SizeBytes, f.VersionNo, f.ScanStatus, d.Category, d.Title, d.Note, d.Status, d.ReviewNote,
-       rv.FullName AS ReviewedByName, d.ReviewedAt, sb.FullName AS SubmittedByName, d.SubmittedAt
-FROM prj.DataSubmissions d JOIN core.Files f ON f.Id=d.FileId JOIN sec.Users sb ON sb.Id=d.SubmittedBy LEFT JOIN sec.Users rv ON rv.Id=d.ReviewedBy
-WHERE d.ProjectId=@projectId AND d.IsDeleted=0 ORDER BY d.SubmittedAt DESC", new { projectId });
-    }
-
-    public async Task ReviewDataAsync(long projectId, long submissionId, DataReviewRequest r, CancellationToken ct = default)
-    {
-        if (IsCustomer || !(_user.Has(ProjectPermissions.Manage) || _user.Has(ProjectPermissions.TasksUpdate))) throw new ForbiddenException();
-        Validate(r.Status is "IN_REVIEW" or "NEEDS_INFO" or "VALID" or "PROCESSED" or "REJECTED", "status", "Invalid review status.");
-        Validate(r.Status is not ("NEEDS_INFO" or "REJECTED") || !string.IsNullOrWhiteSpace(r.ReviewNote), "reviewNote", "Please explain what is missing or wrong.");
-        await using var c = await _db.OpenAsync(ct);
-        await LoadAccessibleAsync(c, projectId);
-        await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var submittedBy = await c.ExecuteScalarAsync<long?>("SELECT SubmittedBy FROM prj.DataSubmissions WHERE Id=@submissionId AND ProjectId=@projectId AND IsDeleted=0", new { submissionId, projectId }, tx);
-        if (submittedBy is null) throw new NotFoundException("Data submission", submissionId);
-        await c.ExecuteAsync("UPDATE prj.DataSubmissions SET Status=@Status, ReviewNote=@ReviewNote, ReviewedBy=@uid, ReviewedAt=SYSUTCDATETIME() WHERE Id=@submissionId",
-            new { r.Status, r.ReviewNote, uid = _user.UserId, submissionId }, tx);
-        if (Notifier is { } n)
-            await n.NotifyAsync(c, tx, submittedBy.Value, "PORTAL_DATA_REVIEWED", $"Dữ liệu đã được cập nhật trạng thái: {r.Status}", r.ReviewNote, $"/portal/projects/{projectId}/data", "PROJECT", projectId, ct);
-        await _audit.WriteAsync(c, tx, "REVIEW_DATA", "PROJECT", projectId, null, new { submissionId, r.Status, r.ReviewNote }, ct);
-        await tx.CommitAsync(ct);
-    }
+    // customer data center: ProjectService.DataCenter.cs
 
     public async Task<IEnumerable<dynamic>> ListTemplatesAsync(CancellationToken ct = default)
     {
