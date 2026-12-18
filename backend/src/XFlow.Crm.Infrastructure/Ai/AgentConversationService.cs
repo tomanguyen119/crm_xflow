@@ -254,7 +254,7 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
 
         var promptContent = Json(new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }));
         await InsertMessageAsync(c, conversationId, turnId, "USER", "PROMPT", promptContent, text, 0, ct);
-        history.Add(new AiChatMessage("user", promptContent));
+        AppendUser(history, promptContent);
 
         var usage = new AiUsage(0, 0);
         decimal? cost = 0m;
@@ -273,9 +273,7 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
                     if (b.Remaining <= 0)
                     {
                         await AnswerToolUseWithErrorsAsync(c, conversationId, turnId, history, "Not executed: the user's daily token budget is used up.", calls, ct);
-                        answer = await SyntheticAnswerAsync(c, conversationId, turnId, AgentOutcomes.BudgetExceeded, null, null,
-                            "Đã dùng hết ngân sách token AI trong ngày nên tôi dừng lại trước khi hoàn tất câu trả lời. / The daily AI token budget is used up; the answer is incomplete.",
-                            calls, ct);
+                        answer = await SyntheticAnswerAsync(c, conversationId, turnId, AgentOutcomes.BudgetExceeded, null, null, BudgetExceededText, calls, ct);
                         break;
                     }
                 }
@@ -331,6 +329,13 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
                             $"Reached the limit of {policy.MaxToolIterations} tool iterations." + (partial.Length > 0 ? "\n\n" + partial : ""), calls, ct);
                         break;
                     }
+                    if ((await BudgetAsync(c, policy, ct)).Remaining <= 0)
+                    {
+                        // the model could not be called again to use the results, so the tools are not run
+                        await AnswerToolUseWithErrorsAsync(c, conversationId, turnId, history, "Not executed: the user's daily token budget is used up.", calls, ct);
+                        answer = await SyntheticAnswerAsync(c, conversationId, turnId, AgentOutcomes.BudgetExceeded, res.StopReason, null, BudgetExceededText, calls, ct);
+                        break;
+                    }
                     var results = new JsonArray();
                     foreach (var use in toolUses)
                     {
@@ -366,6 +371,19 @@ WHERE ConversationId=@conversationId AND (@turnId IS NULL OR TurnId=@turnId) ORD
         return new TurnResultDto(conversationId, turnId, answer, turnCalls, sources, proposed,
             new TurnUsageDto(usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens, usage.CacheWriteTokens, cost, calls),
             await BudgetAsync(c, policy, ct));
+    }
+
+    private const string BudgetExceededText =
+        "Đã dùng hết ngân sách token AI trong ngày nên tôi dừng lại trước khi hoàn tất câu trả lời. / The daily AI token budget is used up; the answer is incomplete.";
+
+    /// <summary>Adds user content; merged into the previous message when that is also a user message (e.g. error tool results of a stopped turn).</summary>
+    private static void AppendUser(List<AiChatMessage> history, JsonElement content)
+    {
+        if (history.Count == 0 || history[^1].Role != "user") { history.Add(new AiChatMessage("user", content)); return; }
+        var merged = new JsonArray();
+        foreach (var b in history[^1].Content.EnumerateArray()) merged.Add(JsonNode.Parse(b.GetRawText()));
+        foreach (var b in content.EnumerateArray()) merged.Add(JsonNode.Parse(b.GetRawText()));
+        history[^1] = new AiChatMessage("user", Json(merged));
     }
 
     private static JsonElement Json(JsonNode node) => JsonDocument.Parse(node.ToJsonString()).RootElement.Clone();
