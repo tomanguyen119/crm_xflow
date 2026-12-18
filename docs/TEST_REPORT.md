@@ -6,9 +6,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **773 / 773 pass**, 0 skip, ~70 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **908 / 908 pass**, 0 skip, ~70 s |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **321 / 321 pass** (45 file) |
+| Frontend unit | Vitest | **402 / 402 pass** (59 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
@@ -17,6 +17,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 Cách chạy lại:
 
 ```bash
+# trên máy có giới hạn inotify thấp (ví dụ container dùng chung), thêm DOTNET_USE_POLLING_FILE_WATCHER=1
 cd backend && dotnet test                     # cần SQL Server: ConnectionStrings trong tests/…/CrmApiFactory (mặc định localhost:1433)
 cd frontend && npm ci && npm run lint && npm test && npm run build
 E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMAIL=… E2E_PORTAL_PASSWORD=… npm run e2e
@@ -115,6 +116,9 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | Zalo ZNS, SMS eSMS.vn | Stub HTTP theo tài liệu nhà cung cấp | Nhập key, gửi thử template đã duyệt |
 | Anthropic API (AI Agent, node `ai_generate`) | Client giả lập kịch bản (tool_use → text, refusal, max_tokens) | Nhập API key trong cài đặt `ai`, hỏi thử từng agent |
 | Google Places (Discovery) | Stub HTTP | Nhập key, chạy chiến dịch nhỏ, theo dõi chi phí |
+| SendGrid / Amazon SES / Mailgun, webhook bounce | Stub HTTP; chữ ký webhook kiểm bằng test vector chính thức | Nhập key, xác thực tên miền gửi (DNS), cấu hình webhook sự kiện |
+| Zalo OA OAuth, đồng bộ mẫu ZNS, webhook Zalo, callback eSMS | Stub HTTP | Tạo ứng dụng Zalo, kết nối OA, đồng bộ mẫu, đăng ký webhook |
+| Google CSE / Bing / Brave, API tra cứu doanh nghiệp (Discovery) | Stub HTTP | Nhập key, kiểm tra kết nối, đặt hạn mức ngày |
 | Quét virus ClamAV | Bộ quét giả lập trả CLEAN/INFECTED | Bật ClamAV (`Storage:ClamAv`), upload tệp EICAR để kiểm tra |
 | Ký hợp đồng điện tử, webhook ngân hàng thật | Webhook HMAC giả lập | Kết nối nhà cung cấp, đối chiếu định dạng payload |
 | Docker image | Image API và web được build trên GitHub Actions (job `Docker images & compose` xanh); chưa chạy trên máy triển khai thật | `docker compose build && docker compose up` trên máy triển khai |

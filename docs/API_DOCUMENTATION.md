@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **447 endpoint** trong 77 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **570 endpoint** trong 97 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -110,6 +110,15 @@
 |---|---|---|
 | POST | `/api/integration/v1/payments/bank-webhook` |  |
 
+## CampaignNodes
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/workflows/{id}/node-stats` |  |
+| GET | `/api/v1/workflows/{id}/node-stats/{nodeId}/recipients` |  |
+| POST | `/api/v1/reply-waits/{id}/mark-replied` |  |
+| GET | `/api/v1/message-replies` |  |
+
 ## Campaigns
 
 | Method | Path | Mô tả |
@@ -143,6 +152,13 @@
 |---|---|---|
 | GET | `/api/v1/change-requests` |  |
 | PUT | `/api/v1/change-requests/{id}` |  |
+
+## ContactReminderPreferences
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contacts/{id}/reminder-preferences` |  |
+| PUT | `/api/v1/contacts/{id}/reminder-preferences` |  |
 
 ## Contacts
 
@@ -254,6 +270,14 @@
 | POST | `/api/v1/discovery/campaigns/{id}/run` |  |
 | POST | `/api/v1/discovery/campaigns/{id}/pause` |  |
 
+## DiscoveryImports
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/discovery/imports/preview` |  |
+| POST | `/api/v1/discovery/imports` |  |
+| GET | `/api/v1/discovery/imports` |  |
+
 ## DiscoveryResults
 
 | Method | Path | Mô tả |
@@ -263,12 +287,55 @@
 | POST | `/api/v1/discovery/results/{id}/approve` |  |
 | POST | `/api/v1/discovery/results/{id}/reject` |  |
 
+## DiscoverySourceOps
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/discovery/sources/{code}/test` |  |
+| GET | `/api/v1/discovery/sources/{code}/stats` |  |
+| GET | `/api/v1/discovery/sources/{code}/logs` |  |
+
 ## DiscoverySources
 
 | Method | Path | Mô tả |
 |---|---|---|
 | GET | `/api/v1/discovery/sources` |  |
 | PUT | `/api/v1/discovery/sources/{code}` |  |
+
+## EmailEventsWebhook
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/public/email-events/sendgrid` |  |
+| POST | `/api/public/email-events/ses` |  |
+| POST | `/api/public/email-events/mailgun` |  |
+
+## EmailPlatform
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/email/providers` |  |
+| GET | `/api/v1/email/domains` |  |
+| POST | `/api/v1/email/domains` |  |
+| GET | `/api/v1/email/domains/{id}` |  |
+| PUT | `/api/v1/email/domains/{id}` |  |
+| DELETE | `/api/v1/email/domains/{id}` |  |
+| POST | `/api/v1/email/domains/{id}/default` |  |
+| POST | `/api/v1/email/domains/{id}/sync` |  |
+| POST | `/api/v1/email/domains/{id}/check` |  |
+| POST | `/api/v1/email/domains/{id}/test-send` |  |
+| GET | `/api/v1/email/suppressions` |  |
+| POST | `/api/v1/email/suppressions` |  |
+| POST | `/api/v1/email/suppressions/{id}/remove` |  |
+| GET | `/api/v1/email/soft-bounces` |  |
+| GET | `/api/v1/email/bounce-policy` |  |
+| PUT | `/api/v1/email/bounce-policy` |  |
+| GET | `/api/v1/email/events` |  |
+| GET | `/api/v1/email/merge-fields` |  |
+| POST | `/api/v1/email/designer/render` |  |
+| GET | `/api/v1/email/ai/status` |  |
+| POST | `/api/v1/email/ai/compose` |  |
+| POST | `/api/v1/email/templates/{id}/test-send` |  |
 
 ## ESignCallback
 
@@ -302,14 +369,24 @@
 | PUT | `/api/v1/settings/holidays/{id}` |  |
 | DELETE | `/api/v1/settings/holidays/{id}` |  |
 
-## IntegrationAdmin
+## Integration · Administration
 
 | Method | Path | Mô tả |
 |---|---|---|
 | GET | `/api/v1/integration/applications` |  |
+| POST | `/api/v1/integration/applications` |  |
 | GET | `/api/v1/integration/applications/{id}` |  |
 | PUT | `/api/v1/integration/applications/{id}` |  |
 | POST | `/api/v1/integration/applications/{id}/rotate-key` |  |
+| GET | `/api/v1/integration/applications/{id}/keys` |  |
+| POST | `/api/v1/integration/applications/{id}/keys/{keyId}/revoke` |  |
+| GET | `/api/v1/integration/applications/{id}/subscriptions` |  |
+| POST | `/api/v1/integration/applications/{id}/subscriptions` |  |
+| PUT | `/api/v1/integration/applications/{id}/subscriptions/{subId}` |  |
+| POST | `/api/v1/integration/applications/{id}/subscriptions/{subId}/rotate-secret` |  |
+| POST | `/api/v1/integration/applications/{id}/subscriptions/{subId}/test` |  |
+| POST | `/api/v1/integration/sync-logs/{id}/redeliver` |  |
+| GET | `/api/v1/integration/catalog` |  |
 | POST | `/api/v1/integration/applications/{id}/rotate-callback-secret` |  |
 | GET | `/api/v1/integration/requests` |  |
 | GET | `/api/v1/integration/requests/{id}` |  |
@@ -317,13 +394,41 @@
 | POST | `/api/v1/integration/sync-logs/{id}/retry` |  |
 | GET | `/api/v1/integration/webhook-events` |  |
 
-## IntegrationPublic
+## Integration · Licence activations
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/licenses` |  |
+| POST | `/api/v1/licenses` |  |
+| GET | `/api/v1/licenses/{id}` |  |
+| POST | `/api/v1/licenses/{id}/reveal` |  |
+| POST | `/api/v1/licenses/{id}/suspend` |  |
+| POST | `/api/v1/licenses/{id}/reinstate` |  |
+| POST | `/api/v1/licenses/{id}/revoke` |  |
+| POST | `/api/v1/licenses/{id}/reset` |  |
+
+## Integration · Public website API
 
 | Method | Path | Mô tả |
 |---|---|---|
 | GET | `/api/integration/v1/ping` |  |
 | POST | `/api/integration/v1/{kind}` |  |
 | POST | `/api/integration/v1/webhook/events` |  |
+| GET | `/api/integration/v1/customers/status` |  |
+| POST | `/api/integration/v1/licenses/activate` |  |
+| POST | `/api/integration/v1/licenses/verify` |  |
+
+## Integration · Trials
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/trials` |  |
+| POST | `/api/v1/trials` |  |
+| GET | `/api/v1/trials/{id}` |  |
+| POST | `/api/v1/trials/{id}/activate` |  |
+| POST | `/api/v1/trials/{id}/extend` |  |
+| POST | `/api/v1/trials/{id}/convert` |  |
+| POST | `/api/v1/trials/{id}/cancel` |  |
 
 ## KnowledgeBase
 
@@ -334,6 +439,31 @@
 | GET | `/api/v1/kb/{id}` |  |
 | PUT | `/api/v1/kb/{id}` |  |
 | DELETE | `/api/v1/kb/{id}` |  |
+
+## LeadAssignmentRules
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/lead-assignment-rules` |  |
+| POST | `/api/v1/lead-assignment-rules` |  |
+| GET | `/api/v1/lead-assignment-rules/{id}` |  |
+| PUT | `/api/v1/lead-assignment-rules/{id}` |  |
+| DELETE | `/api/v1/lead-assignment-rules/{id}` |  |
+| POST | `/api/v1/lead-assignment-rules/test` |  |
+
+## LeadEnrichment
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/leads/{id}/enrichment` |  |
+| GET | `/api/v1/leads/{id}/merge-candidates` |  |
+| POST | `/api/v1/leads/{id}/merge` |  |
+
+## LeadNurture
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/leads/{leadId}/nurture` |  |
 
 ## Leads
 
@@ -367,6 +497,12 @@
 |---|---|---|
 | GET | `/api/v1/message-logs` |  |
 
+## MessageRepliesIntegration
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/integration/v1/message-replies` |  |
+
 ## MessageTemplates
 
 | Method | Path | Mô tả |
@@ -377,6 +513,14 @@
 | PUT | `/api/v1/message-templates/{id}` |  |
 | DELETE | `/api/v1/message-templates/{id}` |  |
 | POST | `/api/v1/message-templates/{id}/preview` |  |
+
+## MessagingCallbacks
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/public/messaging/zalo/webhook` |  |
+| GET | `/api/public/messaging/esms/callback` |  |
+| POST | `/api/public/messaging/esms/callback` |  |
 
 ## MessagingProviders
 
@@ -413,6 +557,37 @@
 | GET | `/api/v1/notifications/unread-count` |  |
 | POST | `/api/v1/notifications/{id}/read` |  |
 | POST | `/api/v1/notifications/read-all` |  |
+
+## NurtureEnrollments
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/marketing/nurture-enrollments/{id}` |  |
+| POST | `/api/v1/marketing/nurture-enrollments/{id}/exit` |  |
+| POST | `/api/v1/marketing/nurture-enrollments/{id}/replied` |  |
+
+## NurtureSequences
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/marketing/nurture-sequences` |  |
+| POST | `/api/v1/marketing/nurture-sequences` |  |
+| GET | `/api/v1/marketing/nurture-sequences/{id}` |  |
+| PUT | `/api/v1/marketing/nurture-sequences/{id}` |  |
+| DELETE | `/api/v1/marketing/nurture-sequences/{id}` |  |
+| POST | `/api/v1/marketing/nurture-sequences/{id}/activate` |  |
+| POST | `/api/v1/marketing/nurture-sequences/{id}/pause` |  |
+| POST | `/api/v1/marketing/nurture-sequences/{id}/archive` |  |
+| GET | `/api/v1/marketing/nurture-sequences/{id}/stats` |  |
+| GET | `/api/v1/marketing/nurture-sequences/{id}/enrollments` |  |
+| POST | `/api/v1/marketing/nurture-sequences/{id}/enroll` |  |
+
+## NurtureTracking
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/public/nurture/c/{token}` |  |
+| GET | `/api/public/nurture/o/{token}` |  |
 
 ## Opportunities
 
@@ -500,6 +675,15 @@
 | GET | `/api/v1/portal/payment-proofs` |  |
 | POST | `/api/v1/portal/payment-proofs` |  |
 
+## PortalPhone
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/phone` |  |
+| POST | `/api/v1/portal/phone/otp` |  |
+| POST | `/api/v1/portal/phone/verify` |  |
+| PUT | `/api/v1/portal/phone/reminders` |  |
+
 ## PortalProjectDocuments
 
 | Method | Path | Mô tả |
@@ -523,6 +707,18 @@
 |---|---|---|
 | PUT | `/api/v1/product-modules/{id}` |  |
 | DELETE | `/api/v1/product-modules/{id}` |  |
+
+## ProductPackages
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/product-packages` |  |
+| POST | `/api/v1/product-packages` |  |
+| GET | `/api/v1/product-packages/{id}` |  |
+| PUT | `/api/v1/product-packages/{id}` |  |
+| DELETE | `/api/v1/product-packages/{id}` |  |
+| GET | `/api/v1/product-packages/{id}/versions/{versionNo}` |  |
+| POST | `/api/v1/product-packages/{id}/active` |  |
 
 ## Products
 
@@ -721,6 +917,17 @@
 | PUT | `/api/v1/sla-policies/{id}` |  |
 | POST | `/api/v1/sla-policies/scan` |  |
 
+## SmsBudget
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/messaging/sms/budget` |  |
+| PUT | `/api/v1/messaging/sms/budget` |  |
+| GET | `/api/v1/messaging/sms/dashboard` |  |
+| GET | `/api/v1/messaging/customer-reminders` |  |
+| PUT | `/api/v1/messaging/customer-reminders` |  |
+| POST | `/api/v1/messaging/customer-reminders/run` |  |
+
 ## SupportSla
 
 | Method | Path | Mô tả |
@@ -844,4 +1051,20 @@
 | PUT | `/api/v1/settings/retention` |  |
 | POST | `/api/v1/settings/retention/preview` |  |
 | POST | `/api/v1/settings/retention/purge` |  |
+
+## ZaloOa
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/messaging/zalo/status` |  |
+| POST | `/api/v1/messaging/zalo/connect` |  |
+| POST | `/api/v1/messaging/zalo/oauth-callback` |  |
+| POST | `/api/v1/messaging/zalo/refresh` |  |
+| POST | `/api/v1/messaging/zalo/disconnect` |  |
+| GET | `/api/v1/messaging/zalo/templates` |  |
+| POST | `/api/v1/messaging/zalo/templates/sync` |  |
+| GET | `/api/v1/messaging/zalo/templates/{id}` |  |
+| GET | `/api/v1/messaging/zalo/templates/{id}/mappings` |  |
+| POST | `/api/v1/messaging/zalo/templates/{id}/mappings` |  |
+| GET | `/api/v1/messaging/zalo/inbound` |  |
 

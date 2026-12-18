@@ -6,26 +6,26 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 
 | # | Hạng mục (theo đặc tả) | Trạng thái | Ghi chú |
 |---|---|---|---|
-| 1 | Integration hub 4 website (API key, HMAC, rate limit, IP allowlist, idempotency, audit, retry, webhook callback) | ✅ Hoàn thành | SDK TypeScript/PHP + test vector; `docs/INTEGRATION_GUIDE.md` |
+| 1 | Integration hub 4 website (đăng ký ứng dụng, scope, xoay API key, HMAC, rate limit, IP allowlist, idempotency, audit, retry, webhook đăng ký nhiều URL, dùng thử và kích hoạt bản quyền, trang tài liệu cho bên tích hợp) | ✅ Hoàn thành | SDK TypeScript/PHP + test vector; `docs/INTEGRATION_GUIDE.md` |
 | 2 | Đồng bộ hai chiều chống vòng lặp | ✅ | Origin/causation tracking |
-| 3 | AI Lead Discovery hợp lệ (không vượt CAPTCHA/đăng nhập, không bịa liên hệ) | ✅ | Google Places + phân tích trang chủ theo robots.txt; chưa chạy với key thật |
-| 4 | Chấm điểm lead 0–100 có giải thích | ✅ | 8 tiêu chí, HOT/WARM/COLD |
-| 5 | Marketing automation: Email, Zalo OA, SMS, campaign builder, giới hạn tần suất, consent | ✅ | Zalo chỉ cho tin giao dịch (ZNS); chiến dịch marketing dùng Email/SMS |
-| 6 | Sales CRM: lead, khách hàng, liên hệ, cơ hội 12 giai đoạn, hoạt động, sản phẩm (bản quyền vĩnh viễn mặc định) | ✅ | |
+| 3 | AI Lead Discovery hợp lệ (không vượt CAPTCHA/đăng nhập, không bịa liên hệ) | ✅ | Google Places, API tìm kiếm web (Google CSE/Bing/Brave), tra cứu doanh nghiệp theo MST, nhập file, phân tích trang chủ theo robots.txt, hạn mức theo nguồn; chưa chạy với key thật |
+| 4 | Chấm điểm lead 0–100 có giải thích; làm giàu dữ liệu, phát hiện và gộp lead trùng, quy tắc phân công | ✅ | 8 tiêu chí, HOT/WARM/COLD, trọng số cấu hình được |
+| 5 | Marketing automation: Email (SMTP/SendGrid/SES/Mailgun, xác thực tên miền, bounce và danh sách chặn, trình thiết kế, AI viết nội dung), Zalo OA (OAuth, mẫu ZNS, tin trả lời), SMS (OTP, ngân sách), campaign builder (chờ phản hồi, rẽ nhánh, cập nhật cơ hội, chuyển đổi lead), chuỗi nuôi dưỡng, giới hạn tần suất, consent | ✅ | Zalo chỉ cho tin giao dịch (ZNS); chưa chạy với tài khoản nhà cung cấp thật |
+| 6 | Sales CRM: lead, khách hàng, liên hệ, cơ hội 12 giai đoạn, hoạt động, sản phẩm và gói sản phẩm (bản quyền vĩnh viễn mặc định) | ✅ | |
 | 7 | Báo giá (gửi email, link xem có theo dõi), hợp đồng (phụ lục, luồng ký điện tử), thanh toán (chứng từ chuyển khoản, nhập sao kê và khớp giao dịch); chỉ triển khai khi đủ điều kiện hợp đồng + thanh toán | ✅ | `contract.deployment_ready` đúng một lần; ký điện tử cần viết provider cho nhà cung cấp được chọn |
 | 8 | Quản lý dự án khách hàng: WBS, Gantt (phụ thuộc, mốc, đường găng, baseline), ma trận kỹ năng, checklist HrOnline/ConBase/LandCore (mẫu checklist sửa được), tài liệu theo loại/giai đoạn có phiên bản, lịch họp & đào tạo có biên bản/điểm danh, trao đổi có @nhắc tên và đính kèm, checklist + lịch sử thay đổi + người phê duyệt/phối hợp cho từng công việc, gợi ý nhân sự theo kỹ năng và tải việc, nhắc việc quá hạn, dashboard dự án | ✅ | Tạo dự án tự động từ hợp đồng |
 | 9 | Cổng khách hàng: dashboard (giai đoạn hiện tại, mốc nghiệm thu, lịch họp sắp tới), tiến độ, trao đổi, tài liệu được chia sẻ, lịch sử đào tạo, upload dữ liệu có phiên bản và gửi bản sửa (quét virus), phê duyệt có audit | ✅ | Chia sẻ tài liệu cần kết quả quét CLEAN (ClamAV trong docker-compose) |
 | 10 | Hỗ trợ: ticket, SLA theo gói hỗ trợ, cảnh báo trước hạn và báo lên quản lý, hạn thỏa thuận với khách, chuyển ticket thành cơ hội nâng cấp, bug/change request, không tự cam kết làm miễn phí | ✅ | Vai trò mới SUPPORT_MANAGER |
 | 11 | Gia hạn: điều khoản dịch vụ (bảo trì, hosting, hỗ trợ, bảo hành), chu kỳ nhắc cấu hình được (mặc định 90/60/30/7/0 và sau hết hạn), hồ sơ gia hạn, báo giá gia hạn; Customer Success: khách hàng 360, sản phẩm đang dùng, điểm sức khỏe, rủi ro rời bỏ, bán thêm | ✅ | |
-| 12 | AI agents: Sales, Marketing, Project, Support, Management; chỉ dữ liệu thật; hành động quan trọng cần xác nhận | ✅ | Chưa gọi Anthropic API thật |
+| 12 | AI agents: Sales, Marketing, Project, Support, Management (dự báo pipeline, rủi ro deal/dự án/gia hạn, hiệu quả chiến dịch, gợi ý xử lý ticket, nháp báo giá/chiến dịch/mẫu tin); chỉ dữ liệu thật; hành động quan trọng cần xác nhận; nút "Hỏi AI" trên trang chi tiết | ✅ | Chưa gọi Anthropic API thật |
 | 13 | Automation engine dùng chung: hành động tạo báo giá/hợp đồng/công việc/ticket/nhắc việc, chạy AI agent; trigger theo lịch và khách không hoạt động; chạy lại lần lỗi; phiên bản và rollback | ✅ | Workflow builder trực quan |
 | 14 | Dashboard, báo cáo (marketing, dự án, ticket, gia hạn; drill-down; Excel/PDF), RBAC 16 vai trò + phạm vi dữ liệu, lịch hoạt động, trang thông báo, quản lý phiên đăng nhập, tìm kiếm toàn cục, cấu hình chấm điểm lead, chính sách lưu trữ dữ liệu, giao diện vi/en | ✅ | |
 | 15 | Tài liệu ARCHITECTURE, DATABASE_DESIGN, API_DOCUMENTATION, INTEGRATION_GUIDE, AUTOMATION_GUIDE, DEPLOYMENT_GUIDE, TEST_REPORT, PROJECT_PROGRESS | ✅ | DATABASE_DESIGN và API_DOCUMENTATION sinh tự động từ hệ thống thật |
 
 ## Số liệu
 
-- Backend có 43 migration, 109 bảng và 447 endpoint API.
-- 773 test backend, 321 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
+- Backend có 51 migration, 144 bảng và 570 endpoint API.
+- 908 test backend, 402 test frontend và 5 test E2E trên hệ thống thật, tất cả đều pass.
 - Rà soát độc lập (bảo mật, nghiệp vụ, giao diện) tìm 29 lỗi có test chứng minh; tất cả đã sửa.
 - Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;
@@ -34,7 +34,7 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 
 ## Việc còn lại / rủi ro đã biết
 
-1. **Kết nối dịch vụ thật chưa kiểm chứng** (SMTP, Zalo ZNS, eSMS, Anthropic, Google Places, ClamAV, eContract, ngân hàng) — cần khoá/tài khoản thật; xem `TEST_REPORT.md` §5.
+1. **Kết nối dịch vụ thật chưa kiểm chứng** (SMTP, SendGrid/SES/Mailgun, Zalo OA/ZNS, eSMS, Anthropic, Google Places, Google CSE/Bing/Brave, API tra cứu doanh nghiệp, ClamAV, eContract, ngân hàng) — cần khoá/tài khoản thật; xem `TEST_REPORT.md` §5.
 2. **CI GitHub Actions:** đã chạy trên GitHub, cả 3 job (backend, frontend, Docker image + compose) đều xanh; CI và image web dùng Node 22.
 3. **AI agent:** đã xử lý — ngân sách token toàn tổ chức/ngày (`dailyTokenBudgetOrg`, mặc định 2.000.000, 0 = không giới hạn; 422
    `ai_org_token_budget_exceeded`; `GET /ai/usage` trả thêm `orgUsed/orgLimit/orgRemaining`); cổng kiểm chứng câu trả lời (`groundingMode`
