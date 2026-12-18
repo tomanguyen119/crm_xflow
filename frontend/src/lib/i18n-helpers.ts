@@ -16,7 +16,8 @@ export type EnumGroup =
   | 'webhookStatus' | 'syncStatus' | 'workflowStatus' | 'executionStatus' | 'channel' | 'purpose' | 'messageStatus' | 'dataScope'
   | 'scanStatus' | 'discoveryStatus' | 'userType' | 'language' | 'nodeType' | 'report'
   | 'projectStatus' | 'health' | 'projectRole' | 'projectTaskStatus' | 'dependencyType' | 'approvalType' | 'approvalStatus' | 'dataCategory' | 'dataStatus' | 'ticketType' | 'ticketPriority' | 'ticketStatus' | 'ticketChannel' | 'scopeDecision' | 'crStatus' | 'kbStatus'
-  | 'campaignStatus' | 'recipientStatus' | 'skipReason' | 'segmentEntity' | 'segmentMatch' | 'segmentOp' | 'segmentField';
+  | 'campaignStatus' | 'recipientStatus' | 'skipReason' | 'segmentEntity' | 'segmentMatch' | 'segmentOp' | 'segmentField'
+  | 'aiAgent' | 'aiActionType' | 'aiActionStatus' | 'aiOutcome' | 'aiConvStatus';
 
 export function enumLabel(group: EnumGroup, code: string | null | undefined): string {
   if (code === null || code === undefined || code === '') return '—';

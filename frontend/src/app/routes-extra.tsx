@@ -14,6 +14,8 @@ const discovery = () => import('@/pages/discovery/DiscoveryPages') as unknown as
 const executions = () => import('@/pages/automation/ExecutionsPage') as unknown as Promise<Mod>;
 const campaigns = () => import('@/pages/marketing/CampaignPages') as unknown as Promise<Mod>;
 const segments = () => import('@/pages/marketing/SegmentPages') as unknown as Promise<Mod>;
+const aiPages = () => import('@/pages/ai/AiPages') as unknown as Promise<Mod>;
+const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -38,6 +40,11 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/marketing/segments', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentsPage') },
   { path: '/marketing/segments/:id', perm: { anyOf: [P.CampaignsView, P.SegmentsManage] }, element: named(segments, 'SegmentEditorPage') },
   { path: '/marketing/tags', perm: P.SegmentsManage, element: named(() => import('@/pages/marketing/TagsPage') as unknown as Promise<Mod>, 'TagsPage') },
+  { path: '/ai', perm: P.AiUse, element: named(aiChat, 'AiChatPage') },
+  { path: '/ai/c/:id', perm: P.AiUse, element: named(aiChat, 'AiChatPage') },
+  { path: '/ai/actions', perm: P.AiUse, element: named(aiPages, 'AiActionsPage') },
+  { path: '/ai/insights', perm: P.AiUse, element: named(aiPages, 'AiInsightsPage') },
+  { path: '/ai/settings', perm: [P.AiUse, P.AiSettingsManage], element: named(aiPages, 'AiSettingsPage') },
   { path: '/reports', perm: { anyOf: [P.DashboardView, P.ReceivablesView] }, element: page(() => import('@/pages/reports/ReportsPage')) },
   { path: '/system/users', perm: P.UsersView, element: page(() => import('@/pages/system/UsersPage')) },
   { path: '/system/roles', perm: P.RolesManage, element: page(() => import('@/pages/system/RolesPage')) },

@@ -21,6 +21,7 @@ export const P = {
   SlaManage: 'sla.manage', KbManage: 'kb.manage',
   PortalAccess: 'portal.access', PortalApprove: 'portal.approve', PortalTickets: 'portal.tickets',
   CampaignsView: 'campaigns.view', CampaignsManage: 'campaigns.manage', CampaignsApprove: 'campaigns.approve', SegmentsManage: 'segments.manage',
+  AiUse: 'ai.use', AiActionsConfirm: 'ai.actions.confirm', AiSettingsManage: 'ai.settings.manage', AiAgentsManagement: 'ai.agents.management',
   UsersView: 'users.view', UsersManage: 'users.manage', RolesManage: 'roles.manage', AuditView: 'audit.view', SettingsManage: 'settings.manage',
 } as const;
 

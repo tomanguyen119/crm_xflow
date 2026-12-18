@@ -139,6 +139,7 @@ scripts/          screenshot-login.mjs
 | Lead discovery | `/discovery/campaigns`, `/discovery/results` (approve/reject), `/discovery/sources` |
 | Marketing campaigns | `/marketing/campaigns`, `/marketing/campaigns/:id`; detail described below |
 | Segments and tags | `/marketing/segments`, `/marketing/segments/:id` (segment builder), `/marketing/tags` |
+| AI Agent | `/ai`, `/ai/c/:id` (chat), `/ai/actions` (proposed actions inbox), `/ai/insights` (management digests), `/ai/settings`; details below |
 | Reports | `/reports` (any report from `reports/{name}`, totals row, xlsx download) |
 | Projects | `/projects`, `/projects/:id`; detail described below |
 | Support | `/tickets`, `/tickets/:id`; detail described below |
@@ -187,6 +188,24 @@ The tickets list has filters, including SLA-risk-only and open-only.
   - Recipients: paged, with status and variant filters, and the skip reason for each recipient.
   - Stats: KPI tiles, the funnel, skipped by reason, excluded from the audience, per-variant table and chart, and per-link clicks. Stats refresh every 15 seconds while the campaign is SENDING.
 
+**AI Agent Center (`/ai`)**: the menu group is gated by `ai.use`. It is staff only, because customer accounts are redirected to `/portal` by the StaffOnly guard.
+- The agent picker shows only the agents returned by `GET ai/agents`, with their tools.
+- A usage meter reads `GET ai/usage`, and is updated from the `budget` returned by each turn.
+- The conversation list shows active or archived conversations, and conversations can be archived and reopened.
+- Chat: a turn is synchronous, so the UI shows a pending bubble and a "thinking" state until the answer arrives. There is no streaming. The first message of a new conversation is sent as `POST ai/conversations {agentType, message}`.
+- Answers:
+  - `[TYPE#id]` citations become links (`lib/ai.ts` `parseAnswer` / `recordRoute`), but only when the backend verified them, meaning they appear in `citations`.
+  - Unverified citations and unverified numbers are flagged.
+  - REFUSED, MAX_ITERATIONS, BUDGET_EXCEEDED and MAX_TOKENS outcomes get a notice.
+  - API errors 422 `ai_token_budget_exceeded`, `ai_conversation_archived`, `ai_conversation_full`, `ai_not_configured`, `ai_provider_error`, and 409 (busy) are shown inline.
+- Each turn has a collapsible tool-call trace: tool name, duration, error flag, result summary, arguments and records.
+- Proposed actions are shown inline under the answer of their turn, and also in the inbox.
+  - Actions carry no turn id, so they are matched to a turn by time.
+  - The inbox filters by status, action type and "mine only". The API has no agent filter, so the agent filter applies to the loaded page only.
+- Each action shows a preview of what it will do: current → proposed for a status, owner or quotation-notes change, and the message preview for SEND_MESSAGE.
+- Confirm and reject need `ai.actions.confirm`, and confirm also needs `canConfirm`; the missing `requiredPermissions` are listed. Errors 403, 404 and 409 get specific messages. The reject note is optional, as in the API.
+- "Run digest now" and the settings page require `ai.settings.manage`, because that is what the API checks.
+
 **Customer portal (`/portal`)** provides:
 - A dashboard with pending approvals, open tickets, tickets waiting for the customer, contracts and amounts due.
 - Project detail with progress, phases and tasks, Gantt, approve/reject (a note is required to reject), data upload and discussion.
@@ -232,4 +251,5 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `workflow.test.ts`: the workflow builder's validator mirror.
 - `delivery.test.ts`: Gantt layout, SLA states, the ticket transition table.
 - `segments.test.ts`: the segment rule editor logic (value editor by kind/op, field/op changes, entity filtering, validation against meta limits, normalisation).
+- `ai.test.ts`: citation parsing and linking (verified vs unverified, edge cases, routes), turn grouping, action previews, budget fraction.
 - `campaigns.test.ts`: A/B variant validation and even splits, link validation, tracking warning parsing.

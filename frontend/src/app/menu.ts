@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   BarChart3, Bell, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag,
+  Settings2, ShieldCheck, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { P } from '@/lib/permissions';
@@ -78,6 +78,14 @@ export const menu: MenuGroup[] = [
       { key: 'tickets', label: 'tickets', to: '/tickets', icon: LifeBuoy, perm: P.TicketsView },
       { key: 'sla', label: 'slaPolicies', to: '/sla-policies', icon: Globe, perm: P.TicketsView },
       { key: 'kb', label: 'knowledgeBase', to: '/kb', icon: BookOpen, perm: P.TicketsView },
+    ],
+  },
+  {
+    key: 'ai', label: 'ai', items: [
+      { key: 'aiChat', label: 'aiChat', to: '/ai', icon: Bot, perm: P.AiUse },
+      { key: 'aiActions', label: 'aiActions', to: '/ai/actions', icon: Inbox, perm: P.AiUse },
+      { key: 'aiInsights', label: 'aiInsights', to: '/ai/insights', icon: Lightbulb, perm: P.AiUse },
+      { key: 'aiSettings', label: 'aiSettings', to: '/ai/settings', icon: Settings2, perm: [P.AiUse, P.AiSettingsManage] },
     ],
   },
   {
