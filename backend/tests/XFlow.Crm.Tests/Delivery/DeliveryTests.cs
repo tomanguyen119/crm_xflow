@@ -205,7 +205,26 @@ SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000,
         uploaded.GetProperty("isCustomerVisible").GetBoolean().Should().BeTrue();
         (await portal.DeleteAsync($"/api/v1/files/{fileId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        await Post(portal, $"/api/v1/portal/projects/{projectId}/data-submissions", new { fileId = 999999, category = "EMPLOYEES", title = "x" }, HttpStatusCode.BadRequest);
+        await Post(portal, $"/api/v1/portal/projects/{projectId}/data-submissions", new { fileId = 999999, category = "EMPLOYEES", title = "x" }, HttpStatusCode.NotFound);
+
+        // staff files of the project – even ones shared with the customer – cannot be submitted as customer data (404, nothing changes)
+        HttpContent StaffForm(bool visible)
+        {
+            var form = (MultipartFormDataContent)Form();
+            form.Add(new StringContent(visible ? "true" : "false"), "isCustomerVisible");
+            return form;
+        }
+        var shared = (await Json(await pm.PostAsync("/api/v1/files", StaffForm(true)), HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        var internalFile = (await Json(await pm.PostAsync("/api/v1/files", StaffForm(false)), HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        await Post(portal, $"/api/v1/portal/projects/{projectId}/data-submissions", new { fileId = shared, category = "OTHER", title = "x" }, HttpStatusCode.NotFound);
+        await Post(portal, $"/api/v1/portal/projects/{projectId}/data-submissions", new { fileId = internalFile, category = "OTHER", title = "x" }, HttpStatusCode.NotFound);
+        (await portal.GetAsync($"/api/v1/files/{internalFile}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // approvals may only reference a customer-visible file of the same project
+        await Post(pm, $"/api/v1/projects/{projectId}/approvals", new { approvalType = "BUSINESS_DOCUMENT", title = "Duyệt tài liệu", fileId = internalFile }, HttpStatusCode.UnprocessableEntity);
+        await Post(pm, $"/api/v1/projects/{projectId}/approvals", new { approvalType = "BUSINESS_DOCUMENT", title = "Duyệt tài liệu", fileId = 999999 }, HttpStatusCode.BadRequest);
+        await Post(pm, $"/api/v1/projects/{projectId}/approvals", new { approvalType = "BUSINESS_DOCUMENT", title = "Duyệt tài liệu", fileId = shared });
+
         var sub = await Post(portal, $"/api/v1/portal/projects/{projectId}/data-submissions", new { fileId, category = "EMPLOYEES", title = "Danh sách nhân viên" });
         var subId = sub.GetProperty("id").GetInt64();
         await Post(pm, $"/api/v1/projects/{projectId}/data-submissions/{subId}/review", new { status = "VALID", reviewNote = "Dữ liệu hợp lệ" }, HttpStatusCode.NoContent);

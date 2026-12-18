@@ -22,8 +22,12 @@ namespace XFlow.Crm.Infrastructure.Identity;
 /// <param name="OwnerSql">SQL expression (alias e) of the owning user for data-scope checks; null = no data-scope check.</param>
 /// <param name="CustomerSql">SQL expression (alias e) of the customer id; null = never visible to customer-portal users.</param>
 /// <param name="CustomerCanUpload">Portal users of the owning customer may upload (e.g. project data, ticket evidence). Uploads are still virus-scanned.</param>
+/// <param name="StaffAccess">Optional record-level access rule for staff when visibility is not a plain owner column (e.g. project
+/// membership). Returns a SQL predicate on alias <c>e</c> and its parameters; it replaces the <paramref name="OwnerSql"/> data-scope check.
+/// It must be the same rule the owning module applies to the record itself, so files are never more visible than their record.</param>
 public sealed record FileEntityDefinition(string EntityType, string Table, string ReadPermission, string WritePermission,
-    string? OwnerSql, string? CustomerSql, bool CustomerCanUpload = false);
+    string? OwnerSql, string? CustomerSql, bool CustomerCanUpload = false,
+    Func<ICurrentUser, (string Sql, DynamicParameters Params)>? StaffAccess = null);
 
 public sealed partial class FileService
 {
@@ -31,7 +35,9 @@ public sealed partial class FileService
     {
         new("LEAD", "crm.Leads", Permissions.LeadsView, Permissions.LeadsUpdate, "e.OwnerUserId", null),
         new("CUSTOMER", "crm.Customers", Permissions.CustomersView, Permissions.CustomersUpdate, "e.OwnerUserId", "e.Id"),
-        new("CONTACT", "crm.Contacts", Permissions.CustomersView, Permissions.CustomersUpdate, null, "e.CustomerId"),
+        // contacts are scoped by their customer's owner (as ContactService does)
+        new("CONTACT", "crm.Contacts", Permissions.CustomersView, Permissions.CustomersUpdate,
+            "(SELECT cu.OwnerUserId FROM crm.Customers cu WHERE cu.Id = e.CustomerId AND cu.IsDeleted = 0)", "e.CustomerId"),
         new("OPPORTUNITY", "crm.Opportunities", Permissions.OpportunitiesView, Permissions.OpportunitiesUpdate, "e.OwnerUserId", "e.CustomerId"),
         new("QUOTATION", "sales.Quotations", Permissions.QuotationsView, Permissions.QuotationsUpdate, "e.OwnerUserId", "e.CustomerId"),
         new("CONTRACT", "sales.Contracts", Permissions.ContractsView, Permissions.ContractsUpdate, "e.OwnerUserId", "e.CustomerId"),
@@ -85,7 +91,8 @@ public sealed partial class FileService
         }
 
         if (!_user.Permissions.Contains(write ? def.WritePermission : def.ReadPermission)) throw new ForbiddenException();
-        var (scopeSql, p) = def.OwnerSql is null ? ("1=1", new DynamicParameters()) : DataScopeFilter.For(_user, def.OwnerSql);
+        var (scopeSql, p) = def.StaffAccess is not null ? def.StaffAccess(_user)
+            : def.OwnerSql is null ? ("1=1", new DynamicParameters()) : DataScopeFilter.For(_user, def.OwnerSql);
         p.Add("entityId", entityId);
         var inScope = await conn.QuerySingleOrDefaultAsync<int?>(new CommandDefinition(
             $"SELECT CASE WHEN {scopeSql} THEN 1 ELSE 0 END FROM {def.Table} e WHERE e.Id=@entityId AND e.IsDeleted=0", p, cancellationToken: ct));

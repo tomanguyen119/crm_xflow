@@ -60,9 +60,19 @@ public sealed class ProjectService
     private static string ScopeSql(ICurrentUser u, DynamicParameters p)
     {
         if (u.CustomerId is not null) { p.Add("scopeCustomer", u.CustomerId); return "p.CustomerId = @scopeCustomer"; }
-        if (u.DataScope == DataScope.All) return "1=1";
-        p.Add("scopeUser", u.UserId ?? -1);
-        return "(p.ProjectManagerId = @scopeUser OR EXISTS (SELECT 1 FROM prj.ProjectMembers m WHERE m.ProjectId = p.Id AND m.UserId = @scopeUser))";
+        var (sql, sp) = StaffAccessFilter(u, "p");
+        p.AddDynamicParams(sp);
+        return sql;
+    }
+
+    /// <summary>Staff visibility of a project (alias <paramref name="alias"/>): ALL data scope, the project manager, or a project member.
+    /// Same rule as <see cref="LoadAccessibleAsync"/>; also used for files attached to projects.</summary>
+    public static (string Sql, DynamicParameters Params) StaffAccessFilter(ICurrentUser u, string alias)
+    {
+        var p = new DynamicParameters();
+        if (u.DataScope == DataScope.All) return ("1=1", p);
+        p.Add("__prjUser", u.UserId ?? -1);
+        return ($"({alias}.ProjectManagerId = @__prjUser OR EXISTS (SELECT 1 FROM prj.ProjectMembers m WHERE m.ProjectId = {alias}.Id AND m.UserId = @__prjUser))", p);
     }
 
     // ------------------------------------------------------------------ queries
@@ -712,9 +722,14 @@ OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ParentId, @uid, @Body, @isInter
         string? fileHash = null; int? fileVersion = null;
         if (r.FileId is not null)
         {
-            var f = await c.QuerySingleOrDefaultAsync<(string Sha256, int VersionNo, string EntityType, long EntityId)>(
-                "SELECT Sha256, VersionNo, EntityType, EntityId FROM core.Files WHERE Id=@FileId AND IsDeleted=0", new { r.FileId });
-            if (f.Sha256 is null) throw ValidationException.For("fileId", "File not found.");
+            // the document to approve must be a file of this project that the customer can open
+            var f = await c.QuerySingleOrDefaultAsync<(string Sha256, int VersionNo, bool IsCustomerVisible)>(
+                "SELECT Sha256, VersionNo, IsCustomerVisible FROM core.Files WHERE Id=@FileId AND EntityType='PROJECT' AND EntityId=@projectId AND IsDeleted=0",
+                new { r.FileId, projectId });
+            if (f.Sha256 is null) throw ValidationException.For("fileId", "File not found on this project.");
+            if (!f.IsCustomerVisible)
+                throw new BusinessRuleException("file_not_customer_visible",
+                    "Tệp cần phê duyệt phải được chia sẻ với khách hàng / The file to approve must be shared with the customer (isCustomerVisible).");
             fileHash = f.Sha256; fileVersion = f.VersionNo;
         }
         if (r.TaskId is not null)
@@ -791,12 +806,25 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
         Validate(!string.IsNullOrWhiteSpace(title), "title", "Title is required.");
         await using var c = await _db.OpenAsync(ct);
         var p = await LoadAccessibleAsync(c, projectId);
-        var file = await c.QuerySingleOrDefaultAsync<(long Id, string ScanStatus)>(
-            "SELECT Id, ScanStatus FROM core.Files WHERE Id=@fileId AND EntityType='PROJECT' AND EntityId=@projectId AND IsDeleted=0", new { fileId, projectId });
-        if (file.Id == 0) throw ValidationException.For("fileId", "Upload the file to this project first.");
+        // A portal user may only submit a file that a user of their own customer uploaded to this project through the portal
+        // (such uploads are customer-visible by construction). Staff files are never re-classified: an internal file id –
+        // sequential and guessable – is answered with 404 so its existence is not revealed.
+        var file = await c.QuerySingleOrDefaultAsync<(long Id, string ScanStatus)>(@"
+SELECT f.Id, f.ScanStatus FROM core.Files f
+WHERE f.Id=@fileId AND f.EntityType='PROJECT' AND f.EntityId=@projectId AND f.IsDeleted=0
+  AND (@cust=0 OR (f.IsCustomerVisible=1 AND EXISTS (SELECT 1 FROM sec.Users u WHERE u.Id=f.CreatedBy AND u.UserType='CUSTOMER' AND u.CustomerId=@customerId)))",
+            new { fileId, projectId, cust = IsCustomer ? 1 : 0, customerId = _user.CustomerId });
+        if (file.Id == 0)
+        {
+            if (IsCustomer)
+            {
+                _log.LogWarning("Portal user {UserId} tried to submit file {FileId} that is not their own upload on project {ProjectId}", _user.UserId, fileId, projectId);
+                throw new NotFoundException("File", fileId);
+            }
+            throw ValidationException.For("fileId", "Upload the file to this project first.");
+        }
         if (file.ScanStatus == "INFECTED") throw new BusinessRuleException("file_infected", "The file failed the virus scan.");
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        if (IsCustomer) await c.ExecuteAsync("UPDATE core.Files SET IsCustomerVisible=1 WHERE Id=@fileId", new { fileId }, tx);
         var id = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.DataSubmissions (ProjectId, FileId, Category, Title, Note, SubmittedBy)
 OUTPUT INSERTED.Id VALUES (@projectId, @fileId, @category, @title, @note, @uid)", new { projectId, fileId, category, title, note, uid = _user.UserId }, tx);
         if (IsCustomer && Notifier is { } n)

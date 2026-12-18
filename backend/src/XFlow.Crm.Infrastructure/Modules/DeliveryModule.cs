@@ -26,10 +26,12 @@ public static class DeliveryModule
         services.AddScoped<IDomainEventHandler, DeploymentReadyHandler>();
 
         // attachments: customers may upload project data and ticket evidence through the portal (virus-scanned by FileService)
+        // project files follow project access (ALL scope, PM or member) – the same rule as ProjectService
         services.AddSingleton(new FileEntityDefinition("PROJECT", "prj.Projects", ProjectPermissions.View, ProjectPermissions.Manage,
-            "e.ProjectManagerId", "e.CustomerId", CustomerCanUpload: true));
+            null, "e.CustomerId", CustomerCanUpload: true, StaffAccess: u => ProjectService.StaffAccessFilter(u, "e")));
+        // tickets are visible to all support-capable staff by design (tickets.view, no data scope): their files follow the ticket
         services.AddSingleton(new FileEntityDefinition("TICKET", "sup.Tickets", SupportPermissions.TicketsView, SupportPermissions.TicketsManage,
-            "e.AssigneeUserId", "e.CustomerId", CustomerCanUpload: true));
+            null, "e.CustomerId", CustomerCanUpload: true));
 
         services.AddActorOverride();
         if (configuration.GetValue("Workers:Enabled", true))
