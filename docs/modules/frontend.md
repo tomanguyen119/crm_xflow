@@ -1,0 +1,213 @@
+# Frontend (web app + customer portal)
+
+React 18 + strict TypeScript + Vite single-page app in `frontend/`. It has two areas:
+
+- the staff CRM, at `/`, which uses a sidebar layout;
+- the customer portal, at `/portal`, which uses a top-nav layout and is meant for accounts with `userType = CUSTOMER`.
+
+Customer accounts that open a staff route are redirected to `/portal`. Staff accounts that open `/portal` see a notice that links back to the CRM.
+
+**Stack:**
+- Tailwind (brand indigo scale with a teal `accent` scale)
+- React Router 6, TanStack Query 5
+- react-hook-form + zod
+- i18next (`vi` is the default, `en` is also supported)
+- @dnd-kit (Kanban), recharts (dashboards), @xyflow/react (workflow builder)
+- `qrcode` (2FA QR), lucide-react icons
+
+## Run
+
+```bash
+cd frontend
+npm ci
+cp .env.example .env.local        # optional
+npm run dev                       # http://localhost:5173, proxies /api -> http://localhost:5080
+npm run build                     # tsc -b && vite build -> dist/
+npm run preview                   # serves dist/ with the same /api proxy
+npm run lint                      # eslint, zero warnings allowed
+npm test                          # vitest (unit tests)
+npm run e2e                       # Playwright smoke tests (see below)
+npm run screenshot:login          # builds nothing; screenshots /login from `vite preview` (run build first)
+```
+
+### Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `VITE_API_BASE_URL` | `/api/v1` | API base URL compiled into the bundle |
+| `VITE_PROXY_TARGET` | `http://localhost:5080` | Backend used by the dev/preview proxy for `/api` (not shipped to the browser) |
+| `E2E_BASE_URL` | `http://localhost:5173` | Frontend URL for Playwright |
+| `E2E_EMAIL`, `E2E_PASSWORD` | – | Staff account for the live smoke tests. Without them only the login-page test runs. |
+| `E2E_PORTAL_EMAIL`, `E2E_PORTAL_PASSWORD` | – | Optional customer account for the portal smoke test |
+
+### E2E smoke test against a live backend
+
+1. Start the API on :5080.
+2. Run `npm run dev`. Alternatively, run `npm run build && npm run preview` and set `E2E_BASE_URL=http://localhost:4173`.
+3. Run:
+
+   ```bash
+   E2E_EMAIL=admin@example.com E2E_PASSWORD=... npm run e2e
+   ```
+
+The tests:
+- log in;
+- visit every main screen and fail if any page throws or shows an error state;
+- check that the Kanban has 12 columns;
+- open a project's Gantt chart;
+- optionally, log in as a customer and check that the portal dashboard loads.
+
+Playwright is pinned to 1.63.0 to match the browsers installed in the dev container. Do not run `playwright install` there.
+
+## Structure
+
+```
+frontend/src
+  app/            App.tsx (staff routes + guards), routes-extra.tsx (lazy routes incl. portalRoutes), menu.ts (sidebar), guards.tsx
+  lib/            api.ts (HTTP client), auth.tsx, permissions.ts, codes.ts (enums), format.ts, quotation.ts (calculator mirror),
+                  workflow.ts (builder model + validator mirror), delivery.ts (Gantt layout, SLA clock), hooks.ts, errors.ts, zod.ts, toast.tsx
+  i18n/           vi.ts (source dictionary), en.ts (typed to the same shape), i18next.d.ts (typed keys)
+  types/          models.ts (CRM/sales), delivery.ts (projects/portal/support), auth.ts
+  components/ui   Button, form controls, Modal/Confirm/Prompt, DataTable+Pagination, Tabs, Badge, Card, states
+  components/shared  RemoteSelect, pickers, FilesPanel, ActivityTimeline, TasksPanel, SecretReveal, JsonView
+  components/delivery GanttChart, CommentsPanel, ApprovalsPanel, DataSubmissionsPanel, SlaClock
+  components/layout  Sidebar, GlobalSearch, NotificationsBell, LanguageSwitch, UserMenu, AppLayout
+  pages/...       one folder per module (see Screens)
+e2e/              playwright.config.ts, smoke.spec.ts
+scripts/          screenshot-login.mjs
+```
+
+## Conventions
+
+### API client (`lib/api.ts`)
+
+- The access token is kept in memory only. The refresh token is stored in `localStorage` under `xflow.refreshToken`.
+- When a request returns 401, the client calls `POST auth/refresh` and retries the request once.
+  - The refresh is single-flight: concurrent 401s share one refresh call.
+  - If the refresh fails, tokens are cleared and the user is logged out.
+- Errors are RFC 7807 `ApiError {status, code, errors}`. Field errors are pushed into forms with `applyFieldErrors`.
+- `Accept-Language` follows the UI language.
+
+### Lists and edits
+
+- Lists use `?page&pageSize&search&sortBy&sortDesc` → `{items,total,page,pageSize}`. A bare array is also accepted (`normalizePaged`).
+- PUT requests send the `rowVersion` that was received.
+
+### Permissions
+
+- `can(perm)` / `hasPermission` accept the following, matched case-insensitively:
+  - a single code;
+  - an array, meaning all codes are required;
+  - `{anyOf}`;
+  - the wildcards `*` and `module.*`.
+- Menu items, routes and action buttons are gated. A route that is denied renders the Permission Denied page.
+
+### Enums and labels
+
+- Enums live in `lib/codes.ts`. They are copied from Codes.cs and the SQL CHECK constraints.
+- Ticket transitions are mirrored from `Core/Support/SlaCalculator.cs`.
+- Labels come from i18n (`enums.<group>.<CODE>`).
+- `en.ts` has the type `Dict<typeof vi>`, and translation keys are typed, so a missing key fails `tsc`.
+
+### Formatting
+
+- Money: `Intl.NumberFormat('vi-VN')`, VND with 0 decimals.
+- Dates: `dd/MM/yyyy` in `Asia/Ho_Chi_Minh`. Backend date-times without an offset are treated as UTC.
+
+### Quotation calculator
+
+- `lib/quotation.ts` mirrors `QuotationCalculator`: round(qty×price) → line discount → header discount on the amount after the line discount → VAT per line.
+- Rounding is half away from zero.
+- `splitByPercent`: the last installment absorbs rounding.
+
+## Screens
+
+| Area | Routes |
+|---|---|
+| Dashboards | `/`, `/dashboard/sales`, `/dashboard/marketing` (KPI cards + charts rendered from the payload) |
+| Leads | `/leads` (grid, filters, form, import), `/leads/:id` (score reasons, assign/status/convert/duplicates/rescore, activities, tasks, files) |
+| Customers | `/customers`, `/customers/:id` (360°: contacts, opportunities, quotations, contracts, activities, tasks, files), `/contacts` |
+| Opportunities | `/opportunities` (Kanban of 12 stages with drag & drop, WON/LOST reason prompt, column totals; list view), `/opportunities/:id` (stage history) |
+| Tasks | `/tasks` (my tasks) |
+| Products | `/products`, `/products/:id` (modules), `/price-lists`, `/price-lists/:id` (items editor) |
+| Quotations | `/quotations`, `/quotations/new`, `/quotations/:id/edit` (live totals), `/quotations/:id` (submit/approve/reject/send/accept/decline/new version/PDF, versions) |
+| Contracts | `/contracts`, `/contracts/new` (wizard from a quotation, installments must sum to 100%), `/contracts/:id` (sign, status, payment schedule, renewal) |
+| Payments | `/payments` (record/confirm/reject), `/receivables` |
+| Integration | `/integration/applications[/:id]` (edit, rotate key / callback secret shown once with copy), `/integration/requests`, `/integration/sync-logs` (retry), `/integration/webhook-events` |
+| Automation | `/automation/workflows`, `/automation/workflows/:id` (React Flow builder, palette from `automation/meta`, per-node config, validate, save, activate/pause/test-run), `/automation/executions[/:id]` |
+| Messaging | `/messaging/templates` (CRUD + preview), `/messaging/logs`, `/messaging/providers` (masked secrets, test send), `/messaging/unsubscribes` |
+| Lead discovery | `/discovery/campaigns`, `/discovery/results` (approve/reject), `/discovery/sources` |
+| Reports | `/reports` (any report from `reports/{name}`, totals row, xlsx download) |
+| Projects | `/projects`, `/projects/:id`; detail described below |
+| Support | `/tickets`, `/tickets/:id`; detail described below |
+| Support setup | `/change-requests`, `/sla-policies` (CRUD + scan now), `/kb`, `/kb/:id` |
+| System | `/system/users`, `/system/roles` (permission matrix), `/system/departments`, `/system/skills`, `/system/audit-logs`, `/profile` (change password, 2FA setup with QR, language) |
+| Customer portal | `/portal`, `/portal/projects[/:id]`, `/portal/tickets[/:id]`, `/portal/kb[/:id]`, `/portal/profile`; details below |
+
+**Project detail (`/projects/:id`)** has these tabs:
+- Overview with phases.
+- WBS tasks: add/edit/progress/delete, plus dependencies.
+- Gantt: shows the critical path, baseline ghost bars, delayed tasks, milestones, links and a today line, with day/week/month zoom.
+- Members, with staff suggestions by skill.
+- Approvals.
+- Customer data submissions, with review.
+- Comments, which can be internal or public.
+- Files.
+
+The page also has actions for status changes and for setting the baseline.
+
+**Ticket detail (`/tickets/:id`)** has:
+- A live SLA countdown for first response and resolution. It shows breach flags and pauses while the ticket is waiting for the customer.
+- Status transitions, limited to those the backend allows.
+- Assign.
+- Scope decision.
+- Convert to a change request, or to a project task.
+- Internal and public comments.
+- History and files.
+
+The tickets list has filters, including SLA-risk-only and open-only.
+
+**Customer portal (`/portal`)** provides:
+- A dashboard with pending approvals, open tickets, tickets waiting for the customer, contracts and amounts due.
+- Project detail with progress, phases and tasks, Gantt, approve/reject (a note is required to reject), data upload and discussion.
+- Tickets: create, comment, confirm resolution, and rate after closing.
+- The knowledge base.
+
+**Future modules** appear in the sidebar only as disabled "Sắp ra mắt / Coming soon" entries. There are currently none left.
+
+## API assumptions (the backend must honour these)
+
+### Auth
+- `POST auth/login` returns `{accessToken, refreshToken, user}` or `{requiresTwoFactor:true}`.
+- `GET auth/me` returns `{id, email, fullName, userType, customerId, roles[], permissions[], dataScope, preferredLanguage, twoFactorEnabled}`.
+
+### Opportunities
+- `GET opportunities/pipeline` returns all 12 stages, each with `items`.
+
+### Users and roles
+- Users carry `roleCodes` (or `roles`).
+- `GET roles/{id}` returns `permissionCodes`.
+- `GET permissions` returns `{code, module, name}`.
+
+### Files
+- `POST files` returns `{id, ...}`. The frontend then uses `id` as `fileId` for project data submissions and approvals.
+- Approval attachments are uploaded with `entityType=PROJECT, category=APPROVAL`.
+
+### Delivery
+- Shapes follow `docs/API_CONTRACT.md`, section "Delivery".
+- Dictionary rows are camelCase.
+- Comment attachments arrive as `attachmentsJson`.
+
+### Tickets
+- `GET tickets/{id}` returns `{ticket, comments, history, changeRequests}`.
+
+### Reports
+- `reports/{name}?format=json` returns `{columns[{key,title,type}], rows, totals}`. A bare array also works.
+
+## Tests
+
+- `src/lib/api.test.ts`: refresh and retry, the single-flight refresh, logout when the refresh fails, problem+json field errors.
+- `permissions.test.ts`: the permission helper.
+- `quotation.test.ts`: the same cases as the backend `SalesRulesTests`, plus rounding and header-discount edge cases.
+- `workflow.test.ts`: the workflow builder's validator mirror.
+- `delivery.test.ts`: Gantt layout, SLA states, the ticket transition table.
