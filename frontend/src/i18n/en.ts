@@ -171,7 +171,7 @@ const en: Dict<typeof vi> = {
     messageStatus: { QUEUED: 'Queued', SENT: 'Sent', DELIVERED: 'Delivered', OPENED: 'Opened', CLICKED: 'Clicked', BOUNCED: 'Bounced', FAILED: 'Failed', BLOCKED: 'Blocked', OK: 'OK' },
     dataScope: { ALL: 'All', DEPARTMENT: 'Department', OWN: 'Own', CUSTOMER: 'Customer' },
     scanStatus: { PENDING: 'Scanning', CLEAN: 'Clean', INFECTED: 'Infected', SKIPPED: 'Skipped', ERROR: 'Scan error' },
-    discoveryStatus: { DRAFT: 'Draft', RUNNING: 'Running', PAUSED: 'Paused', COMPLETED: 'Completed', FAILED: 'Failed', PENDING: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected', DUPLICATE: 'Duplicate', NEW: 'New', SCHEDULED: 'Scheduled', CANCELLED: 'Cancelled' },
+    discoveryStatus: { DRAFT: 'Draft', RUNNING: 'Running', PAUSED: 'Paused', COMPLETED: 'Completed', FAILED: 'Failed', PENDING: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected', DUPLICATE: 'Duplicate', NEW: 'New', SCHEDULED: 'Scheduled', CANCELLED: 'Cancelled', IMPORTED: 'Imported as lead' },
     userType: { STAFF: 'Staff', CUSTOMER: 'Customer' },
     language: { vi: 'Tiếng Việt', en: 'English' },
     nodeType: {
@@ -326,6 +326,14 @@ const en: Dict<typeof vi> = {
   },
   discovery: {
     sources: 'Discovery data sources', source: 'Source', campaigns: 'Customer discovery campaigns', campaign: 'Campaign', create: 'New campaign',
+    fitScore: 'Fit score', duplicateOf: 'Duplicate of', importError: 'Lead creation error', rejectReason: 'Reject reason', openLead: 'Open lead {{code}}',
+    sourceName: { GOOGLE_PLACES: 'Google Places', WEBSITE_ANALYZER: 'Website analyser' },
+    sourceRole: { SEARCH: 'Search source', ENRICHMENT: 'Enrichment' },
+    secrets: 'Secrets', secretSaved: 'Saved: {{masked}}', secretMissing: 'Not set', terms: 'Terms of use', noConnector: 'The server has no connector for this source',
+    configKey: {
+      apiKey: 'API key', languageCode: 'Result language code', regionCode: 'Country/region code', pageSize: 'Results per page', maxPagesPerQuery: 'Max pages per query',
+      costPerRequest: 'Cost per request (VND)', timeoutSeconds: 'Timeout (seconds)', maxBytes: 'Max page size (bytes)',
+    },
     edit: 'Edit campaign', industry: 'Industries (comma separated)', provinces: 'Provinces (comma separated)', keywords: 'Keywords (comma separated)',
     companySize: 'Company size', productLine: 'Product line', maxResults: 'Max results', dailyLimit: 'Daily limit', budget: 'Budget',
     run: 'Run', pause: 'Pause', started: 'Campaign started', pausedOk: 'Campaign paused', results: 'Results to review', approve: 'Approve as lead',

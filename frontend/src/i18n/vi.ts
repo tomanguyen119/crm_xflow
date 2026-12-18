@@ -167,7 +167,7 @@ const vi = {
     messageStatus: { QUEUED: 'Chờ gửi', SENT: 'Đã gửi', DELIVERED: 'Đã nhận', OPENED: 'Đã mở', CLICKED: 'Đã click', BOUNCED: 'Bị trả về', FAILED: 'Lỗi', BLOCKED: 'Bị chặn', OK: 'OK' },
     dataScope: { ALL: 'Toàn bộ', DEPARTMENT: 'Phòng ban', OWN: 'Của tôi', CUSTOMER: 'Khách hàng' },
     scanStatus: { PENDING: 'Đang quét', CLEAN: 'An toàn', INFECTED: 'Nhiễm mã độc', SKIPPED: 'Bỏ qua', ERROR: 'Lỗi quét' },
-    discoveryStatus: { DRAFT: 'Nháp', RUNNING: 'Đang chạy', PAUSED: 'Tạm dừng', COMPLETED: 'Hoàn thành', FAILED: 'Lỗi', PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Đã từ chối', DUPLICATE: 'Trùng lặp', NEW: 'Mới', SCHEDULED: 'Đã lên lịch', CANCELLED: 'Đã hủy' },
+    discoveryStatus: { DRAFT: 'Nháp', RUNNING: 'Đang chạy', PAUSED: 'Tạm dừng', COMPLETED: 'Hoàn thành', FAILED: 'Lỗi', PENDING: 'Chờ duyệt', APPROVED: 'Đã duyệt', REJECTED: 'Đã từ chối', DUPLICATE: 'Trùng lặp', NEW: 'Mới', SCHEDULED: 'Đã lên lịch', CANCELLED: 'Đã hủy', IMPORTED: 'Đã tạo lead' },
     userType: { STAFF: 'Nhân viên', CUSTOMER: 'Khách hàng' },
     language: { vi: 'Tiếng Việt', en: 'English' },
     nodeType: {
@@ -322,6 +322,14 @@ const vi = {
   },
   discovery: {
     sources: 'Nguồn dữ liệu tìm kiếm', source: 'Nguồn', campaigns: 'Chiến dịch tìm kiếm khách hàng', campaign: 'Chiến dịch', create: 'Tạo chiến dịch',
+    fitScore: 'Điểm phù hợp', duplicateOf: 'Trùng với', importError: 'Lỗi tạo lead', rejectReason: 'Lý do loại bỏ', openLead: 'Mở lead {{code}}',
+    sourceName: { GOOGLE_PLACES: 'Google Places', WEBSITE_ANALYZER: 'Phân tích website' },
+    sourceRole: { SEARCH: 'Nguồn tìm kiếm', ENRICHMENT: 'Bổ sung thông tin' },
+    secrets: 'Khóa bí mật', secretSaved: 'Đã lưu: {{masked}}', secretMissing: 'Chưa nhập', terms: 'Điều khoản sử dụng', noConnector: 'Máy chủ chưa có bộ kết nối cho nguồn này',
+    configKey: {
+      apiKey: 'API key', languageCode: 'Mã ngôn ngữ kết quả', regionCode: 'Mã quốc gia/khu vực', pageSize: 'Số kết quả mỗi trang', maxPagesPerQuery: 'Số trang tối đa mỗi truy vấn',
+      costPerRequest: 'Chi phí mỗi lần gọi (VND)', timeoutSeconds: 'Thời gian chờ (giây)', maxBytes: 'Dung lượng trang tối đa (byte)',
+    },
     edit: 'Sửa chiến dịch', industry: 'Ngành nghề (phân tách bằng dấu phẩy)', provinces: 'Tỉnh/thành (phân tách bằng dấu phẩy)', keywords: 'Từ khóa (phân tách bằng dấu phẩy)',
     companySize: 'Quy mô doanh nghiệp', productLine: 'Dòng sản phẩm', maxResults: 'Số kết quả tối đa', dailyLimit: 'Giới hạn mỗi ngày', budget: 'Ngân sách',
     run: 'Chạy', pause: 'Tạm dừng', started: 'Đã bắt đầu chạy chiến dịch', pausedOk: 'Đã tạm dừng chiến dịch', results: 'Kết quả cần duyệt', approve: 'Duyệt thành lead',
