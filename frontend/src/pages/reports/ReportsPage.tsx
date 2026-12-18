@@ -12,7 +12,8 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { DataTable } from '@/components/ui/DataTable';
 import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
 import { EnumSelect, Input } from '@/components/ui/form';
-import { DashboardRenderer, formatMetric, metricLabel } from '@/pages/dashboard/DashboardRenderer';
+import { DashboardRenderer } from '@/pages/dashboard/DashboardRenderer';
+import { formatMetric, metricLabel } from '@/lib/dashboard';
 
 type Row = Record<string, unknown>;
 /** Backend shape (docs/modules/reporting.md): { name, title, from, to, columns:[{key,title,type}], rows, totals }. */
