@@ -34,6 +34,7 @@ public sealed class EventDispatcher : IEventDispatcher
         await using (var conn = await _db.OpenAsync(ct))
         {
             events = (await conn.QueryAsync<DomainEventEnvelope>(new CommandDefinition(@"
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED; -- pooled connections keep the last isolation level; READPAST needs READ COMMITTED
 WITH batch AS (
     SELECT TOP (@batchSize) * FROM wf.DomainEvents WITH (READPAST, UPDLOCK, ROWLOCK)
     WHERE (Status='PENDING' AND (LockedUntil IS NULL OR LockedUntil <= @now)) OR (Status='PROCESSING' AND LockedUntil <= @now)

@@ -117,6 +117,7 @@ WHERE Id=@id AND Status='SENDING' AND NOT EXISTS (SELECT 1 FROM mkt.CampaignReci
         if (take <= 0) return new BatchResult(0, 0, 0, 0, false);
 
         var claimed = (await c.QueryAsync<Claimed>(new CommandDefinition(@"
+SET TRANSACTION ISOLATION LEVEL READ COMMITTED; -- pooled connections keep the last isolation level; READPAST needs READ COMMITTED
 WITH next AS (
     SELECT TOP (@take) * FROM mkt.CampaignRecipients WITH (UPDLOCK, READPAST, ROWLOCK)
     WHERE CampaignId=@id AND Status='QUEUED' AND (LockedUntil IS NULL OR LockedUntil < @now)
