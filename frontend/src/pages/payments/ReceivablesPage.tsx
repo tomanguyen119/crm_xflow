@@ -13,7 +13,7 @@ import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { CustomerSelect } from '@/components/shared/pickers';
 
 export interface ReceivableRow {
-  paymentScheduleId: number; contractId: number; contractCode: string; contractTitle: string; customerId: number; customerName: string; installmentNo: number;
+  paymentScheduleId: number; contractId: number; contractCode: string; contractTitle: string; customerId: number; customerName: string; installmentNo: number; contractStatus?: string | null;
   installmentName: string; amount: number; paidAmount: number; remainingAmount: number; dueDate?: string | null; status: string; isOverdue: boolean | number;
 }
 interface Totals { amount?: number; paidAmount?: number; remainingAmount?: number; overdueAmount?: number; totalAmount?: number; totalPaid?: number; totalRemaining?: number; totalOverdue?: number }
@@ -62,7 +62,12 @@ export default function ReceivablesPage() {
           rows={rows} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} rowKey={(r) => r.paymentScheduleId}
           rowClassName={(r) => (overdue(r) ? 'bg-red-50/60' : undefined)}
           columns={[
-            { key: 'contract', header: t('receivables.contract'), render: (r) => <Link className="text-brand-700 hover:underline" to={`/contracts/${r.contractId}`}>{r.contractCode}</Link> },
+            { key: 'contract', header: t('receivables.contract'), render: (r) => (
+              <div className="flex flex-col items-start gap-0.5">
+                <Link className="text-brand-700 hover:underline" to={`/contracts/${r.contractId}`}>{r.contractCode}</Link>
+                {r.contractStatus && <StatusBadge group="contractStatus" code={r.contractStatus} />}
+              </div>
+            ) },
             { key: 'customerName', header: t('receivables.customer'), render: (r) => <Link className="hover:underline" to={`/customers/${r.customerId}`}>{r.customerName}</Link> },
             { key: 'installment', header: t('receivables.installment'), render: (r) => `${r.installmentNo}. ${r.installmentName}` },
             { key: 'amount', header: t('receivables.amount'), align: 'right', render: (r) => formatMoney(r.amount) },

@@ -363,6 +363,7 @@ const en: Dict<typeof vi> = {
     condition: 'Condition', deploymentTrigger: 'Triggers deployment', paidAmount: 'Paid', remaining: 'Remaining', submit: 'Submit for approval', approve: 'Approve',
     sign: 'Confirm signing', signedAt: 'Signed on', signedByCustomer: 'Signed by (customer)', signedByCompany: 'Signed by (xFlow AI)', changeStatus: 'Change status',
     renewal: 'Create renewal quotation', renewalMonths: 'Renewal months', renewalCreated: 'Renewal quotation created', step1: 'Choose quotation', step2: 'Contract details',
+    openProject: 'Open delivery project', openProjectHint: 'Create (or open, if it exists) the delivery project of this contract; the contract must be signed/in progress with every deployment-trigger installment paid.',
     step3: 'Payment schedule', next: 'Next', prev: 'Back', createdOk: 'Contract created', acceptedQuotations: 'Quotations accepted by customer',
     saveSchedule: 'Save schedule', recordPayment: 'Record payment', actionDone: 'Contract updated', cancelReason: 'Cancel reason', signedInfo: 'Signing details',
   },
@@ -491,6 +492,7 @@ const en: Dict<typeof vi> = {
     languageSaved: 'Language saved',
   },
   projects: {
+    contractNotDeployable: 'The contract must be Signed or In progress to start a delivery project.', contractHint: 'Every deployment-trigger installment of the contract must be paid.',
     title: 'Delivery projects',
     create: 'New project',
     edit: 'Edit project',

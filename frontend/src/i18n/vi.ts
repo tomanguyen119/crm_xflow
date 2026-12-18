@@ -359,6 +359,7 @@ const vi = {
     condition: 'Điều kiện', deploymentTrigger: 'Kích hoạt triển khai', paidAmount: 'Đã thu', remaining: 'Còn lại', submit: 'Gửi duyệt', approve: 'Duyệt',
     sign: 'Xác nhận ký', signedAt: 'Ngày ký', signedByCustomer: 'Đại diện khách hàng ký', signedByCompany: 'Đại diện xFlow AI ký', changeStatus: 'Đổi trạng thái',
     renewal: 'Tạo báo giá gia hạn', renewalMonths: 'Số tháng gia hạn', renewalCreated: 'Đã tạo báo giá gia hạn', step1: 'Chọn báo giá', step2: 'Thông tin hợp đồng',
+    openProject: 'Mở dự án triển khai', openProjectHint: 'Tạo (hoặc mở nếu đã có) dự án triển khai từ hợp đồng; cần hợp đồng đã ký/đang thực hiện và đã thu đủ các đợt kích hoạt triển khai.',
     step3: 'Lịch thanh toán', next: 'Tiếp tục', prev: 'Quay lại', createdOk: 'Đã tạo hợp đồng', acceptedQuotations: 'Báo giá đã được khách chấp nhận',
     saveSchedule: 'Lưu lịch thanh toán', recordPayment: 'Ghi nhận thanh toán', actionDone: 'Đã cập nhật hợp đồng', cancelReason: 'Lý do hủy', signedInfo: 'Thông tin ký',
   },
@@ -487,6 +488,7 @@ const vi = {
     languageSaved: 'Đã lưu ngôn ngữ',
   },
   projects: {
+    contractNotDeployable: 'Hợp đồng phải ở trạng thái Đã ký hoặc Đang thực hiện mới tạo được dự án triển khai.', contractHint: 'Các đợt thanh toán kích hoạt triển khai của hợp đồng phải được thu đủ.',
     title: 'Dự án triển khai',
     create: 'Tạo dự án',
     edit: 'Sửa dự án',

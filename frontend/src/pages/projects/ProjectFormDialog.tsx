@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { HealthStatuses, ProductLines } from '@/lib/codes';
 import { toDateInput } from '@/lib/format';
+import { codeMessage } from '@/lib/errors';
 import { useApiMutation } from '@/lib/hooks';
 import type { Project } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
@@ -23,9 +24,13 @@ export function ProjectFormDialog({ open, onClose, project }: { open: boolean; o
     plannedEndDate: '', projectManagerId: null as number | null, budget: '', templateCode: '', customerSummary: '', healthStatus: 'GREEN' };
   const [v, setV] = useState(blank);
   const [touched, setTouched] = useState(false);
+  const [contractError, setContractError] = useState<string | null>(null);
+  const [contractStatus, setContractStatus] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
     setTouched(false);
+    setContractError(null);
+    setContractStatus(null);
     setV(project ? { ...blank, name: project.name, customerId: project.customerId, contractId: project.contractId ?? null, productId: project.productId ?? null,
       productLine: project.productLine ?? '', scope: project.scope ?? '', startDate: toDateInput(project.startDate), plannedEndDate: toDateInput(project.plannedEndDate),
       projectManagerId: project.projectManagerId ?? null, budget: project.budget?.toString() ?? '', customerSummary: project.customerSummary ?? '', healthStatus: project.healthStatus } : blank);
@@ -38,8 +43,14 @@ export function ProjectFormDialog({ open, onClose, project }: { open: boolean; o
         scope: v.scope || null, startDate: v.startDate || null, projectManagerId: v.projectManagerId, budget: v.budget ? Number(v.budget) : null, templateCode: v.templateCode || null }),
     invalidate: [['projects']],
     onSuccess: (r) => { onClose(); const id = (r as { id?: number } | undefined)?.id; if (!project && id) navigate(`/projects/${id}`); },
+    // the linked contract must be deployment-ready: show why on the contract field instead of a toast
+    onError: (e) => {
+      if (e instanceof ApiError && e.code === 'deployment_not_ready') { setContractError(codeMessage(e.code)); return true; }
+      return false;
+    },
   });
-  const invalid = !v.name.trim() || (!project && !v.customerId);
+  const notDeployable = !!contractStatus && contractStatus !== 'SIGNED' && contractStatus !== 'IN_PROGRESS';
+  const invalid = !v.name.trim() || (!project && !v.customerId) || (!project && notDeployable);
   return (
     <Modal open={open} onClose={onClose} size="lg" title={project ? t('projects.edit') : t('projects.create')}
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => { setTouched(true); if (!invalid) save.mutate(); }}>{t('common.save')}</Button></>}>
@@ -47,9 +58,10 @@ export function ProjectFormDialog({ open, onClose, project }: { open: boolean; o
         <Field label={t('projects.name')} required className="sm:col-span-2" error={touched && !v.name.trim() ? t('validation.required') : undefined}><Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
         {!project && (
           <>
-            <Field label={t('projects.customer')} required error={touched && !v.customerId ? t('validation.required') : undefined}><CustomerSelect value={v.customerId} onChange={(id) => setV({ ...v, customerId: id, contractId: null })} /></Field>
-            <Field label={t('projects.contract')}>
-              <ContractPicker value={v.contractId} onChange={(id) => setV({ ...v, contractId: id })} customerId={v.customerId} disabled={!v.customerId} />
+            <Field label={t('projects.customer')} required error={touched && !v.customerId ? t('validation.required') : undefined}><CustomerSelect value={v.customerId} onChange={(id) => { setV({ ...v, customerId: id, contractId: null }); setContractStatus(null); setContractError(null); }} /></Field>
+            <Field label={t('projects.contract')} error={contractError ?? (notDeployable ? t('projects.contractNotDeployable') : undefined)} hint={v.contractId ? t('projects.contractHint') : undefined}>
+              <ContractPicker value={v.contractId} invalid={!!contractError || notDeployable} customerId={v.customerId} disabled={!v.customerId}
+                onChange={(id, c) => { setV({ ...v, contractId: id }); setContractStatus(c?.status ?? null); setContractError(null); }} />
             </Field>
             <Field label={t('projects.product')}><ProductSelect value={v.productId} onChange={(id) => setV({ ...v, productId: id })} /></Field>
             <Field label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>
