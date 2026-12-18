@@ -1,0 +1,398 @@
+# Hướng dẫn tích hợp website → xFlow AI CRM
+
+Tài liệu này dành cho các nhóm (và các phiên Claude Code) xây dựng 4 website sản phẩm:
+
+| Website | Mã ứng dụng (`application`) | Dòng sản phẩm mặc định |
+|---|---|---|
+| https://xflow.vn | `xflow` | `XFLOW` |
+| https://hronline.vn | `hronline` | `HRONLINE` |
+| https://conbase.vn | `conbase` | `CONBASE` |
+| https://landcore.vn | `landcore` | `LANDCORE` |
+
+CRM là **nơi tiếp nhận duy nhất** cho mọi form đăng ký tư vấn / demo / báo giá / dùng thử / liên hệ / hỗ trợ.
+Website **không** lưu lead riêng làm nguồn chính, **không** tự gửi email chăm sóc: CRM chấm điểm, phân công, tạo công việc và chạy automation.
+
+Client mẫu dùng ngay: [`sdk/typescript/xflow-crm-client.ts`](../sdk/typescript/xflow-crm-client.ts),
+[`sdk/php/XFlowCrmClient.php`](../sdk/php/XFlowCrmClient.php), [`sdk/csharp/XFlowCrmClient.cs`](../sdk/csharp/XFlowCrmClient.cs).
+
+---
+
+## 1. Cấp thông tin xác thực
+
+1. Quản trị viên CRM vào **Tích hợp → Ứng dụng → (website) → Rotate key** (`POST /api/v1/integration/applications/{id}/rotate-key`).
+2. CRM trả về **một lần duy nhất**: `apiKey` (dạng `xfk_<8 hex>_<43 ký tự>`) và `hmacSecret` (dạng `xfs_...`). CRM chỉ lưu hash của key và bản mã hóa của secret – không thể xem lại.
+3. Lưu vào biến môi trường **phía server** của website:
+
+```dotenv
+XFLOW_CRM_BASE_URL=https://crm.xflow.vn
+XFLOW_CRM_API_KEY=xfk_xxxxxxxx_...
+XFLOW_CRM_HMAC_SECRET=xfs_...
+XFLOW_CRM_CALLBACK_SECRET=xcs_...   # chỉ khi nhận callback (mục 9)
+```
+
+> ⚠️ **Không bao giờ** đưa key/secret vào JavaScript chạy trên trình duyệt, file `NEXT_PUBLIC_*`, HTML, app mobile hay repo git.
+> Form trên trình duyệt gửi tới **API route của chính website** (ví dụ `POST /api/lead`), route đó mới gọi CRM.
+
+Rotate key làm key cũ **hết hiệu lực ngay**; triển khai key mới trước khi rotate trên môi trường production, hoặc rotate trong khung giờ bảo trì.
+
+Quản trị viên cũng cấu hình cho mỗi ứng dụng: IP allowlist (IP đơn hoặc CIDR, IPv4/IPv6), giới hạn `RateLimitPerMinute` (mặc định 60, tối đa 6000),
+`RequireSignature` (mặc định bật), callback URL (bắt buộc `https://`), danh sách sự kiện đồng bộ ngược và người phụ trách mặc định.
+
+## 2. Endpoint
+
+Base URL: `https://<crm-host>` – chỉ chấp nhận **HTTPS**. Body tối đa 256 KB, `Content-Type: application/json; charset=utf-8`.
+
+| Method | Path | RequestType trong CRM | Dùng cho |
+|---|---|---|---|
+| POST | `/api/integration/v1/leads` | `LEAD` | Form đăng ký tư vấn / nhận thông tin chung |
+| POST | `/api/integration/v1/demo-requests` | `DEMO` | Đăng ký demo |
+| POST | `/api/integration/v1/contact-requests` | `CONTACT` | Form liên hệ |
+| POST | `/api/integration/v1/pricing-requests` | `PRICING` | Yêu cầu báo giá |
+| POST | `/api/integration/v1/trial-requests` | `TRIAL` | Đăng ký dùng thử |
+| POST | `/api/integration/v1/support-requests` | `SUPPORT` | Yêu cầu hỗ trợ |
+| POST | `/api/integration/v1/webhook/events` | – | Sự kiện từ website (mục 8) |
+| GET | `/api/integration/v1/ping` | – | Kiểm tra key, chữ ký, đồng hồ |
+
+## 3. Xác thực & chữ ký
+
+| Header | Bắt buộc | Giá trị |
+|---|---|---|
+| `X-Api-Key` | ✔ | API key đầy đủ |
+| `X-Timestamp` | ✔ | Unix time **giây** (UTC) lúc gửi, ví dụ `1767225600`. Lệch quá **±300 giây** → 401 |
+| `X-Signature` | ✔ (khi `RequireSignature`) | HMAC như dưới đây, hex chữ thường |
+| `Idempotency-Key` | ✔ cho 6 endpoint lead; tùy chọn cho webhook | 1–100 ký tự `[A-Za-z0-9._:-]`, bắt đầu bằng chữ/số. Mỗi lần **submit form** một key (UUID), giữ nguyên key khi retry |
+| `Content-Type` | ✔ với POST | `application/json; charset=utf-8` |
+
+**Thuật toán ký** (giống hệt `RequestSigning` trong CRM):
+
+```
+bodyHash     = hex( SHA-256( rawBodyBytes ) )                  // body rỗng (GET) → hash của chuỗi rỗng
+stringToSign = timestamp + "\n" + METHOD + "\n" + path + "\n" + bodyHash
+X-Signature  = hex( HMAC-SHA256( key = UTF-8(hmacSecret), message = UTF-8(stringToSign) ) )   // chữ thường
+```
+
+- `rawBodyBytes`: **chính xác** các byte UTF-8 được gửi đi. Serialize JSON **một lần** thành chuỗi, ký chuỗi đó, gửi đúng chuỗi đó (không để thư viện HTTP serialize lại).
+- `METHOD`: viết hoa (`POST`, `GET`).
+- `path`: phần path của URL, không gồm host và query, ví dụ `/api/integration/v1/leads`.
+- Ký lại (timestamp mới) ở mỗi lần retry; giữ nguyên `Idempotency-Key`.
+
+### Ví dụ đã tính sẵn (test vector – dùng để kiểm thử code ký của bạn)
+
+| Thành phần | Giá trị |
+|---|---|
+| hmacSecret | `xfs_test_secret_do_not_use` |
+| X-Timestamp | `1767225600` (2026-01-01T00:00:00Z) |
+| Method / path | `POST` `/api/integration/v1/leads` |
+| Body (UTF-8, đúng từng byte) | `{"fullName":"Nguyễn Văn An","phone":"0912345678","email":"an@example.vn"}` |
+| bodyHash | `c62b90910446a72408766c909b1111661c67d4a01ebb5c2c1f375381cb3c56ba` |
+| stringToSign | `1767225600\nPOST\n/api/integration/v1/leads\nc62b90910446a72408766c909b1111661c67d4a01ebb5c2c1f375381cb3c56ba` |
+| **X-Signature** | **`ea5569bce82fd6d0ceae7cdd377b2be8b27f913b77a161de3659038fdb6c03c6`** |
+
+Vector này được kiểm tra tự động trong CRM (`IntegrationRulesTests`) và bởi
+`node --experimental-strip-types sdk/typescript/xflow-crm-client.test.mjs`, `php sdk/php/verify_vector.php`.
+
+Ví dụ curl (bash):
+
+```bash
+BODY='{"fullName":"Nguyễn Văn An","phone":"0912345678","email":"an@example.vn"}'
+TS=$(date +%s); P=/api/integration/v1/leads
+SIG=$(printf '%s\n%s\n%s\n%s' "$TS" POST "$P" "$(printf '%s' "$BODY" | sha256sum | cut -d' ' -f1)" \
+      | openssl dgst -sha256 -hmac "$XFLOW_CRM_HMAC_SECRET" -hex | sed 's/^.* //')
+curl -sS "$XFLOW_CRM_BASE_URL$P" -H "Content-Type: application/json; charset=utf-8" \
+  -H "X-Api-Key: $XFLOW_CRM_API_KEY" -H "X-Timestamp: $TS" -H "X-Signature: $SIG" \
+  -H "Idempotency-Key: $(uuidgen)" --data-binary "$BODY"
+```
+
+## 4. Payload (JSON camelCase)
+
+Tất cả trường đều tùy chọn **trừ**: phải có **ít nhất `phone` hoặc `email`**. Trường không biết sẽ bị bỏ qua. Chuỗi được trim.
+
+| Trường | Kiểu | Giới hạn / quy tắc |
+|---|---|---|
+| `fullName` | string | ≤ 200 |
+| `phone` | string | ≤ 30; số VN (`0912345678`, `+84 912 345 678`, `84912345678`) hoặc quốc tế `+<mã nước>...` |
+| `email` | string | ≤ 256; email hợp lệ |
+| `jobTitle` | string | ≤ 150 |
+| `companyName` | string | ≤ 300 |
+| `taxCode` | string | Mã số thuế: 10 chữ số hoặc `10 chữ số-3 chữ số` |
+| `industry` | string | ≤ 150 |
+| `companySize` | string | Một trong `1-10`, `11-50`, `51-200`, `201-500`, `501-1000`, `1000+` |
+| `employeeCount` | integer | 0 … 10 000 000 |
+| `address` | string | ≤ 500 |
+| `province` | string | ≤ 100 (tên tỉnh/thành) |
+| `website` | string | ≤ 300; tên miền hợp lệ |
+| `productCode` | string | ≤ 50; mã sản phẩm trong CRM (nếu website bán nhiều gói) |
+| `productLine` | string | `XFLOW` \| `HRONLINE` \| `CONBASE` \| `LANDCORE` \| `CUSTOM` \| `SERVICE`; bỏ trống = dòng sản phẩm của website |
+| `needs` | string | ≤ 2000 – nhu cầu chính (checkbox/ô chọn) |
+| `message` | string | ≤ 4000 – lời nhắn tự do |
+| `budget` | number | ≥ 0 (VND) |
+| `landingPage` | string | ≤ 1000 – URL trang có form |
+| `referrer` | string | ≤ 1000 – `document.referrer` lúc vào site |
+| `utm` | object | `{ source, medium, campaign, content, term }`, mỗi trường ≤ 200. Cũng chấp nhận dạng phẳng `utmSource`, `utmMedium`, `utmCampaign`, `utmContent`, `utmTerm` (dạng lồng nhau được ưu tiên) |
+| `marketingConsent` | boolean | Khách **chủ động** tích đồng ý nhận thông tin marketing (mặc định `false`) |
+| `consentText` | string | ≤ 1000; **bắt buộc khi `marketingConsent=true`**: nguyên văn câu đồng ý hiển thị cho khách |
+| `registeredAt` | string ISO-8601 | Thời điểm khách bấm gửi (có múi giờ), không ở tương lai quá 10 phút |
+| `externalRef` | string | ≤ 200; ID của bạn cho lượt đăng ký/tài khoản – dùng để nhận callback và liên kết sự kiện |
+
+Ví dụ theo loại yêu cầu:
+
+```jsonc
+// POST /api/integration/v1/demo-requests   (xflow.vn)
+{ "fullName": "Nguyễn Văn An", "phone": "0912345678", "email": "an@minhphat.vn", "jobTitle": "Giám đốc vận hành",
+  "companyName": "Công ty TNHH Minh Phát", "taxCode": "0101234567", "companySize": "51-200", "province": "Hà Nội",
+  "needs": "Tự động hóa quy trình phê duyệt", "message": "Xin lịch demo chiều thứ 5",
+  "landingPage": "https://xflow.vn/dang-ky-demo", "referrer": "https://www.google.com/",
+  "utm": { "source": "google", "medium": "cpc", "campaign": "xflow-q1" },
+  "marketingConsent": true, "consentText": "Tôi đồng ý nhận thông tin sản phẩm và ưu đãi từ xFlow AI.",
+  "registeredAt": "2026-12-18T09:15:00+07:00", "externalRef": "demo-7f3a91" }
+
+// POST /api/integration/v1/trial-requests   (hronline.vn)
+{ "fullName": "Trần Thị Bình", "email": "binh@abc.com.vn", "phone": "0987654321", "companyName": "CTCP ABC",
+  "employeeCount": 350, "needs": "Chấm công, tính lương", "externalRef": "tenant-abc", "marketingConsent": false }
+
+// POST /api/integration/v1/pricing-requests  (conbase.vn)
+{ "fullName": "Lê Văn Cường", "phone": "+84 903 111 222", "companyName": "Xây dựng Đông Á", "budget": 300000000,
+  "needs": "Quản lý dự án, vật tư", "productCode": "CONBASE-PRO", "utmSource": "facebook", "utmCampaign": "cb-2027" }
+
+// POST /api/integration/v1/contact-requests  (landcore.vn)
+{ "fullName": "Phạm Thu", "email": "thu@datxanh.vn", "message": "Cần tư vấn phân phối dự án", "province": "TP. Hồ Chí Minh" }
+
+// POST /api/integration/v1/leads              (bất kỳ website: form "Nhận tư vấn")
+{ "fullName": "Hoàng Nam", "phone": "0935000111", "needs": "Tư vấn chuyển đổi số" }
+
+// POST /api/integration/v1/support-requests   (khách hàng đã dùng sản phẩm)
+{ "fullName": "Đỗ Hà", "email": "ha@khachhang.vn", "companyName": "KH Việt", "message": "Không xuất được báo cáo lương", "externalRef": "tenant-khviet" }
+```
+
+## 5. Phản hồi
+
+**201 Created** – yêu cầu được tiếp nhận:
+
+```json
+{ "requestId": 1287, "leadCode": "LD0001287", "status": "accepted", "duplicate": false, "idempotentReplay": false }
+```
+
+- `duplicate: true` nghĩa là CRM nhận ra người này đã đăng ký trước đó (trùng email/SĐT…). Yêu cầu **vẫn được ghi nhận**; với khách, hiển thị bình thường "Cảm ơn, chúng tôi sẽ liên hệ".
+- CRM **không** trả về người phụ trách, điểm, hạng lead hay bất kỳ dữ liệu nội bộ nào.
+- Có thể hiển thị `leadCode` cho khách làm mã tham chiếu.
+
+**200 OK + `"idempotentReplay": true`** – cùng `Idempotency-Key` và **cùng body** đã được xử lý trước đó: CRM trả lại kết quả cũ, không tạo lead mới.
+
+Lỗi dùng RFC 7807 `application/problem+json`:
+
+```json
+{ "status": 400, "title": "One or more fields are invalid.", "code": "validation_failed", "traceId": "0HN...",
+  "errors": { "phone": ["Số điện thoại không hợp lệ / invalid phone number."] } }
+```
+
+| HTTP | `code` | Ý nghĩa / cách xử lý |
+|---|---|---|
+| 400 | `validation_failed` | Sai dữ liệu (xem `errors` theo tên trường; `Idempotency-Key` nếu thiếu header; `body` nếu JSON hỏng). Hiển thị lỗi cho khách, **không retry nguyên trạng**. Có thể gửi lại bản đã sửa **với cùng Idempotency-Key** |
+| 401 | `invalid_api_key`, `application_inactive`, `invalid_signature`, `invalid_timestamp`, `timestamp_expired`, `signature_not_configured` | Kiểm tra key/secret, đồng hồ server (NTP), cách ký. Không retry |
+| 403 | `ip_not_allowed`, `https_required` | IP server website chưa nằm trong allowlist / gọi bằng http |
+| 404 | `not_found` | Sai đường dẫn |
+| 409 | `conflict` | `Idempotency-Key` đã dùng với **body khác**, hoặc yêu cầu cùng key đang được xử lý. Không retry với body khác – tạo key mới cho lần submit mới |
+| 413 | `payload_too_large` | Body > 256 KB |
+| 415 | – | Thiếu `Content-Type: application/json` |
+| 422 | (mã nghiệp vụ) | Vi phạm quy tắc nghiệp vụ (ví dụ `productCode` không tồn tại) |
+| 429 | `rate_limited` | Vượt `RateLimitPerMinute` của ứng dụng. Chờ đúng số giây trong header `Retry-After` |
+| 5xx | `server_error` | Lỗi tạm thời – retry |
+
+## 6. Idempotency & retry
+
+- Sinh `Idempotency-Key` (UUID) **khi người dùng bấm gửi**, lưu cùng bản ghi submit ở website (hoặc trong job queue), dùng lại cho mọi lần retry của **cùng** submit.
+- Retry khi: lỗi mạng/timeout (đặt timeout 10 giây), HTTP 429 (theo `Retry-After`), HTTP 5xx. Backoff gợi ý: 1s, 2s, 4s rồi đưa vào hàng đợi nền (ví dụ 1 phút, 5 phút, 15 phút, 1 giờ) tối đa 24 giờ.
+- Không retry 400/401/403/404/409/413/415/422 – ghi log và cảnh báo đội vận hành.
+- Nếu CRM tạm thời không truy cập được, website **vẫn báo thành công cho khách** và đưa submit vào hàng đợi gửi lại (không làm mất lead).
+- Key được giữ vĩnh viễn trong CRM (theo từng ứng dụng). Yêu cầu bị từ chối (400/401/403/429) **không** chiếm key.
+
+## 7. Quy tắc đồng ý (consent) & dữ liệu cá nhân
+
+- Checkbox nhận marketing **mặc định không tích**; chỉ gửi `marketingConsent: true` khi khách tự tích. Gửi kèm `consentText` đúng nguyên văn đang hiển thị (CRM lưu nguyên payload làm bằng chứng đồng ý cùng thời điểm, IP server).
+- Lead không đồng ý vẫn được tư vấn theo yêu cầu (giao dịch), nhưng CRM sẽ không gửi nội dung marketing cho họ.
+- Không gửi mật khẩu, token, số thẻ, OTP… vào bất kỳ trường nào. CRM tự che (`***`) các trường có tên dạng `password`, `secret`, `token`, `apiKey`, `otp`… trước khi lưu log.
+- Hiển thị liên kết chính sách bảo mật bên cạnh form.
+
+## 8. Sự kiện từ website → CRM (`POST /api/integration/v1/webhook/events`)
+
+Dùng cho những gì xảy ra **sau** khi đăng ký: kích hoạt dùng thử, tạo tài khoản, khách cập nhật thông tin.
+
+```json
+{
+  "eventId": "6d0c2a8e-8f5b-4b0b-9b8a-2f0f4c2f1d11",
+  "eventType": "trial.activated",
+  "occurredAt": "2026-12-18T10:02:11+07:00",
+  "data": { "externalRef": "tenant-abc", "email": "binh@abc.com.vn", "phone": "0987654321", "plan": "TRIAL_14D", "trialEndsAt": "2027-01-01" }
+}
+```
+
+| Trường | Quy tắc |
+|---|---|
+| `eventId` | Bắt buộc, duy nhất phía website, 1–100 ký tự `[A-Za-z0-9._:-]`. CRM chống trùng theo (ứng dụng, `eventId`) |
+| `eventType` | Bắt buộc, chữ thường. CRM xử lý: `trial.activated`, `account.created`, `customer.updated`. Loại khác được lưu với trạng thái `ignored` (không lỗi) |
+| `occurredAt` | Tùy chọn, ISO-8601 |
+| `data` | Object tùy chọn. CRM tìm lead theo `data.externalRef` (của chính website), rồi `data.email`, `data.phone` |
+
+`Idempotency-Key` tùy chọn (mặc định dùng `eventId`). Phản hồi **200**:
+
+```json
+{ "requestId": 1290, "eventId": "6d0c2a8e-...", "status": "processed", "duplicate": false, "idempotentReplay": false }
+```
+
+`status`: `processed` (đã ghi hoạt động vào lead và kích hoạt automation `website.event_received`), `ignored` (loại sự kiện chưa hỗ trợ).
+`duplicate: true` khi `eventId` đã nhận trước đó. Lỗi và retry như mục 5–6.
+
+## 9. Đồng bộ ngược CRM → website (callback)
+
+Khi admin bật **SyncEnabled** và nhập **callback URL** (`https://`), CRM gửi `POST` tới URL đó mỗi khi trạng thái của lead do website đó gửi thay đổi.
+Callback chỉ chứa thông tin tối thiểu, **không** có giá trị hợp đồng, giá, ghi chú nội bộ hay người phụ trách.
+
+Headers:
+
+| Header | Giá trị |
+|---|---|
+| `X-XFlow-Event` | Loại sự kiện CRM, ví dụ `opportunity.stage_changed` |
+| `X-XFlow-Delivery` | ID lần gửi (dùng để chống xử lý trùng) |
+| `X-XFlow-Origin` | Luôn là `crm` |
+| `X-Timestamp`, `X-Signature` | Ký **đúng thuật toán mục 3**, dùng **callback secret** (admin lấy qua *Rotate callback secret*), `METHOD=POST`, `path` = path của callback URL của bạn |
+
+Body:
+
+```json
+{
+  "eventId": "crm-evt-98211",
+  "event": "opportunity.stage_changed",
+  "occurredAt": "2026-12-20T03:15:00Z",
+  "externalRef": "tenant-abc",
+  "leadCode": "LD0001287",
+  "productLine": "HRONLINE",
+  "status": "demo",
+  "statusLabel": "Demo sản phẩm"
+}
+```
+
+| `status` | Ý nghĩa | Phát sinh từ |
+|---|---|---|
+| `received` | Đã tiếp nhận yêu cầu | lead → NEW |
+| `contacted` | Đã liên hệ | lead → CONTACTED |
+| `consulting` | Đang tư vấn | lead → NURTURING; cơ hội ở giai đoạn đầu (NEW…CONSULTED) |
+| `qualified` | Đã xác định nhu cầu | lead → QUALIFIED |
+| `not_qualified` | Chưa phù hợp | lead → UNQUALIFIED |
+| `converted` | Đã chuyển thành cơ hội | `lead.converted` |
+| `demo` | Demo sản phẩm | cơ hội → DEMO |
+| `proposal` | Đang báo giá / đề xuất | cơ hội → QUOTING / QUOTE_SENT / NEGOTIATION |
+| `contract_pending` | Chờ ký hợp đồng | cơ hội → AWAITING_SIGNATURE |
+| `won` | Đã chốt | `opportunity.won` / cơ hội → WON |
+| `closed_lost` | Đã đóng | cơ hội → LOST |
+| `contract_signed` | Đã ký hợp đồng | `contract.signed` |
+| `payment_confirmed` | Đã xác nhận thanh toán | `payment.confirmed` |
+| `deployment` | Sẵn sàng triển khai | `contract.deployment_ready` |
+
+Danh sách sự kiện có thể chọn (`SyncEvents`, mặc định tất cả): `lead.status_changed`, `lead.converted`, `opportunity.stage_changed`,
+`opportunity.won`, `contract.signed`, `payment.confirmed`, `contract.deployment_ready`. Website nên bỏ qua `status` lạ (có thể bổ sung sau).
+
+Yêu cầu với endpoint callback của website:
+
+1. Đọc **raw body** trước khi parse JSON, xác thực chữ ký + timestamp (±300 s). Sai → trả 401.
+2. Chống trùng theo `X-XFlow-Delivery` hoặc `eventId` (CRM có thể gửi lại).
+3. Trả **2xx trong 10 giây**; xử lý nặng thì đưa vào hàng đợi.
+4. Ngoài 2xx, CRM thử lại sau 1 phút, 5 phút, 15 phút, 1 giờ, rồi mỗi 6 giờ; sau **8 lần** thất bại chuyển `DEAD` (admin có thể gửi lại thủ công). Callback không theo redirect.
+5. **Chống vòng lặp**: thay đổi do callback gây ra trên website **không** được gửi ngược lại CRM như một sự kiện mới. CRM cũng không bao giờ gửi callback cho thay đổi bắt nguồn từ chính website đó.
+
+Ví dụ Next.js (App Router) – `app/api/crm-callback/route.ts`:
+
+```ts
+import { verifyCallback } from '@/lib/xflow-crm-client';
+
+export async function POST(req: Request) {
+  const raw = Buffer.from(await req.arrayBuffer());
+  const ok = verifyCallback(process.env.XFLOW_CRM_CALLBACK_SECRET!, new URL(req.url).pathname, raw,
+    req.headers.get('x-timestamp'), req.headers.get('x-signature'));
+  if (!ok) return new Response('invalid signature', { status: 401 });
+
+  const deliveryId = req.headers.get('x-xflow-delivery')!;
+  const evt = JSON.parse(raw.toString('utf8')) as { externalRef?: string; leadCode: string; status: string; statusLabel: string };
+  // if (await alreadyProcessed(deliveryId)) return new Response(null, { status: 204 });
+  // await updateRegistrationStatus(evt.externalRef, evt.status, evt.statusLabel);  // KHÔNG gửi sự kiện ngược lại CRM
+  return new Response(null, { status: 204 });
+}
+```
+
+PHP: `XFlowCrmClient::verifyCallback(getenv('XFLOW_CRM_CALLBACK_SECRET'), parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), file_get_contents('php://input'), $_SERVER['HTTP_X_TIMESTAMP'] ?? null, $_SERVER['HTTP_X_SIGNATURE'] ?? null)`.
+C#: `XFlowCrmClient.VerifyCallback(secret, Request.Path, rawBodyBytes, Request.Headers["X-Timestamp"], Request.Headers["X-Signature"])`.
+
+## 10. Code mẫu gửi lead
+
+### TypeScript – Next.js (server)
+
+Sao chép `sdk/typescript/xflow-crm-client.ts` vào `lib/` (không phụ thuộc gói ngoài, Node 18+).
+
+```ts
+// app/api/lead/route.ts  – form trên trình duyệt POST tới route này, KHÔNG gọi CRM trực tiếp
+import { randomUUID } from 'node:crypto';
+import { XFlowCrmClient, XFlowCrmError } from '@/lib/xflow-crm-client';
+
+const crm = new XFlowCrmClient({
+  baseUrl: process.env.XFLOW_CRM_BASE_URL!, apiKey: process.env.XFLOW_CRM_API_KEY!, hmacSecret: process.env.XFLOW_CRM_HMAC_SECRET!,
+});
+
+export async function POST(req: Request) {
+  const form = await req.json();
+  const idempotencyKey = form.submissionId ?? randomUUID();   // sinh ở client khi bấm gửi để double-click không tạo 2 lead
+  try {
+    const r = await crm.submit('demo-requests', {
+      fullName: form.fullName, phone: form.phone, email: form.email, companyName: form.companyName,
+      needs: form.needs, message: form.message,
+      landingPage: req.headers.get('referer') ?? undefined,
+      utm: form.utm, marketingConsent: form.consent === true,
+      consentText: form.consent === true ? 'Tôi đồng ý nhận thông tin sản phẩm và ưu đãi từ xFlow AI.' : undefined,
+      registeredAt: new Date().toISOString(),
+    }, idempotencyKey);
+    return Response.json({ ok: true, ref: r.leadCode });
+  } catch (e) {
+    if (e instanceof XFlowCrmError && e.status === 400) return Response.json({ ok: false, errors: e.errors }, { status: 400 });
+    // lỗi tạm thời: lưu vào hàng đợi gửi lại với cùng idempotencyKey, vẫn báo thành công cho khách
+    console.error('CRM submit failed', e instanceof XFlowCrmError ? e.code : e);
+    return Response.json({ ok: true });
+  }
+}
+```
+
+### PHP
+
+```php
+require __DIR__ . '/XFlowCrmClient.php';
+$crm = new XFlowCrmClient(getenv('XFLOW_CRM_BASE_URL'), getenv('XFLOW_CRM_API_KEY'), getenv('XFLOW_CRM_HMAC_SECRET'));
+try {
+    $r = $crm->submit('pricing-requests', [
+        'fullName' => $_POST['full_name'], 'phone' => $_POST['phone'], 'email' => $_POST['email'] ?? null,
+        'companyName' => $_POST['company'] ?? null, 'utm' => ['source' => $_COOKIE['utm_source'] ?? null],
+        'marketingConsent' => isset($_POST['consent']),
+        'consentText' => isset($_POST['consent']) ? 'Tôi đồng ý nhận thông tin từ ConBase.' : null,
+    ], $_POST['submission_id']);
+    echo json_encode(['ok' => true, 'ref' => $r['leadCode']]);
+} catch (XFlowCrmException $e) {
+    http_response_code($e->getCode() === 400 ? 400 : 200);
+    echo json_encode(['ok' => $e->getCode() !== 400, 'errors' => $e->problem['errors'] ?? null]);
+}
+```
+
+### C# (.NET)
+
+```csharp
+builder.Services.AddSingleton(new XFlowCrmOptions { ApiKey = cfg["XFlowCrm:ApiKey"]!, HmacSecret = cfg["XFlowCrm:HmacSecret"]! });
+builder.Services.AddHttpClient<XFlowCrmClient>(c => { c.BaseAddress = new Uri(cfg["XFlowCrm:BaseUrl"]!); c.Timeout = TimeSpan.FromSeconds(10); });
+
+var result = await crm.SubmitAsync("trial-requests", new { fullName, email, phone, companyName, employeeCount, externalRef = tenantId }, submissionId);
+await crm.SendEventAsync(Guid.NewGuid().ToString(), "trial.activated", new { externalRef = tenantId, email }, DateTimeOffset.UtcNow);
+```
+
+## 11. Checklist trước khi go-live
+
+- [ ] Key/secret chỉ nằm trong biến môi trường server; đã chạy test vector (mục 3) với code ký của mình.
+- [ ] `GET /api/integration/v1/ping` trả 200 từ server production (IP đã nằm trong allowlist nếu có).
+- [ ] Mỗi submit có `Idempotency-Key` riêng, giữ nguyên khi retry; có hàng đợi gửi lại cho lỗi 429/5xx/timeout.
+- [ ] Form có validate phía client (SĐT hoặc email) nhưng vẫn xử lý lỗi 400 từ CRM.
+- [ ] Checkbox đồng ý marketing mặc định không tích, gửi kèm `consentText`.
+- [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
+- [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.

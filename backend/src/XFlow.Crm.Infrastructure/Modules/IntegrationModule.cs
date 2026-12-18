@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using XFlow.Crm.Core.Contracts;
+using XFlow.Crm.Infrastructure.Integration;
 
 namespace XFlow.Crm.Infrastructure.Modules;
 
@@ -8,6 +10,19 @@ public static class IntegrationModule
 {
     public static IServiceCollection AddIntegrationModule(this IServiceCollection services, IConfiguration configuration)
     {
+        services.Configure<IntegrationOptions>(configuration.GetSection("Integration"));
+        var timeout = configuration.GetValue("Integration:CallbackTimeoutSeconds", 10);
+
+        services.AddSingleton<IntegrationRateLimiter>();
+        services.AddScoped<IntegrationAuthenticator>();
+        services.AddScoped<IntegrationRequestLog>();
+        services.AddScoped<IntegrationInboundService>();
+        services.AddScoped<IntegrationAdminService>();
+        services.AddScoped<SyncDeliveryService>();
+        services.AddScoped<IDomainEventHandler, IntegrationSyncHandler>();
+        services.AddHttpClient(SyncDeliveryService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(Math.Clamp(timeout, 1, 60)))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHostedService<SyncDeliveryWorker>();
         return services;
     }
 }
