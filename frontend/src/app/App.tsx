@@ -5,7 +5,6 @@ import { NotFoundPage } from '@/pages/auth/StatusPages';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { useAuth } from '@/lib/auth';
 import { P, type PermissionRequirement } from '@/lib/permissions';
-import { DISCOVERY_VIEW } from './menu';
 import { RequireAuth, RequirePerm } from './guards';
 import { appRoutesExtra } from './routes-extra';
 
@@ -41,7 +40,6 @@ const routes: AppRoute[] = [
   { path: '/receivables', perm: P.ReceivablesView, element: page(() => import('@/pages/payments/ReceivablesPage')) },
   ...appRoutesExtra,
 ];
-void DISCOVERY_VIEW;
 
 /** Customer (portal) users never see the staff app. */
 function StaffOnly({ children }: { children: JSX.Element }) {

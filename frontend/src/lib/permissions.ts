@@ -15,6 +15,11 @@ export const P = {
   IntegrationManage: 'integration.manage',
   AutomationView: 'automation.view', AutomationManage: 'automation.manage', AutomationApprove: 'automation.approve',
   MessagingManage: 'messaging.manage',
+  DiscoveryView: 'discovery.view', DiscoveryManage: 'discovery.manage',
+  ProjectsView: 'projects.view', ProjectsManage: 'projects.manage', ProjectsTasksUpdate: 'projects.tasks.update', ProjectsTemplatesManage: 'projects.templates.manage',
+  TicketsView: 'tickets.view', TicketsManage: 'tickets.manage', TicketsAssign: 'tickets.assign', ChangeRequestsManage: 'change_requests.manage',
+  SlaManage: 'sla.manage', KbManage: 'kb.manage',
+  PortalAccess: 'portal.access', PortalApprove: 'portal.approve', PortalTickets: 'portal.tickets',
   UsersView: 'users.view', UsersManage: 'users.manage', RolesManage: 'roles.manage', AuditView: 'audit.view', SettingsManage: 'settings.manage',
 } as const;
 

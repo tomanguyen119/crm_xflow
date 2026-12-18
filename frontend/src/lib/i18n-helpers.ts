@@ -14,7 +14,8 @@ export type EnumGroup =
   | 'activityType' | 'entityType' | 'taskStatus' | 'productCategory' | 'licenseModel' | 'itemType' | 'quotationType' | 'quotationStatus'
   | 'contractType' | 'contractStatus' | 'scheduleStatus' | 'paymentMethod' | 'paymentSource' | 'paymentStatus' | 'requestStatus'
   | 'webhookStatus' | 'syncStatus' | 'workflowStatus' | 'executionStatus' | 'channel' | 'purpose' | 'messageStatus' | 'dataScope'
-  | 'scanStatus' | 'discoveryStatus' | 'userType' | 'language' | 'nodeType' | 'report';
+  | 'scanStatus' | 'discoveryStatus' | 'userType' | 'language' | 'nodeType' | 'report'
+  | 'projectStatus' | 'health' | 'projectRole' | 'projectTaskStatus' | 'dependencyType' | 'approvalType' | 'approvalStatus' | 'dataCategory' | 'dataStatus' | 'ticketType' | 'ticketPriority' | 'ticketStatus' | 'ticketChannel' | 'scopeDecision' | 'crStatus' | 'kbStatus';
 
 export function enumLabel(group: EnumGroup, code: string | null | undefined): string {
   if (code === null || code === undefined || code === '') return '—';

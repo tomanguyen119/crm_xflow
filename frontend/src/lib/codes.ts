@@ -50,3 +50,40 @@ export const ReportNames = ['sales-by-owner', 'sales-by-product', 'revenue-by-mo
 export function stageProbability(stage: string): number {
   return OpportunityPipeline.find(([s]) => s === stage)?.[1] ?? 0;
 }
+
+// ---- Delivery (0800_Projects.sql / 0850_Support.sql CHECK constraints)
+export const ProjectStatuses = ['PENDING', 'KICKOFF', 'SURVEY', 'BUSINESS_ANALYSIS', 'SOLUTION_DESIGN', 'CONFIGURATION', 'CUSTOM_DEVELOPMENT', 'INTEGRATION',
+  'DATA_MIGRATION', 'TESTING', 'TRAINING', 'UAT', 'ACCEPTANCE', 'GO_LIVE', 'WARRANTY', 'COMPLETED', 'ON_HOLD', 'CANCELLED'] as const;
+export const HealthStatuses = ['GREEN', 'AMBER', 'RED'] as const;
+export const ProjectRoles = ['PM', 'CONSULTANT', 'DEVELOPER', 'TESTER', 'TRAINER', 'DBA', 'INTEGRATION', 'DEVOPS', 'CUSTOMER', 'OBSERVER'] as const;
+export const ProjectTaskStatuses = ['TODO', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'IN_REVIEW', 'DONE', 'CANCELLED'] as const;
+export const ProjectTaskPriorities = ['HIGH', 'MEDIUM', 'LOW'] as const;
+export const DependencyTypes = ['FS', 'SS', 'FF', 'SF'] as const;
+export const ApprovalTypes = ['SURVEY', 'BUSINESS_DOCUMENT', 'CONFIGURATION', 'TEST_RESULT', 'TRAINING', 'UAT', 'ACCEPTANCE', 'HANDOVER', 'OTHER'] as const;
+export const ApprovalStatuses = ['PENDING', 'APPROVED', 'REJECTED', 'CANCELLED'] as const;
+export const DataCategories = ['EMPLOYEES', 'DEPARTMENTS', 'MATERIALS', 'PROJECTS', 'PRODUCTS', 'CUSTOMERS', 'FORMS', 'OTHER'] as const;
+export const DataSubmissionStatuses = ['SUBMITTED', 'IN_REVIEW', 'NEEDS_INFO', 'VALID', 'PROCESSED', 'REJECTED'] as const;
+export const DataReviewStatuses = ['IN_REVIEW', 'NEEDS_INFO', 'VALID', 'PROCESSED', 'REJECTED'] as const;
+export const TicketTypes = ['BUG', 'BUSINESS_ERROR', 'SUPPORT', 'HOWTO', 'CHANGE_REQUEST', 'FEATURE_REQUEST', 'INTEGRATION', 'UPGRADE', 'MAINTENANCE'] as const;
+export const TicketPriorities = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'] as const;
+export const TicketStatuses = ['NEW', 'ACKNOWLEDGED', 'ANALYZING', 'WAITING_CUSTOMER', 'IN_PROGRESS', 'WAITING_TEST', 'RESOLVED', 'WAITING_CONFIRMATION', 'CLOSED'] as const;
+export const TicketChannels = ['PORTAL', 'STAFF', 'EMAIL', 'PHONE', 'WEBSITE'] as const;
+export const ScopeDecisions = ['UNDECIDED', 'IN_SCOPE', 'BILLABLE', 'OUT_OF_SCOPE'] as const;
+export const ChangeRequestStatuses = ['DRAFT', 'ESTIMATED', 'QUOTED', 'APPROVED', 'REJECTED', 'IN_PROGRESS', 'DONE', 'CANCELLED'] as const;
+export const KbStatuses = ['DRAFT', 'PUBLISHED', 'ARCHIVED'] as const;
+
+/** Allowed ticket transitions, mirrored from backend Core/Support/SlaCalculator.cs (TicketStatuses.Allowed). */
+export const TicketTransitions: Record<string, readonly string[]> = {
+  NEW: ['ACKNOWLEDGED', 'ANALYZING', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'CLOSED'],
+  ACKNOWLEDGED: ['ANALYZING', 'IN_PROGRESS', 'WAITING_CUSTOMER', 'RESOLVED', 'CLOSED'],
+  ANALYZING: ['WAITING_CUSTOMER', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'],
+  WAITING_CUSTOMER: ['ANALYZING', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'],
+  IN_PROGRESS: ['WAITING_CUSTOMER', 'WAITING_TEST', 'RESOLVED'],
+  WAITING_TEST: ['IN_PROGRESS', 'RESOLVED'],
+  RESOLVED: ['WAITING_CONFIRMATION', 'CLOSED', 'IN_PROGRESS'],
+  WAITING_CONFIRMATION: ['CLOSED', 'IN_PROGRESS'],
+  CLOSED: ['IN_PROGRESS'],
+};
+export function nextTicketStatuses(status: string): readonly string[] {
+  return TicketTransitions[status] ?? [];
+}

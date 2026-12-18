@@ -1,4 +1,50 @@
+import { lazy, type ComponentType } from 'react';
+import { P } from '@/lib/permissions';
 import type { AppRoute } from './App';
+import { DISCOVERY_VIEW } from './menu';
 
-/** Routes of the system / integration / automation / discovery / reporting modules. */
-export const appRoutesExtra: AppRoute[] = [];
+type Mod = Record<string, ComponentType>;
+/** Lazy-load a named export from a page module. */
+const named = (f: () => Promise<Mod>, name: string) => lazy(() => f().then((m) => ({ default: m[name] })));
+const page = (f: () => Promise<{ default: ComponentType }>) => lazy(f);
+
+const integrationLogs = () => import('@/pages/integration/LogPages') as unknown as Promise<Mod>;
+const messaging = () => import('@/pages/automation/MessagingPages') as unknown as Promise<Mod>;
+const discovery = () => import('@/pages/discovery/DiscoveryPages') as unknown as Promise<Mod>;
+const executions = () => import('@/pages/automation/ExecutionsPage') as unknown as Promise<Mod>;
+const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
+
+export const appRoutesExtra: AppRoute[] = [
+  { path: '/integration/applications', perm: P.IntegrationManage, element: page(() => import('@/pages/integration/ApplicationsPage')) },
+  { path: '/integration/applications/:id', perm: P.IntegrationManage, element: page(() => import('@/pages/integration/ApplicationDetailPage')) },
+  { path: '/integration/requests', perm: P.IntegrationManage, element: named(integrationLogs, 'RequestsPage') },
+  { path: '/integration/sync-logs', perm: P.IntegrationManage, element: named(integrationLogs, 'SyncLogsPage') },
+  { path: '/integration/webhook-events', perm: P.IntegrationManage, element: named(integrationLogs, 'WebhookEventsPage') },
+  { path: '/automation/workflows', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowsPage')) },
+  { path: '/automation/workflows/:id', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowBuilderPage')) },
+  { path: '/automation/executions', perm: P.AutomationView, element: page(() => import('@/pages/automation/ExecutionsPage')) },
+  { path: '/automation/executions/:id', perm: P.AutomationView, element: named(executions, 'ExecutionDetailPage') },
+  { path: '/messaging/templates', perm: P.MessagingManage, element: named(messaging, 'TemplatesPage') },
+  { path: '/messaging/logs', perm: P.MessagingManage, element: named(messaging, 'MessageLogsPage') },
+  { path: '/messaging/providers', perm: P.MessagingManage, element: named(messaging, 'ProvidersPage') },
+  { path: '/messaging/unsubscribes', perm: P.MessagingManage, element: named(messaging, 'UnsubscribesPage') },
+  { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
+  { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
+  { path: '/discovery/sources', perm: P.DiscoveryManage, element: named(discovery, 'SourcesPage') },
+  { path: '/reports', perm: { anyOf: [P.DashboardView, P.ReceivablesView] }, element: page(() => import('@/pages/reports/ReportsPage')) },
+  { path: '/system/users', perm: P.UsersView, element: page(() => import('@/pages/system/UsersPage')) },
+  { path: '/system/roles', perm: P.RolesManage, element: page(() => import('@/pages/system/RolesPage')) },
+  { path: '/system/departments', perm: P.UsersView, element: page(() => import('@/pages/system/DepartmentsPage')) },
+  { path: '/system/skills', perm: P.UsersView, element: page(() => import('@/pages/system/SkillsPage')) },
+  { path: '/system/audit-logs', perm: P.AuditView, element: page(() => import('@/pages/system/AuditLogsPage')) },
+  { path: '/profile', element: page(() => import('@/pages/system/ProfilePage')) },
+  // Delivery: projects & support
+  { path: '/projects', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectsPage')) },
+  { path: '/projects/:id', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectDetailPage')) },
+  { path: '/tickets', perm: P.TicketsView, element: named(support, 'TicketsPage') },
+  { path: '/tickets/:id', perm: P.TicketsView, element: named(support, 'TicketDetailPage') },
+  { path: '/change-requests', perm: P.TicketsView, element: named(support, 'ChangeRequestsPage') },
+  { path: '/sla-policies', perm: P.TicketsView, element: named(support, 'SlaPoliciesPage') },
+  { path: '/kb', perm: P.TicketsView, element: named(support, 'KbListPage') },
+  { path: '/kb/:id', perm: P.TicketsView, element: named(support, 'KbArticlePage') },
+];

@@ -28,6 +28,10 @@ const toneByCode: Record<string, Tone> = {
   PROCESSED: 'success', FAILED: 'danger', RECEIVED: 'info', IGNORED: 'neutral', SKIPPED: 'neutral', DEAD: 'danger',
   PAUSED: 'warning', ARCHIVED: 'neutral', RUNNING: 'info', WAITING: 'warning', QUEUED: 'neutral', DELIVERED: 'success', OPENED: 'success',
   CLICKED: 'success', BOUNCED: 'danger', BLOCKED: 'danger', CLEAN: 'success', INFECTED: 'danger', ERROR: 'danger',
+  GREEN: 'success', AMBER: 'warning', RED: 'danger', TODO: 'neutral', WAITING_CUSTOMER: 'warning', IN_REVIEW: 'info', SUBMITTED: 'brand',
+  NEEDS_INFO: 'warning', VALID: 'success', CRITICAL: 'danger', ACKNOWLEDGED: 'brand', ANALYZING: 'info', WAITING_TEST: 'info', RESOLVED: 'success',
+  WAITING_CONFIRMATION: 'warning', CLOSED: 'neutral', ESTIMATED: 'info', QUOTED: 'info', PUBLISHED: 'success', IN_SCOPE: 'success',
+  BILLABLE: 'warning', OUT_OF_SCOPE: 'danger', UNDECIDED: 'neutral', ON_HOLD: 'warning', WARRANTY: 'success', GO_LIVE: 'success', KICKOFF: 'brand',
 };
 
 export function StatusBadge({ group, code }: { group: EnumGroup; code: string | null | undefined }) {
