@@ -12,7 +12,8 @@ import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
 import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
-import { EnumSelect, Field, Input } from '@/components/ui/form';
+import { EnumSelect, Field } from '@/components/ui/form';
+import { RecordPicker } from '@/components/shared/pickers';
 import { Modal } from '@/components/ui/Modal';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 
@@ -37,8 +38,8 @@ export function TestRunDialog({ open, onClose, workflowId }: { open: boolean; on
     <Modal open={open} onClose={onClose} size="sm" title={t('automation.testRun')}
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={m.isPending} disabled={!(Number(entityId) > 0)} onClick={() => m.mutate()}>{t('automation.testRun')}</Button></>}>
       <div className="space-y-3">
-        <Field label={t('automation.testEntityType')}><EnumSelect group="entityType" codes={[...ActivityEntityTypes, 'PAYMENT', 'TASK']} placeholder={false} value={entityType} onChange={(e) => setEntityType(e.target.value)} /></Field>
-        <Field label={t('automation.testEntityId')} required><Input type="number" min={1} value={entityId} onChange={(e) => setEntityId(e.target.value)} /></Field>
+        <Field label={t('automation.testEntityType')}><EnumSelect group="entityType" codes={[...ActivityEntityTypes, 'PAYMENT', 'TASK']} placeholder={false} value={entityType} onChange={(e) => { setEntityType(e.target.value); setEntityId(''); }} /></Field>
+        <Field label={t('automation.testEntityId')} required><RecordPicker entityType={entityType} value={entityId ? Number(entityId) : null} onChange={(id) => setEntityId(id ? String(id) : '')} /></Field>
       </div>
     </Modal>
   );

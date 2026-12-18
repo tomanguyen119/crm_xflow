@@ -10,7 +10,7 @@ import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useDebounced, useListParams, usePaged } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
-import type { ChangeRequest, KbArticle, ProjectDetail, ProjectListItem, SlaPolicy, TicketDetail, TicketListItem } from '@/types/delivery';
+import type { ChangeRequest, KbArticle, ProjectDetail, SlaPolicy, TicketDetail, TicketListItem } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
@@ -20,8 +20,7 @@ import { ConfirmDialog, Modal, PromptDialog } from '@/components/ui/Modal';
 import { Badge, BoolBadge, StatusBadge } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
-import { RemoteSelect } from '@/components/shared/RemoteSelect';
-import { UserSelect } from '@/components/shared/pickers';
+import { ContractPicker, ProjectPicker, projectLabel, QuotationPicker, UserSelect } from '@/components/shared/pickers';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { CommentsPanel } from '@/components/delivery/CommentsPanel';
 import { SlaClock, useDuration } from '@/components/delivery/SlaClock';
@@ -139,8 +138,8 @@ function ProjectTaskDialog({ open, onClose, id, customerId, defaultProjectId }: 
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!v.projectId} loading={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</Button></>}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label={t('tickets.project')} required className="sm:col-span-2">
-          <RemoteSelect<ProjectListItem> path="projects" value={v.projectId} onChange={(pid) => setV({ ...v, projectId: pid, phaseId: '' })} extraQuery={{ customerId }} getLabel={(p) => `${p.code} — ${p.name}`} lookupById={false}
-            initialLabel={project.data ? `${project.data.project.code} — ${project.data.project.name}` : undefined} />
+          <ProjectPicker value={v.projectId} onChange={(pid) => setV({ ...v, projectId: pid, phaseId: '' })} customerId={customerId}
+            initialLabel={project.data && project.data.project.id === v.projectId ? projectLabel(project.data.project) : undefined} />
         </Field>
         <Field label={t('projects.phase')}>
           <Select value={v.phaseId} onChange={(e) => setV({ ...v, phaseId: e.target.value })} disabled={!project.data}><option value="">—</option>{(project.data?.phases ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</Select>
@@ -313,7 +312,9 @@ export function ChangeRequestsPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('common.name')} required className="sm:col-span-2"><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
           <Field label={t('common.status')}><EnumSelect group="crStatus" codes={ChangeRequestStatuses} placeholder={false} value={v.status} onChange={(e) => setV({ ...v, status: e.target.value })} /></Field>
-          <Field label={t('changeRequests.quotationId')} error={quotedInvalid ? t('changeRequests.quotedNeedsQuotation') : undefined}><Input type="number" value={v.quotationId} onChange={(e) => setV({ ...v, quotationId: e.target.value })} /></Field>
+          <Field label={t('changeRequests.quotation')} error={quotedInvalid ? t('changeRequests.quotedNeedsQuotation') : undefined}>
+            <QuotationPicker value={v.quotationId ? Number(v.quotationId) : null} customerId={editing?.customerId} invalid={quotedInvalid} onChange={(qid) => setV({ ...v, quotationId: qid ? String(qid) : '' })} />
+          </Field>
           <Field label={t('changeRequests.effort')}><Input type="number" min={0} step="0.5" value={v.estimatedEffortDays} onChange={(e) => setV({ ...v, estimatedEffortDays: e.target.value })} /></Field>
           <Field label={t('changeRequests.cost')}><Input type="number" min={0} value={v.estimatedCost} onChange={(e) => setV({ ...v, estimatedCost: e.target.value })} /></Field>
           <div className="sm:col-span-2"><Checkbox label={t('changeRequests.billable')} checked={v.isBillable} onChange={(e) => setV({ ...v, isBillable: e.target.checked })} /></div>
@@ -388,7 +389,8 @@ export function SlaPoliciesPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label={t('sla.name')} required className="sm:col-span-2"><Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
           <Field label={t('tickets.priority')} required><EnumSelect group="ticketPriority" codes={TicketPriorities} placeholder={false} value={v.priority} onChange={(e) => setV({ ...v, priority: e.target.value })} /></Field>
-          <Field label={t('sla.contractId')}><Input type="number" value={v.contractId} onChange={(e) => setV({ ...v, contractId: e.target.value })} /></Field>
+          <Field label={t('sla.contract')} hint={t('sla.contractHint')}><ContractPicker value={v.contractId ? Number(v.contractId) : null} initialLabel={current && current.contractId === Number(v.contractId) ? current.contractCode : undefined}
+            onChange={(cid) => setV({ ...v, contractId: cid ? String(cid) : '' })} placeholder={t('sla.anyValue')} /></Field>
           <Field label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} placeholder={t('sla.anyValue')} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>
           <Field label={t('tickets.type')}><EnumSelect group="ticketType" codes={TicketTypes} placeholder={t('sla.anyValue')} value={v.ticketType} onChange={(e) => setV({ ...v, ticketType: e.target.value })} /></Field>
           <Field label={t('sla.firstResponse')} required hint={fr > 0 ? dur(fr) : undefined}><Input type="number" min={1} value={v.firstResponseMinutes} onChange={(e) => setV({ ...v, firstResponseMinutes: e.target.value })} /></Field>

@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { Badge } from '@/components/ui/Badge';
 import { JsonView } from '@/components/shared/JsonView';
-import { UserSelect } from '@/components/shared/pickers';
+import { hasRecordPicker, RecordPicker, UserSelect } from '@/components/shared/pickers';
 
 interface AuditLog { id: number; userId?: number; actorType: string; actorName?: string; action: string; entityType: string; entityId?: number; oldValues?: string; newValues?: string; ipAddress?: string; correlationId?: string; createdAt: string }
 
@@ -25,8 +25,12 @@ export default function AuditLogsPage() {
       <PageHeader title={t('audit.title')} />
       <Card bodyClassName="p-0">
         <FilterBar onReset={lp.reset}>
-          <FilterItem label={t('audit.entityType')}><Input value={f.entityType ?? ''} onChange={(e) => lp.setFilter('entityType', e.target.value.toUpperCase())} /></FilterItem>
-          <FilterItem label={t('audit.entityId')} className="w-28"><Input type="number" value={f.entityId ?? ''} onChange={(e) => lp.setFilter('entityId', e.target.value)} /></FilterItem>
+          <FilterItem label={t('audit.entityType')}><Input value={f.entityType ?? ''} onChange={(e) => { lp.setFilter('entityType', e.target.value.toUpperCase()); lp.setFilter('entityId', ''); }} /></FilterItem>
+          <FilterItem label={t('audit.entityId')} className={hasRecordPicker(f.entityType) ? 'w-56' : 'w-28'}>
+            {hasRecordPicker(f.entityType)
+              ? <RecordPicker entityType={f.entityType} value={f.entityId ? Number(f.entityId) : null} onChange={(id) => lp.setFilter('entityId', id ? String(id) : '')} placeholder={t('common.all')} />
+              : <Input type="number" value={f.entityId ?? ''} onChange={(e) => lp.setFilter('entityId', e.target.value)} />}
+          </FilterItem>
           <FilterItem label={t('audit.action')}><Input value={f.action ?? ''} onChange={(e) => lp.setFilter('action', e.target.value)} /></FilterItem>
           <FilterItem label={t('audit.actor')}><UserSelect value={f.userId ? Number(f.userId) : null} onChange={(v) => lp.setFilter('userId', v ? String(v) : '')} placeholder={t('common.all')} /></FilterItem>
           <FilterItem label={t('common.from')} className="w-36"><Input type="date" value={f.from ?? ''} onChange={(e) => lp.setFilter('from', e.target.value)} /></FilterItem>

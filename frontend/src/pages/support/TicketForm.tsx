@@ -4,13 +4,11 @@ import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { TicketPriorities, TicketTypes } from '@/lib/codes';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
-import type { PortalDashboard, ProjectListItem, Ticket } from '@/types/delivery';
-import type { Contract } from '@/types/models';
+import type { PortalDashboard, Ticket } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
 import { EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
-import { RemoteSelect } from '@/components/shared/RemoteSelect';
-import { CustomerSelect, ProductSelect } from '@/components/shared/pickers';
+import { ContractPicker, CustomerSelect, ProductSelect, ProjectPicker } from '@/components/shared/pickers';
 
 /**
  * Ticket form. Staff (`portal=false`) pick the customer and may set priority; customers (`portal=true`) post to
@@ -45,7 +43,6 @@ export function TicketFormDialog({ open, onClose, ticket, portal }: { open: bool
     onSuccess: (r) => { onClose(); const id = (r as { id?: number } | undefined)?.id; if (!ticket && id) navigate(portal ? `/portal/tickets/${id}` : `/tickets/${id}`); },
   });
   const invalid = !v.title.trim() || !v.description.trim() || (!portal && !ticket && !v.customerId);
-  const customerQuery = !portal && v.customerId ? { customerId: v.customerId } : undefined;
   return (
     <Modal open={open} onClose={onClose} size="lg" title={ticket ? t('tickets.edit') : t('tickets.create')}
       footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => { setTouched(true); if (!invalid) save.mutate(); }}>{ticket ? t('common.save') : t('common.submit')}</Button></>}>
@@ -76,12 +73,12 @@ export function TicketFormDialog({ open, onClose, ticket, portal }: { open: bool
         {!portal && v.customerId && (
           <>
             <Field label={t('tickets.contract')}>
-              <RemoteSelect<Contract> path="contracts" value={v.contractId} onChange={(id) => setV({ ...v, contractId: id })} extraQuery={customerQuery}
-                getLabel={(c) => `${c.code ?? ''} — ${c.title}`} initialLabel={ticket?.contractCode} />
+              <ContractPicker value={v.contractId} onChange={(id) => setV({ ...v, contractId: id })} customerId={v.customerId}
+                initialLabel={ticket && ticket.contractId === v.contractId ? ticket.contractCode : undefined} />
             </Field>
             <Field label={t('tickets.project')}>
-              <RemoteSelect<ProjectListItem> path="projects" value={v.projectId} onChange={(id) => setV({ ...v, projectId: id })} extraQuery={customerQuery}
-                getLabel={(p) => `${p.code} — ${p.name}`} initialLabel={ticket?.projectCode} lookupById={false} />
+              <ProjectPicker value={v.projectId} onChange={(id) => setV({ ...v, projectId: id })} customerId={v.customerId}
+                initialLabel={ticket && ticket.projectId === v.projectId ? ticket.projectCode : undefined} />
             </Field>
           </>
         )}
