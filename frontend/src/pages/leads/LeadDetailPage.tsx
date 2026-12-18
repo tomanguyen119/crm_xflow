@@ -21,6 +21,7 @@ import { TasksPanel } from '@/components/shared/TasksPanel';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { LeadFormDialog } from './LeadFormDialog';
+import { QualificationBadge } from './LeadQualification';
 import { AssignDialog, ConvertDialog, DuplicatesDialog, StatusDialog } from './LeadActions';
 
 function parseReasons(lead: Lead & { scoreReasonsJson?: string | null }): ScoreReason[] {
@@ -48,6 +49,7 @@ function ScoreCard({ lead }: { lead: Lead }) {
             <span className={clsx('text-4xl font-bold tabular-nums', color)}>{score}</span>
             <span className="pb-1 text-sm text-slate-400">/ 100</span>
             <span className="pb-1.5"><GradeBadge grade={lead.grade} /></span>
+            <span className="pb-1.5" data-testid="lead-qualification"><QualificationBadge value={lead.qualification} /></span>
           </div>
           <div className="mt-2 h-2 rounded-full bg-slate-100"><div className="h-2 rounded-full bg-brand-600" style={{ width: `${Math.min(100, Math.max(0, score))}%` }} /></div>
           {lead.scoredAt && <p className="mt-1 text-xs text-slate-500">{t('leads.scoredAt', { date: formatDateTime(lead.scoredAt) })}</p>}

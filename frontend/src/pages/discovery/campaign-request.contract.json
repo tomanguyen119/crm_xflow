@@ -1,0 +1,30 @@
+{
+  "$comment": "Body the campaign form sends (buildCampaignBody in campaignForm.ts, checked by campaignForm.test.ts) and the form's field names. DiscoveryUiContractTests (backend) posts this body to the real API and checks that every server validation error key is one of formFields.",
+  "body": {
+    "name": "Nhà thầu xây dựng Hà Nội",
+    "productLine": "CONBASE",
+    "sourceCodes": ["GOOGLE_PLACES"],
+    "enrichWebsite": true,
+    "industries": ["Xây dựng", "Cơ khí"],
+    "provinces": ["Hà Nội", "Bắc Ninh"],
+    "keywords": ["công ty xây dựng", "nhà thầu"],
+    "companySizeMin": 20,
+    "companySizeMax": 500,
+    "targetCount": 300,
+    "dailyLimit": 60,
+    "budget": 2000000,
+    "costPerRequest": 32.5,
+    "scheduleType": "INTERVAL",
+    "scheduleCron": null,
+    "scheduleIntervalMinutes": 720,
+    "requireReview": false,
+    "autoImportMinScore": 60,
+    "defaultOwnerUserId": null,
+    "rowVersion": null
+  },
+  "formFields": [
+    "name", "productLine", "sourceCodes", "enrichWebsite", "industries", "provinces", "keywords", "companySizeMin", "companySizeMax",
+    "targetCount", "dailyLimit", "budget", "costPerRequest", "scheduleType", "scheduleCron", "scheduleIntervalMinutes", "requireReview",
+    "autoImportMinScore", "defaultOwnerUserId"
+  ]
+}

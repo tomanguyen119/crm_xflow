@@ -1,28 +1,30 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { Check, Pause, Pencil, Play, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { DISCOVERY_MANAGE } from '@/app/menu';
 import { useAuth } from '@/lib/auth';
-import { CompanySizes, ProductLines } from '@/lib/codes';
-import { formatDateTime, formatMoney } from '@/lib/format';
+import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
 import { normalizePaged, useApiMutation, useListParams, usePaged } from '@/lib/hooks';
 import { tx, useEnumLabel } from '@/lib/i18n-helpers';
 import { Button } from '@/components/ui/Button';
-import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
+import { Card, PageHeader } from '@/components/ui/Card';
 import { DataTable, Pagination } from '@/components/ui/DataTable';
 import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
 import { Checkbox, EnumSelect, Field, Input, Select } from '@/components/ui/form';
 import { Modal, PromptDialog } from '@/components/ui/Modal';
-import { BoolBadge, StatusBadge } from '@/components/ui/Badge';
+import { BoolBadge, GradeBadge, StatusBadge } from '@/components/ui/Badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { UserSelect } from '@/components/shared/pickers';
-import { JsonView } from '@/components/shared/JsonView';
+import { CampaignDialog } from './CampaignDialog';
+import type { CampaignDto } from './campaignForm';
+import { confidencePct, ResultDetail, type DiscoveryResult } from './ResultDetail';
 
-const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === 'string' && v ? v.split(',').map((s) => s.trim()).filter(Boolean) : []);
-const csv = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean);
+export { CampaignDetailPage } from './CampaignDetailPage';
+
+const CAMPAIGN_STATUSES = ['DRAFT', 'RUNNING', 'PAUSED', 'COMPLETED'];
 
 /** GET discovery/sources item (backend DiscoverySourceDto); secrets come back masked. */
 interface Source {
@@ -92,105 +94,58 @@ export function SourcesPage() {
   );
 }
 
-interface Campaign {
-  id: number; name: string; status: string; industries?: string[] | string; provinces?: string[] | string; keywords?: string[] | string; companySize?: string | null;
-  productLine?: string | null; maxResults?: number | null; dailyLimit?: number | null; budget?: number | null; sources?: string[] | string; lastRunAt?: string | null;
-  resultCount?: number; createdAt?: string; rowVersion?: string;
-}
-
-function CampaignDialog({ open, onClose, c }: { open: boolean; onClose: () => void; c: Campaign | null }) {
-  const { t } = useTranslation();
-  const blank = { name: '', industries: '', provinces: '', keywords: '', companySize: '', productLine: '', maxResults: '100', dailyLimit: '50', budget: '', sources: '' };
-  const [v, setV] = useState(blank);
-  const [touched, setTouched] = useState(false);
-  useEffect(() => {
-    if (open) {
-      setTouched(false);
-      setV(c ? { name: c.name, industries: list(c.industries).join(', '), provinces: list(c.provinces).join(', '), keywords: list(c.keywords).join(', '), companySize: c.companySize ?? '', productLine: c.productLine ?? '', maxResults: String(c.maxResults ?? ''), dailyLimit: String(c.dailyLimit ?? ''), budget: c.budget ? String(c.budget) : '', sources: list(c.sources).join(', ') } : blank);
-    }
-  }, [open, c]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = useApiMutation({
-    fn: () => {
-      const body = {
-        name: v.name.trim(), industries: csv(v.industries), provinces: csv(v.provinces), keywords: csv(v.keywords), companySize: v.companySize || null, productLine: v.productLine || null,
-        maxResults: v.maxResults ? Number(v.maxResults) : null, dailyLimit: v.dailyLimit ? Number(v.dailyLimit) : null, budget: v.budget ? Number(v.budget) : null, sources: csv(v.sources), rowVersion: c?.rowVersion,
-      };
-      return c ? api.put(`discovery/campaigns/${c.id}`, body) : api.post('discovery/campaigns', body);
-    },
-    invalidate: [['discovery/campaigns']],
-    onSuccess: onClose,
-  });
-  const invalid = !v.name.trim() || (!csv(v.keywords).length && !csv(v.industries).length);
-  return (
-    <Modal open={open} onClose={onClose} size="lg" title={c ? t('discovery.edit') : t('discovery.create')}
-      footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button loading={save.isPending} onClick={() => { setTouched(true); if (!invalid) save.mutate(); }}>{t('common.save')}</Button></>}>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label={t('common.name')} required className="sm:col-span-2" error={touched && !v.name.trim() ? t('validation.required') : undefined}><Input value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} /></Field>
-        <Field label={t('discovery.industry')} className="sm:col-span-2" error={touched && invalid && v.name.trim() ? t('validation.required') : undefined}><Input value={v.industries} onChange={(e) => setV({ ...v, industries: e.target.value })} /></Field>
-        <Field label={t('discovery.keywords')} className="sm:col-span-2"><Input value={v.keywords} onChange={(e) => setV({ ...v, keywords: e.target.value })} /></Field>
-        <Field label={t('discovery.provinces')} className="sm:col-span-2"><Input value={v.provinces} onChange={(e) => setV({ ...v, provinces: e.target.value })} /></Field>
-        <Field label={t('discovery.companySize')}><Select value={v.companySize} onChange={(e) => setV({ ...v, companySize: e.target.value })}><option value="">{t('common.all')}</option>{CompanySizes.map((s) => <option key={s} value={s}>{s}</option>)}</Select></Field>
-        <Field label={t('discovery.productLine')}><EnumSelect group="productLine" codes={ProductLines} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>
-        <Field label={t('discovery.maxResults')}><Input type="number" min={1} value={v.maxResults} onChange={(e) => setV({ ...v, maxResults: e.target.value })} /></Field>
-        <Field label={t('discovery.dailyLimit')}><Input type="number" min={1} value={v.dailyLimit} onChange={(e) => setV({ ...v, dailyLimit: e.target.value })} /></Field>
-        <Field label={t('discovery.budget')}><Input type="number" min={0} value={v.budget} onChange={(e) => setV({ ...v, budget: e.target.value })} /></Field>
-        <Field label={t('discovery.sourcesUsed')}><Input value={v.sources} onChange={(e) => setV({ ...v, sources: e.target.value })} /></Field>
-      </div>
-    </Modal>
-  );
-}
-
 export function CampaignsPage() {
   const { t } = useTranslation();
   const label = useEnumLabel();
   const { can } = useAuth();
+  const nav = useNavigate();
   const lp = useListParams();
-  const q = usePaged<Campaign>('discovery/campaigns', lp.query);
-  const [editing, setEditing] = useState<Campaign | null | 'new'>(null);
+  const q = usePaged<CampaignDto>('discovery/campaigns', lp.query);
+  const [editing, setEditing] = useState<CampaignDto | null | 'new'>(null);
   const manage = can(DISCOVERY_MANAGE);
-  const act = useApiMutation({ fn: ({ id, a }: { id: number; a: 'run' | 'pause' }) => api.post(`discovery/campaigns/${id}/${a}`), invalidate: [['discovery/campaigns']], success: (_r) => t('common.done') });
+  const act = useApiMutation({ fn: ({ id, a }: { id: number; a: 'run' | 'pause' }) => api.post(`discovery/campaigns/${id}/${a}`), invalidate: [['discovery/campaigns'], ['discovery/results']], success: (_r) => t('common.done') });
+  const f = lp.params.filters;
   return (
     <div>
       <PageHeader title={t('discovery.campaigns')} actions={manage && <Button icon={<Plus className="h-4 w-4" />} onClick={() => setEditing('new')}>{t('discovery.create')}</Button>} />
       <Card bodyClassName="p-0">
-        <DataTable<Campaign> rows={q.data?.items} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} columns={[
-          { key: 'name', header: t('common.name'), render: (c) => <span className="font-medium">{c.name}</span> },
-          { key: 'criteria', header: t('discovery.keywords'), render: (c) => <span className="text-xs text-slate-600">{[...list(c.industries), ...list(c.keywords)].join(', ')}</span> },
-          { key: 'provinces', header: t('leads.province'), render: (c) => list(c.provinces).join(', ') || '—' },
+        <FilterBar search={lp.params.search} onSearch={lp.setSearch} onReset={lp.reset}>
+          <FilterItem label={t('common.status')}><EnumSelect group="discoveryStatus" codes={CAMPAIGN_STATUSES} placeholder={t('common.all')} value={f.status ?? ''} onChange={(e) => lp.setFilter('status', e.target.value)} /></FilterItem>
+        </FilterBar>
+        <DataTable<CampaignDto> rows={q.data?.items} loading={q.isLoading} fetching={q.isFetching} error={q.error} onRetry={() => void q.refetch()}
+          sortBy={lp.params.sortBy} sortDesc={lp.params.sortDesc} onSort={lp.toggleSort} onRowClick={(c) => nav(`/discovery/campaigns/${c.id}`)} columns={[
+          { key: 'name', header: t('common.name'), sortable: true, render: (c) => <div><Link className="font-medium text-brand-700 hover:underline" to={`/discovery/campaigns/${c.id}`} onClick={(e) => e.stopPropagation()}>{c.name}</Link><div className="font-mono text-xs text-slate-500">{c.code}</div></div> },
+          { key: 'criteria', header: t('discoveryUi.keywords'), render: (c) => <span className="text-xs text-slate-600">{[...c.keywords, ...c.industries].join(', ')}</span> },
+          { key: 'provinces', header: t('leads.province'), render: (c) => c.provinces.join(', ') || '—' },
           { key: 'productLine', header: t('discovery.productLine'), render: (c) => label('productLine', c.productLine) },
-          { key: 'limits', header: t('discovery.maxResults'), align: 'right', render: (c) => `${c.maxResults ?? '—'} / ${c.dailyLimit ?? '—'}` },
-          { key: 'budget', header: t('discovery.budget'), align: 'right', render: (c) => (c.budget ? formatMoney(c.budget) : '—') },
-          { key: 'status', header: t('common.status'), render: (c) => <StatusBadge group="discoveryStatus" code={c.status} /> },
-          { key: 'resultCount', header: t('discovery.resultCount'), align: 'right', render: (c) => <Link className="text-brand-700 hover:underline" to={`/discovery/results?campaignId=${c.id}`}>{c.resultCount ?? t('common.view')}</Link> },
-          { key: 'lastRunAt', header: t('discovery.lastRun'), render: (c) => formatDateTime(c.lastRunAt) },
+          { key: 'sources', header: t('discoveryUi.sources'), render: (c) => <span className="text-xs">{c.sourceCodes.map((x) => sourceName(x)).join(', ')}</span> },
+          { key: 'totalFound', header: t('discoveryUi.foundOfTarget'), align: 'right', sortable: true, render: (c) => <Link className="text-brand-700 hover:underline" to={`/discovery/results?campaignId=${c.id}`} onClick={(e) => e.stopPropagation()}>{formatNumber(c.totalFound)} / {formatNumber(c.targetCount)}</Link> },
+          { key: 'totalImported', header: t('discoveryUi.duplicatesImported'), align: 'right', render: (c) => `${formatNumber(c.totalDuplicates)} / ${formatNumber(c.totalImported)}` },
+          { key: 'costSpent', header: t('discoveryUi.cost'), align: 'right', render: (c) => <div><div>{formatMoney(c.costSpent)}</div>{c.budget !== null && <div className="text-xs text-slate-500">/ {formatMoney(c.budget)}</div>}</div> },
+          { key: 'scheduleType', header: t('discoveryUi.schedule'), render: (c) => <div className="text-xs"><div>{t(`discoveryUi.scheduleTypes.${c.scheduleType}`, { defaultValue: c.scheduleType })}</div>{c.nextRunAt && <div className="text-slate-500">{formatDateTime(c.nextRunAt)}</div>}</div> },
+          { key: 'status', header: t('common.status'), sortable: true, render: (c) => <StatusBadge group="discoveryStatus" code={c.status} /> },
+          { key: 'lastRunAt', header: t('discovery.lastRun'), sortable: true, render: (c) => formatDateTime(c.lastRunAt) },
           { key: 'actions', header: '', align: 'right', render: (c) => manage && (
-            <div className="flex justify-end gap-1">
-              {c.status !== 'RUNNING' ? <Button size="sm" variant="ghost" icon={<Play className="h-4 w-4 text-accent-600" />} title={t('discovery.run')} onClick={() => act.mutate({ id: c.id, a: 'run' })} />
-                : <Button size="sm" variant="ghost" icon={<Pause className="h-4 w-4" />} title={t('discovery.pause')} onClick={() => act.mutate({ id: c.id, a: 'pause' })} />}
+            <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
+              {c.status !== 'RUNNING' ? <Button size="sm" variant="ghost" icon={<Play className="h-4 w-4 text-accent-600" />} title={t('discovery.run')} aria-label={t('discovery.run')} onClick={() => act.mutate({ id: c.id, a: 'run' })} />
+                : <Button size="sm" variant="ghost" icon={<Pause className="h-4 w-4" />} title={t('discovery.pause')} aria-label={t('discovery.pause')} onClick={() => act.mutate({ id: c.id, a: 'pause' })} />}
               <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} onClick={() => setEditing(c)} aria-label={t('common.edit')} />
             </div>
           ) },
         ]} />
         {q.data && <Pagination page={lp.params.page} pageSize={lp.params.pageSize} total={q.data.total} onPage={lp.setPage} onPageSize={lp.setPageSize} />}
       </Card>
-      <CampaignDialog open={editing !== null} onClose={() => setEditing(null)} c={editing === 'new' ? null : editing} />
+      {manage && <CampaignDialog open={editing !== null} onClose={() => setEditing(null)} campaign={editing === 'new' ? null : editing} />}
     </div>
   );
 }
 
-/** discovery/results item (backend ResultDto). */
-interface Result {
-  id: number; campaignId: number; campaignCode?: string; sourceCode?: string; companyName?: string; taxCode?: string | null; industryGuess?: string | null; province?: string | null;
-  address?: string | null; website?: string | null; phone?: string | null; email?: string | null; sourceUrl?: string | null; confidence?: number; fitScore?: number; fitGrade?: string;
-  status: string; collectedAt?: string; duplicateEntityType?: string | null; duplicateEntityId?: number | null; duplicateReason?: string | null; leadId?: number | null; leadCode?: string | null;
-  rejectReason?: string | null; importError?: string | null; raw?: unknown;
-}
+type Result = DiscoveryResult;
 
 /** Result statuses (backend DiscoveryResultStatuses). Approve: NEW (or APPROVED whose lead creation failed); reject: NEW, DUPLICATE. */
 const RESULT_STATUSES = ['NEW', 'DUPLICATE', 'APPROVED', 'REJECTED', 'IMPORTED'];
 const canApprove = (r: Result) => r.status === 'NEW' || (r.status === 'APPROVED' && !r.leadId && !!r.importError);
 const canReject = (r: Result) => r.status === 'NEW' || r.status === 'DUPLICATE';
-const dupRoute = (r: Result) => (r.duplicateEntityId ? ({ LEAD: 'leads', CUSTOMER: 'customers' } as Record<string, string>)[r.duplicateEntityType ?? ''] : undefined);
 
 export function ResultsPage() {
   const { t } = useTranslation();
@@ -198,7 +153,7 @@ export function ResultsPage() {
   const sp = new URLSearchParams(window.location.search);
   const lp = useListParams({ filters: { status: 'NEW', ...(sp.get('campaignId') ? { campaignId: sp.get('campaignId')! } : {}) } });
   const q = usePaged<Result>('discovery/results', lp.query);
-  const camps = useQuery({ queryKey: ['discovery/campaigns', 'all'], queryFn: () => api.get<unknown>('discovery/campaigns', { pageSize: 200 }).then((d) => normalizePaged(d as Campaign[]).items) });
+  const camps = useQuery({ queryKey: ['discovery/campaigns', 'all'], queryFn: () => api.get<unknown>('discovery/campaigns', { pageSize: 200 }).then((d) => normalizePaged(d as CampaignDto[]).items) });
   const [approving, setApproving] = useState<Result | null>(null);
   const [owner, setOwner] = useState<number | null>(null);
   const [rejecting, setRejecting] = useState<Result | null>(null);
@@ -226,7 +181,7 @@ export function ResultsPage() {
           { key: 'contact', header: t('common.phone'), render: (r) => <div className="text-xs"><div>{r.phone}</div><div className="text-slate-500">{r.email}</div></div> },
           { key: 'website', header: t('leads.website'), render: (r) => r.website ? <a href={r.website.startsWith('http') ? r.website : `https://${r.website}`} target="_blank" rel="noreferrer noopener" className="text-brand-700 hover:underline" onClick={(e) => e.stopPropagation()}>{r.website}</a> : '—' },
           { key: 'source', header: t('discovery.source'), render: (r) => sourceName(r.sourceCode) },
-          { key: 'fitScore', header: t('discovery.fitScore'), align: 'right', render: (r) => (r.fitScore !== undefined ? `${r.fitScore}${r.fitGrade ? ` · ${r.fitGrade}` : ''}` : '—') },
+          { key: 'fitScore', header: t('discovery.fitScore'), align: 'right', render: (r) => <div><GradeBadge score={r.fitScore} grade={r.fitGrade} /><div className="mt-0.5 text-xs text-slate-500">{t('discoveryUi.confidence')}: {confidencePct(r.confidence)}</div></div> },
           { key: 'status', header: t('common.status'), render: (r) => r.leadId ? <Link to={`/leads/${r.leadId}`} className="hover:underline" onClick={(e) => e.stopPropagation()}><StatusBadge group="discoveryStatus" code={r.status} /></Link> : <StatusBadge group="discoveryStatus" code={r.status} /> },
           { key: 'actions', header: '', align: 'right', render: (r) => manage && (canApprove(r) || canReject(r)) && (
             <div className="flex justify-end gap-1" onClick={(e) => e.stopPropagation()}>
@@ -244,17 +199,7 @@ export function ResultsPage() {
       </Modal>
       <PromptDialog open={!!rejecting} onClose={() => setRejecting(null)} required danger loading={reject.isPending} title={t('discovery.reject')} label={t('common.reason')} onSubmit={(r) => reject.mutate(r)} />
       <Modal open={!!sel} onClose={() => setSel(null)} size="lg" title={sel?.companyName ?? ''} footer={<Button variant="secondary" onClick={() => setSel(null)}>{t('common.close')}</Button>}>
-        {sel && <div className="space-y-3"><InfoGrid items={[
-          { label: t('discovery.campaign'), value: camps.data?.find((c) => c.id === sel.campaignId)?.name ?? sel.campaignCode ?? `#${sel.campaignId}` },
-          { label: t('discovery.source'), value: sourceName(sel.sourceCode) },
-          { label: t('discovery.sourceUrl'), value: sel.sourceUrl ? <a href={sel.sourceUrl} target="_blank" rel="noreferrer noopener" className="break-all text-brand-700 hover:underline">{sel.sourceUrl}</a> : '—' },
-          { label: t('discovery.foundAt'), value: formatDateTime(sel.collectedAt) }, { label: t('common.address'), value: [sel.address, sel.province].filter(Boolean).join(', ') || '—' },
-          { label: t('common.status'), value: <StatusBadge group="discoveryStatus" code={sel.status} /> },
-          ...(sel.duplicateReason ? [{ label: t('discovery.duplicateOf'), value: dupRoute(sel) ? <Link className="text-brand-700 hover:underline" to={`/${dupRoute(sel)}/${sel.duplicateEntityId}`}>{sel.duplicateReason}</Link> : sel.duplicateReason }] : []),
-          ...(sel.leadId ? [{ label: t('leads.title'), value: <Link className="text-brand-700 hover:underline" to={`/leads/${sel.leadId}`}>{t('discovery.openLead', { code: sel.leadCode ?? `#${sel.leadId}` })}</Link> }] : []),
-          ...(sel.rejectReason ? [{ label: t('discovery.rejectReason'), value: sel.rejectReason }] : []),
-          ...(sel.importError ? [{ label: t('discovery.importError'), value: sel.importError }] : []),
-        ]} />{sel.raw !== undefined && sel.raw !== null && <JsonView value={sel.raw} />}</div>}
+        {sel && <ResultDetail r={sel} campaignName={camps.data?.find((c) => c.id === sel.campaignId)?.name} />}
       </Modal>
     </div>
   );

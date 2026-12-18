@@ -28,6 +28,13 @@ public sealed record LeadScoringInput
 
 public sealed record ScoreReason(string Criterion, int Points, int MaxPoints, string Explanation);
 
+/// <summary>Lead qualification computed by <see cref="LeadScorer"/> and stored in crm.Leads.Qualification.</summary>
+public static class LeadQualifications
+{
+    public const string Qualified = "QUALIFIED", Unqualified = "UNQUALIFIED";
+    public static readonly string[] All = { Qualified, Unqualified };
+}
+
 public sealed record LeadScoreResult(int Score, string Grade, string Qualification, string Priority, IReadOnlyList<ScoreReason> Reasons);
 
 /// <summary>
@@ -152,7 +159,7 @@ public static class LeadScorer
         var score = Math.Clamp(reasons.Sum(r => r.Points), 0, 100);
         var grade = score >= 70 ? "HOT" : score >= 45 ? "WARM" : "COLD";
         var hasContact = !string.IsNullOrWhiteSpace(i.Phone) || !string.IsNullOrWhiteSpace(i.Email);
-        var qualification = score >= 45 && hasContact && i.RequestType != RequestTypes.Support ? "QUALIFIED" : "UNQUALIFIED";
+        var qualification = score >= 45 && hasContact && i.RequestType != RequestTypes.Support ? LeadQualifications.Qualified : LeadQualifications.Unqualified;
         var priority = grade == "HOT" || i.RequestType is RequestTypes.Demo or RequestTypes.Pricing ? "HIGH" : grade == "WARM" ? "MEDIUM" : "LOW";
         return new LeadScoreResult(score, grade, qualification, priority, reasons);
     }

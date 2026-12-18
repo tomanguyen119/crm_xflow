@@ -28,6 +28,8 @@ public class LeadListItemDto
     public string Status { get; set; } = "";
     public int? Score { get; set; }
     public string? Grade { get; set; }
+    /// <summary>QUALIFIED / UNQUALIFIED as computed by LeadScorer (null for leads never scored).</summary>
+    public string? Qualification { get; set; }
     public string Priority { get; set; } = "";
     public long? OwnerUserId { get; set; }
     public string? OwnerName { get; set; }
@@ -81,7 +83,7 @@ public sealed class LeadDto : LeadListItemDto
 }
 
 public sealed record LeadQuery(string? Status, string? Grade, long? OwnerUserId, string? SourceWebsite, string? ProductLine, string? RequestType,
-    DateTime? From, DateTime? To);
+    DateTime? From, DateTime? To, string? Qualification = null);
 
 public sealed record LeadUpdateInput(string? FullName, string? Phone, string? Email, string? JobTitle, string? CompanyName, string? TaxCode,
     string? Industry, string? CompanySize, int? EmployeeCount, string? Address, string? Province, string? Website, string? ProductLine, long? ProductId,
@@ -113,7 +115,7 @@ public sealed class LeadService
 
     private const string ListSelect = @"
 SELECT l.Id, l.Code, l.FullName, l.Phone, l.Email, l.CompanyName, l.ProductLine, l.RequestType, l.SourceChannel, l.SourceWebsite, l.Status, l.Score,
-       l.Grade, l.Priority, l.OwnerUserId, u.FullName AS OwnerName, l.CustomerId, l.DuplicateOfLeadId, l.LastActivityAt, l.RegisteredAt, l.CreatedAt
+       l.Grade, l.Qualification, l.Priority, l.OwnerUserId, u.FullName AS OwnerName, l.CustomerId, l.DuplicateOfLeadId, l.LastActivityAt, l.RegisteredAt, l.CreatedAt
 FROM crm.Leads l LEFT JOIN sec.Users u ON u.Id = l.OwnerUserId";
 
     private const string DetailSelect = @"
@@ -131,6 +133,10 @@ LEFT JOIN crm.Leads d ON d.Id = l.DuplicateOfLeadId";
         void Eq(string col, string name, object? value) { if (value is null) return; where.Add($"{col} = @{name}"); p.Add(name, value); }
         Eq("l.Status", "status", CrmSql.Upper(q.Status));
         Eq("l.Grade", "grade", CrmSql.Upper(q.Grade));
+        var qualification = CrmSql.Upper(q.Qualification);
+        if (qualification is not null && !LeadQualifications.All.Contains(qualification))
+            throw ValidationException.For("qualification", $"qualification must be one of {string.Join(", ", LeadQualifications.All)}.");
+        Eq("l.Qualification", "qualification", qualification);
         Eq("l.OwnerUserId", "owner", q.OwnerUserId);
         Eq("l.SourceWebsite", "sourceWebsite", q.SourceWebsite is null ? null : ContactNormalizer.ExtractDomain(q.SourceWebsite) ?? q.SourceWebsite.Trim().ToLowerInvariant());
         Eq("l.ProductLine", "productLine", CrmSql.Upper(q.ProductLine));
@@ -221,17 +227,17 @@ UPDATE crm.Leads SET FullName=@FullName, Phone=@Phone, NormalizedPhone=@Normaliz
   CompanySize=@CompanySize, EmployeeCount=@EmployeeCount, Address=@Address, Province=@Province, Website=@Website, ProductLine=@productLine,
   ProductId=@productId, Needs=@Needs, Message=@Message, Budget=@Budget, HasDecisionMaker=@HasDecisionMaker, MarketingConsent=@MarketingConsent,
   ConsentAt = CASE WHEN @MarketingConsent = 1 AND MarketingConsent = 0 THEN @now WHEN @MarketingConsent = 0 THEN NULL ELSE ConsentAt END,
-  Score=@Score, Grade=@Grade, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority, UpdatedAt=@now, UpdatedBy=@me
+  Score=@Score, Grade=@Grade, Qualification=@Qualification, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority, UpdatedAt=@now, UpdatedBy=@me
 WHERE Id=@id AND RowVersion=@rv AND IsDeleted=0",
             new
             {
                 id, rv, n.FullName, n.Phone, n.NormalizedPhone, Email = n.NormalizedEmail, n.NormalizedEmail, n.JobTitle, n.CompanyName, n.NormalizedCompanyName,
                 n.TaxCode, n.Industry, n.CompanySize, n.EmployeeCount, n.Address, n.Province, n.Website, productLine, productId,
                 Needs = CrmSql.Trim(input.Needs, 2000), Message = CrmSql.Trim(input.Message, 4000), input.Budget, input.HasDecisionMaker, input.MarketingConsent,
-                score.Score, score.Grade, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId
+                score.Score, score.Grade, score.Qualification, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId
             }, tx, cancellationToken: ct));
         if (rows == 0) throw new ConflictException("The lead was modified by someone else. Reload and try again.");
-        await _audit.WriteAsync(conn, tx, "lead.updated", "LEAD", id, Strip(old), new { input = input with { RowVersion = null }, score.Score, score.Grade }, ct);
+        await _audit.WriteAsync(conn, tx, "lead.updated", "LEAD", id, Strip(old), new { input = input with { RowVersion = null }, score.Score, score.Grade, score.Qualification }, ct);
         await tx.CommitAsync(ct);
         return await GetScopedAsync(conn, null, id, ct);
     }
@@ -239,7 +245,7 @@ WHERE Id=@id AND RowVersion=@rv AND IsDeleted=0",
     private static object Strip(LeadDto l) => new
     {
         l.FullName, l.Phone, l.Email, l.JobTitle, l.CompanyName, l.TaxCode, l.Industry, l.CompanySize, l.EmployeeCount, l.Province, l.Website,
-        l.ProductLine, l.ProductId, l.Needs, l.Budget, l.Status, l.Score, l.Grade, l.Priority, l.OwnerUserId
+        l.ProductLine, l.ProductId, l.Needs, l.Budget, l.Status, l.Score, l.Grade, l.Qualification, l.Priority, l.OwnerUserId
     };
 
     /// <summary>Number of other (earlier) registrations of the same person / company, used as engagement in scoring.</summary>
@@ -266,9 +272,10 @@ SELECT COUNT(*) FROM crm.Leads WHERE IsDeleted = 0 AND Id < @id
         });
         var now = _clock.UtcNow;
         await conn.ExecuteAsync(new CommandDefinition(@"
-UPDATE crm.Leads SET Score=@Score, Grade=@Grade, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority, UpdatedAt=@now, UpdatedBy=@me WHERE Id=@id",
-            new { id, score.Score, score.Grade, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId }, tx, cancellationToken: ct));
-        await _audit.WriteAsync(conn, tx, "lead.rescored", "LEAD", id, new { l.Score, l.Grade, l.Priority }, new { score.Score, score.Grade, score.Priority }, ct);
+UPDATE crm.Leads SET Score=@Score, Grade=@Grade, Qualification=@Qualification, ScoreReasonsJson=@reasons, ScoredAt=@now, Priority=@Priority,
+  UpdatedAt=@now, UpdatedBy=@me WHERE Id=@id",
+            new { id, score.Score, score.Grade, score.Qualification, reasons = JsonDefaults.Serialize(score.Reasons), score.Priority, now, me = _user.UserId }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "lead.rescored", "LEAD", id, new { l.Score, l.Grade, l.Qualification, l.Priority }, new { score.Score, score.Grade, score.Qualification, score.Priority }, ct);
         await tx.CommitAsync(ct);
         return await GetScopedAsync(conn, null, id, ct);
     }

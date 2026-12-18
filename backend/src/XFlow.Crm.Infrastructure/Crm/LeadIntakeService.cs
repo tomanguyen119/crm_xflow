@@ -159,13 +159,13 @@ WHERE IsDeleted = 0
 INSERT INTO crm.Leads (FullName, Phone, NormalizedPhone, Email, NormalizedEmail, JobTitle, CompanyName, NormalizedCompanyName, TaxCode,
   Industry, CompanySize, EmployeeCount, Address, Province, Website, ProductLine, ProductId, Needs, Message, Budget, RequestType, SourceChannel,
   SourceApplicationId, SourceWebsite, LandingPage, Referrer, UtmSource, UtmMedium, UtmCampaign, UtmContent, UtmTerm, MarketingConsent, ConsentAt,
-  Status, Score, Grade, ScoreReasonsJson, ScoredAt, Priority, OwnerUserId, AssignedAt, CustomerId, ContactId, DuplicateOfLeadId,
+  Status, Score, Grade, Qualification, ScoreReasonsJson, ScoredAt, Priority, OwnerUserId, AssignedAt, CustomerId, ContactId, DuplicateOfLeadId,
   RegisteredAt, ExternalRef, CreatedAt, CreatedBy)
 OUTPUT INSERTED.Id, INSERTED.Code
 VALUES (@FullName, @Phone, @NormalizedPhone, @Email, @NormalizedEmail, @JobTitle, @CompanyName, @NormalizedCompanyName, @TaxCode,
   @Industry, @CompanySize, @EmployeeCount, @Address, @Province, @Website, @ProductLine, @ProductId, @Needs, @Message, @Budget, @RequestType, @SourceChannel,
   @SourceApplicationId, @SourceWebsite, @LandingPage, @Referrer, @UtmSource, @UtmMedium, @UtmCampaign, @UtmContent, @UtmTerm, @MarketingConsent, @ConsentAt,
-  @Status, @Score, @Grade, @ScoreReasonsJson, @now, @Priority, @OwnerUserId, @AssignedAt, @CustomerId, @ContactId, @DuplicateOfLeadId,
+  @Status, @Score, @Grade, @Qualification, @ScoreReasonsJson, @now, @Priority, @OwnerUserId, @AssignedAt, @CustomerId, @ContactId, @DuplicateOfLeadId,
   @RegisteredAt, @ExternalRef, @now, @CreatedBy)",
             new
             {
@@ -176,7 +176,7 @@ VALUES (@FullName, @Phone, @NormalizedPhone, @Email, @NormalizedEmail, @JobTitle
                 UtmSource = CrmSql.Trim(cmd.UtmSource, 200), UtmMedium = CrmSql.Trim(cmd.UtmMedium, 200), UtmCampaign = CrmSql.Trim(cmd.UtmCampaign, 200),
                 UtmContent = CrmSql.Trim(cmd.UtmContent, 200), UtmTerm = CrmSql.Trim(cmd.UtmTerm, 200), cmd.MarketingConsent,
                 ConsentAt = cmd.MarketingConsent ? (DateTime?)(cmd.RegisteredAt ?? now) : null,
-                Status = isDuplicate ? LeadStatuses.Duplicate : LeadStatuses.New, score.Score, score.Grade,
+                Status = isDuplicate ? LeadStatuses.Duplicate : LeadStatuses.New, score.Score, score.Grade, score.Qualification,
                 ScoreReasonsJson = JsonDefaults.Serialize(score.Reasons), now, score.Priority, OwnerUserId = ownerId,
                 AssignedAt = ownerId is null ? (DateTime?)null : now, CustomerId = customerId, ContactId = contactId,
                 DuplicateOfLeadId = original?.Id, RegisteredAt = cmd.RegisteredAt ?? now, ExternalRef = CrmSql.Trim(cmd.ExternalRef, 200), CreatedBy = _user.UserId
@@ -221,7 +221,7 @@ UPDATE crm.Leads SET LastActivityAt = @now WHERE Id = @originalId;",
         await _audit.WriteAsync(conn, tx, "lead.created", "LEAD", inserted.Id, null, new
         {
             inserted.Code, n.FullName, n.NormalizedPhone, n.NormalizedEmail, n.CompanyName, n.TaxCode, productLine, n.RequestType, n.SourceChannel,
-            n.SourceWebsite, cmd.SourceApplicationId, score.Score, score.Grade, score.Priority, OwnerUserId = ownerId, CustomerId = customerId,
+            n.SourceWebsite, cmd.SourceApplicationId, score.Score, score.Grade, score.Qualification, score.Priority, OwnerUserId = ownerId, CustomerId = customerId,
             IsDuplicate = isDuplicate, DuplicateOfLeadId = original?.Id
         }, ct);
 
@@ -229,7 +229,7 @@ UPDATE crm.Leads SET LastActivityAt = @now WHERE Id = @originalId;",
         {
             id = inserted.Id, code = inserted.Code, fullName = n.FullName, email = n.NormalizedEmail ?? n.Email, phone = n.NormalizedPhone ?? n.Phone,
             productLine, requestType = n.RequestType, sourceChannel = n.SourceChannel, sourceWebsite = n.SourceWebsite, ownerUserId = ownerId,
-            score = score.Score, grade = score.Grade, priority = score.Priority, isDuplicate, duplicateOfLeadId = original?.Id,
+            score = score.Score, grade = score.Grade, qualification = score.Qualification, priority = score.Priority, isDuplicate, duplicateOfLeadId = original?.Id,
             customerId, sourceApplicationId = cmd.SourceApplicationId, marketingConsent = cmd.MarketingConsent
         }, OriginApplicationId: cmd.SourceApplicationId), ct);
 

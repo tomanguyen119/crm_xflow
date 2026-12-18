@@ -47,6 +47,23 @@ test.describe('staff (live backend)', () => {
     await expect(page.getByTestId('kanban-column')).toHaveCount(12);
   });
 
+  test('first discovery campaign opens its dashboard', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await login(page, email!, password!);
+    await page.goto('/discovery/campaigns');
+    await expect(page.locator('main')).toBeVisible();
+    await page.waitForLoadState('networkidle');
+    const first = page.locator('tbody a[href^="/discovery/campaigns/"]').first();
+    test.skip((await first.count()) === 0, 'no discovery campaign available');
+    await first.click();
+    await expect(page).toHaveURL(/\/discovery\/campaigns\/\d+/);
+    await expect(page.getByTestId('discovery-campaign-detail')).toBeVisible();
+    await expect(page.getByTestId('campaign-kpis')).toBeVisible();
+    await expect(page.locator('main [role="alert"]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
   test('first project renders its Gantt chart', async ({ page }) => {
     await login(page, email!, password!);
     await page.goto('/projects');

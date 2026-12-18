@@ -20,7 +20,7 @@ export interface Lead extends Audited {
   productLine?: string | null; productId?: number | null; productName?: string | null; needs?: string | null; message?: string | null; budget?: number | null;
   hasDecisionMaker?: boolean | null; requestType?: string; sourceChannel?: string; sourceWebsite?: string | null; sourceApplicationId?: number | null;
   landingPage?: string | null; referrer?: string | null; utmSource?: string | null; utmMedium?: string | null; utmCampaign?: string | null; utmContent?: string | null; utmTerm?: string | null;
-  marketingConsent?: boolean; status: string; score?: number | null; grade?: string | null; scoreReasons?: ScoreReason[]; scoredAt?: string | null;
+  marketingConsent?: boolean; status: string; score?: number | null; grade?: string | null; qualification?: string | null; scoreReasons?: ScoreReason[]; scoredAt?: string | null;
   priority?: string; ownerUserId?: number | null; ownerName?: string | null; customerId?: number | null; contactId?: number | null;
   duplicateOfLeadId?: number | null; convertedOpportunityId?: number | null; convertedAt?: string | null; unqualifiedReason?: string | null;
   lastActivityAt?: string | null; registeredAt?: string;

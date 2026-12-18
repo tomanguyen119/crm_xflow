@@ -88,3 +88,19 @@ phones, website, types, business status and Maps URL (Text Search Pro/Enterprise
 3. Add a `discovery.Sources` row in a new migration (0700–0799 range) with `SourceType` DIRECTORY/PARTNER, `Role`, default `ConfigJson`, `IsActive = 0`.
 4. Confirm the provider's terms allow storing the data in a CRM and contacting the companies; document retention limits.
 5. Add tests with a stub `HttpMessageHandler` returning the provider's recorded response shape (see `tests/XFlow.Crm.Tests/Discovery`).
+
+## UI (frontend/src/pages/discovery)
+- **Campaigns** (`/discovery/campaigns`): list of `CampaignDto` (found/target, duplicates/imported, cost/budget, schedule + next run, status filter);
+  row opens the dashboard. **Campaign form** (`CampaignDialog`, discovery.manage) sends the full `CampaignRequest`: search sources picked
+  from `GET discovery/sources` (role SEARCH; disabled/unconfigured sources are flagged), size min/max, target, daily limit, budget, cost per
+  request, schedule (manual / interval ≥ 15 min / cron), manual review or auto-import score, default owner, website enrichment. Client
+  validation (`campaignForm.ts`) mirrors `DiscoveryCampaignService.ValidateAsync`; server field errors are shown on the same fields.
+- **Contract guard**: `campaign-request.contract.json` holds the exact body the form builds (checked by `campaignForm.test.ts`) and the form
+  field names; `DiscoveryUiContractTests` posts that body to the real API, checks every field round-trips in `CampaignDto` and that every
+  server validation error key is a form field.
+- **Campaign dashboard** (`/discovery/campaigns/:id`, `GET discovery/campaigns/{id}`): KPIs (found vs target, valid, duplicates, verified
+  websites, potential, review split, cost, cost per valid company, budget use, leads, opportunities, lead→opportunity rate, won value),
+  breakdown by source / industry / province, recent runs with stop reasons, configuration, run/pause/edit.
+- **Result detail** (results page row): fit score + grade, data confidence, inferred industry (and how), suggested pitch, "why approach"
+  (fit reasons with points), website check (verified, title, description, signals, note), phone/e-mail evidence links, duplicate/lead links.
+

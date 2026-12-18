@@ -21,7 +21,7 @@ Errors: RFC7807 `{ status, title, code, errors? }`. Editable aggregates return `
   — access follows the record: CONTACT by the customer owner's data scope, PROJECT by project access (ALL scope, PM or member), TICKET by tickets.view
 
 ## CRM (agent 2)
-- `leads` GET(status, grade, ownerUserId, sourceWebsite, productLine, requestType, from, to, search) / GET {id} (incl. scoreReasons[]) / POST / PUT {id} / DELETE {id}
+- `leads` GET(status, grade, qualification (QUALIFIED|UNQUALIFIED), ownerUserId, sourceWebsite, productLine, requestType, from, to, search) / GET {id} (incl. scoreReasons[]) / POST / PUT {id} / DELETE {id}
 - `POST leads/{id}/assign {ownerUserId}` · `POST leads/{id}/status {status,reason?}` · `POST leads/{id}/rescore` · `GET leads/{id}/duplicates`
 - `POST leads/{id}/convert {customerId?,createOpportunity,opportunityName?,estimatedValue?,productId?}` → `{customerId,contactId,opportunityId}`
 - `POST leads/import` multipart(file .xlsx/.csv) → `{created,duplicates,errors:[{row,message}]}` · `GET leads/import-template`

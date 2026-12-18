@@ -36,6 +36,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/messaging/providers', perm: P.MessagingManage, element: named(messaging, 'ProvidersPage') },
   { path: '/messaging/unsubscribes', perm: P.MessagingManage, element: named(messaging, 'UnsubscribesPage') },
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
+  { path: '/discovery/campaigns/:id', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignDetailPage') },
   { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
   { path: '/discovery/sources', perm: P.DiscoveryManage, element: named(discovery, 'SourcesPage') },
   { path: '/marketing/campaigns', perm: P.CampaignsView, element: named(campaigns, 'CampaignsPage') },

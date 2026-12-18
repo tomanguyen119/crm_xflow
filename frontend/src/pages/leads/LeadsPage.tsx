@@ -18,6 +18,7 @@ import { GradeBadge, StatusBadge } from '@/components/ui/Badge';
 import { UserSelect, useUserName } from '@/components/shared/pickers';
 import { LeadFormDialog } from './LeadFormDialog';
 import { LeadImportDialog } from './LeadImportDialog';
+import { QualificationBadge, QualificationSelect } from './LeadQualification';
 
 export default function LeadsPage() {
   const { t } = useTranslation();
@@ -43,6 +44,7 @@ export default function LeadsPage() {
         <FilterBar search={lp.params.search} onSearch={lp.setSearch} placeholder={t('leads.search')} onReset={lp.reset}>
           <FilterItem label={t('leads.status')}><EnumSelect group="leadStatus" codes={LeadStatuses} placeholder={t('common.all')} value={f.status ?? ''} onChange={(e) => lp.setFilter('status', e.target.value)} /></FilterItem>
           <FilterItem label={t('leads.grade')} className="w-28"><EnumSelect group="grade" codes={LeadGrades} placeholder={t('common.all')} value={f.grade ?? ''} onChange={(e) => lp.setFilter('grade', e.target.value)} /></FilterItem>
+          <FilterItem label={t('discoveryUi.qualification')} className="w-40"><QualificationSelect value={f.qualification ?? ''} onChange={(v) => lp.setFilter('qualification', v)} /></FilterItem>
           <FilterItem label={t('leads.productLine')}><EnumSelect group="productLine" codes={ProductLines} placeholder={t('common.all')} value={f.productLine ?? ''} onChange={(e) => lp.setFilter('productLine', e.target.value)} /></FilterItem>
           <FilterItem label={t('leads.requestType')}><EnumSelect group="requestType" codes={RequestTypes} placeholder={t('common.all')} value={f.requestType ?? ''} onChange={(e) => lp.setFilter('requestType', e.target.value)} /></FilterItem>
           <FilterItem label={t('leads.sourceWebsite')} className="w-32"><Input value={f.sourceWebsite ?? ''} onChange={(e) => lp.setFilter('sourceWebsite', e.target.value)} /></FilterItem>
@@ -69,6 +71,7 @@ export default function LeadsPage() {
             { key: 'sourceWebsite', header: t('leads.sourceWebsite'), render: (l) => l.sourceWebsite || label('sourceChannel', l.sourceChannel) },
             { key: 'status', header: t('leads.status'), sortable: true, render: (l) => <StatusBadge group="leadStatus" code={l.status} /> },
             { key: 'score', header: t('leads.score'), sortable: true, render: (l) => <GradeBadge score={l.score} grade={l.grade} /> },
+            { key: 'qualification', header: t('discoveryUi.qualification'), render: (l) => <QualificationBadge value={l.qualification} /> },
             { key: 'ownerUserId', header: t('leads.owner'), render: (l) => (l.ownerUserId ? userName(l.ownerUserId, l.ownerName) : <span className="text-slate-400">{t('common.unassigned')}</span>) },
             { key: 'registeredAt', header: t('leads.registeredAt'), sortable: true, render: (l) => formatDate(l.registeredAt ?? l.createdAt) },
           ]}
