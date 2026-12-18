@@ -10,7 +10,8 @@ namespace XFlow.Crm.Api.Controllers.Delivery;
 /// <summary>
 /// Customer portal API. Every call is limited to the portal user's own company (enforced in the services), internal comments,
 /// internal notes and hidden tasks are never returned. Staff accounts are refused (they use the regular endpoints).
-/// File upload for project data / ticket evidence goes through POST /api/v1/files (entityType PROJECT or TICKET) and is virus-scanned.
+/// File upload for project data / ticket evidence / comment attachments goes through POST /api/v1/files (entityType PROJECT, TICKET,
+/// PROJECT_COMMENT or TICKET_COMMENT) and is virus-scanned.
 /// </summary>
 [ApiController]
 [Route("api/v1/portal")]
@@ -39,13 +40,17 @@ public sealed class PortalController : ControllerBase
     public Task<IEnumerable<dynamic>> Comments(long id, [FromQuery] long? taskId, CancellationToken ct)
     { _portal.RequireCustomer(); return _projects.ListCommentsAsync(id, taskId, ct); }
 
-    public sealed record PortalCommentBody(string Body, long? TaskId, long? ParentId);
+    public sealed record PortalCommentBody(string Body, long? TaskId, long? ParentId, long[]? MentionUserIds = null);
+
+    /// <summary>People the customer can @mention: the project team shown on the portal.</summary>
+    [HttpGet("projects/{id:long}/mentionable"), HasPermission(ProjectPermissions.PortalAccess)]
+    public Task<IReadOnlyList<MentionableUser>> Mentionable(long id, CancellationToken ct) { _portal.RequireCustomer(); return _projects.ListMentionableAsync(id, ct); }
 
     [HttpPost("projects/{id:long}/comments"), HasPermission(ProjectPermissions.PortalAccess)]
     public async Task<IActionResult> AddComment(long id, [FromBody] PortalCommentBody body, CancellationToken ct)
     {
         _portal.RequireCustomer();
-        return Ok(new { id = await _projects.AddCommentAsync(id, new CommentRequest(body.Body, body.TaskId, body.ParentId, false, null), ct) });
+        return Ok(new { id = await _projects.AddCommentAsync(id, new CommentRequest(body.Body, body.TaskId, body.ParentId, false, body.MentionUserIds), ct) });
     }
 
     [HttpGet("projects/{id:long}/data-submissions"), HasPermission(ProjectPermissions.PortalAccess)]
@@ -84,11 +89,15 @@ public sealed class PortalController : ControllerBase
         return CreatedAtAction(nameof(Ticket), new { id }, await _support.GetAsync(id, ct));
     }
 
-    public sealed record PortalTicketCommentBody(string Body);
+    public sealed record PortalTicketCommentBody(string Body, long[]? MentionUserIds = null);
+
+    /// <summary>Support staff the customer can @mention on the ticket (assignee and staff who replied publicly).</summary>
+    [HttpGet("tickets/{id:long}/mentionable"), HasPermission(ProjectPermissions.PortalTickets)]
+    public Task<IReadOnlyList<MentionableUser>> TicketMentionable(long id, CancellationToken ct) { _portal.RequireCustomer(); return _support.ListMentionableAsync(id, ct); }
 
     [HttpPost("tickets/{id:long}/comments"), HasPermission(ProjectPermissions.PortalTickets)]
     public async Task<IActionResult> TicketComment(long id, [FromBody] PortalTicketCommentBody body, CancellationToken ct)
-    { _portal.RequireCustomer(); return Ok(new { id = await _support.AddCommentAsync(id, new TicketCommentRequest(body.Body, false), ct) }); }
+    { _portal.RequireCustomer(); return Ok(new { id = await _support.AddCommentAsync(id, new TicketCommentRequest(body.Body, false, body.MentionUserIds), ct) }); }
 
     public sealed record ConfirmBody(bool Resolved, string? Note);
 

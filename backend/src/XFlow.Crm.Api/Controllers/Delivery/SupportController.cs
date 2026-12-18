@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using XFlow.Crm.Api.Security;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Support;
+using XFlow.Crm.Infrastructure.Delivery;
 using XFlow.Crm.Infrastructure.Support;
 
 namespace XFlow.Crm.Api.Controllers.Delivery;
@@ -39,6 +40,10 @@ public sealed class TicketsController : ControllerBase
     [HttpPost("{id:long}/status"), HasPermission(SupportPermissions.TicketsManage)]
     public async Task<object> Status(long id, [FromBody] TicketStatusRequest body, CancellationToken ct)
     { await _svc.ChangeStatusAsync(id, body, ct); return await _svc.GetAsync(id, ct); }
+
+    /// <summary>Support staff who can be @mentioned on the ticket.</summary>
+    [HttpGet("{id:long}/mentionable"), HasPermission(SupportPermissions.TicketsView)]
+    public Task<IReadOnlyList<MentionableUser>> Mentionable(long id, CancellationToken ct) => _svc.ListMentionableAsync(id, ct);
 
     [HttpPost("{id:long}/comments"), HasPermission(SupportPermissions.TicketsView)]
     public async Task<IActionResult> Comment(long id, [FromBody] TicketCommentRequest body, CancellationToken ct)

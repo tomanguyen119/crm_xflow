@@ -11,7 +11,7 @@ import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
-import type { Comment, GanttData, ProjectDetail, ProjectMember, ProjectTask } from '@/types/delivery';
+import type { GanttData, ProjectDetail, ProjectMember, ProjectTask } from '@/types/delivery';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { DataTable } from '@/components/ui/DataTable';
@@ -22,7 +22,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { GanttChart } from '@/components/delivery/GanttChart';
-import { CommentsPanel } from '@/components/delivery/CommentsPanel';
+import { ProjectDiscussion, TaskCommentsButton, TaskCommentsDrawer } from '@/components/delivery/ProjectDiscussion';
 import { ApprovalsPanel } from '@/components/delivery/ApprovalsPanel';
 import { DataSubmissionsPanel } from '@/components/delivery/DataSubmissionsPanel';
 import { ProjectFormDialog } from './ProjectFormDialog';
@@ -65,7 +65,6 @@ export default function ProjectDetailPage() {
   // notifications link to a tab (e.g. ?tab=gantt after a holiday falls inside open tasks)
   const [tab, setTab] = useState(() => (PROJECT_TABS as readonly string[]).includes(sp.get('tab') ?? '') ? sp.get('tab')! : 'overview');
   const q = useQuery({ queryKey: ['projects', id], queryFn: () => api.get<ProjectDetail>(`projects/${id}`) });
-  const comments = useQuery({ queryKey: ['projects', id, 'comments'], queryFn: () => api.get<Comment[]>(`projects/${id}/comments`), enabled: tab === 'comments' });
   const [editing, setEditing] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
   const [baselineOpen, setBaselineOpen] = useState(false);
@@ -75,11 +74,11 @@ export default function ProjectDetailPage() {
   const [depOpen, setDepOpen] = useState(false);
   const [memberOpen, setMemberOpen] = useState(false);
   const [removeMember, setRemoveMember] = useState<ProjectMember | null>(null);
+  const [discussTask, setDiscussTask] = useState<ProjectTask | null>(null);
   const inv = [['projects']];
   const baseline = useApiMutation({ fn: () => api.post(`projects/${id}/baseline`), invalidate: inv, onSuccess: () => setBaselineOpen(false) });
   const delTask = useApiMutation({ fn: (taskId: number) => api.del(`projects/${id}/tasks/${taskId}`), invalidate: inv, success: t('common.deleted'), onSuccess: () => setDeleteTask(null) });
   const delMember = useApiMutation({ fn: (userId: number) => api.del(`projects/${id}/members/${userId}`), invalidate: inv, onSuccess: () => setRemoveMember(null) });
-  const postComment = useApiMutation({ fn: (body: { body: string; isInternal: boolean; parentId?: number | null }) => api.post(`projects/${id}/comments`, body), success: false, invalidate: [['projects', id, 'comments']] });
 
   if (q.isLoading) return <LoadingState />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
@@ -181,6 +180,7 @@ export default function ProjectDetailPage() {
                 { key: 'progress', header: t('projects.progress'), render: (r) => <ProgressBar value={r.task.progressPercent} /> },
                 { key: 'actions', header: '', align: 'right', render: (r) => (
                   <div className="flex justify-end gap-1">
+                    <TaskCommentsButton onClick={() => setDiscussTask(r.task)} />
                     {updateTasks && <Button size="sm" variant="ghost" icon={<TrendingUp className="h-4 w-4" />} title={t('projects.updateProgress')} onClick={() => setProgressTask(r.task)} />}
                     {manage && <Button size="sm" variant="ghost" icon={<Pencil className="h-4 w-4" />} title={t('common.edit')} onClick={() => setTaskEdit(r.task)} />}
                     {manage && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} title={t('common.delete')} onClick={() => setDeleteTask(r.task)} />}
@@ -203,7 +203,7 @@ export default function ProjectDetailPage() {
         )}
         {tab === 'approvals' && <Card><ApprovalsPanel approvals={approvals} mode="staff" projectId={id} tasks={tasks} canManage={manage} invalidate={inv} /></Card>}
         {tab === 'data' && <Card><DataSubmissionsPanel projectId={id} basePath={`projects/${id}`} canUpload={updateTasks} canReview={updateTasks} /></Card>}
-        {tab === 'comments' && <Card><CommentsPanel comments={comments.data} allowInternal posting={postComment.isPending} taskTitle={taskTitle} onPost={(c) => postComment.mutateAsync(c)} /></Card>}
+        {tab === 'comments' && <Card><ProjectDiscussion base={`projects/${id}`} queryKey={['projects', id]} allowInternal taskTitle={taskTitle} /></Card>}
         {tab === 'files' && <FilesPanel entityType="PROJECT" entityId={id} canUpload={updateTasks} />}
       </div>
       <ProjectFormDialog open={editing} onClose={() => setEditing(false)} project={p} />
@@ -213,6 +213,7 @@ export default function ProjectDetailPage() {
       <ProgressDialog task={progressTask} onClose={() => setProgressTask(null)} projectId={id} invalidate={inv} />
       <DependencyDialog open={depOpen} onClose={() => { setDepOpen(false); void qc.invalidateQueries({ queryKey: ['projects', `projects/${id}/gantt`] }); }} projectId={id} tasks={tasks} invalidate={inv} />
       <MemberDialog open={memberOpen} onClose={() => setMemberOpen(false)} projectId={id} invalidate={inv} />
+      <TaskCommentsDrawer task={discussTask} onClose={() => setDiscussTask(null)} base={`projects/${id}`} queryKey={['projects', id]} allowInternal />
       <ConfirmDialog open={!!deleteTask} onClose={() => setDeleteTask(null)} danger loading={delTask.isPending} onConfirm={() => deleteTask && delTask.mutate(deleteTask.id)} />
       <ConfirmDialog open={!!removeMember} onClose={() => setRemoveMember(null)} danger message={t('projects.confirmRemove')} loading={delMember.isPending} onConfirm={() => removeMember && delMember.mutate(removeMember.userId)} />
     </div>

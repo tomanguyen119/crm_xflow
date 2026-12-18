@@ -46,6 +46,17 @@ Migrations: `0800_Projects.sql` (schema `prj`), `0850_Support.sql` (schema `sup`
 - Khách chỉ được đăng ký làm "dữ liệu gửi" những tệp do người dùng của chính công ty mình upload vào dự án đó qua cổng; mọi `fileId` khác (tệp nội bộ của nhân viên, kể cả tệp đã chia sẻ) trả 404 để không lộ sự tồn tại, và cờ `IsCustomerVisible` của tệp không bao giờ bị thay đổi.
 - `CUSTOMER_ADMIN` có `portal.approve` (nghiệm thu); `CUSTOMER_USER` chỉ xem/bình luận/gửi dữ liệu/ticket.
 
+## 4b. Cộng tác: đính kèm, @nhắc tên, trao đổi theo công việc (migration 0895)
+- **Đính kèm trong trao đổi**: tệp gắn vào bình luận qua `POST /api/v1/files` với `entityType` `PROJECT_COMMENT` (dự án) hoặc `TICKET_COMMENT` (ticket), `entityId` = id bình luận (UI: tạo bình luận trước rồi tải tệp lên). Ảnh, video (mp4), tài liệu theo `FileTypePolicy`; quét virus bởi FileService và **tệp nhiễm mã độc bị từ chối** (422 `file_infected`, không lưu, audit `file.rejected_infected`).
+  - Quyền theo bình luận cha: nhân viên theo quyền truy cập dự án (ALL / PM / thành viên — như `ProjectService.StaffAccessFilter`) hoặc `tickets.view`; khách chỉ với bình luận công khai thuộc dự án/ticket của công ty mình (bình luận của task ẩn với khách cũng bị ẩn) — ngoài phạm vi trả 404.
+  - Chỉ **người viết bình luận** được đính kèm/xoá tệp của bình luận đó (403). `IsCustomerVisible` của tệp suy ra từ bình luận (bình luận nội bộ → không bao giờ hiển thị cho khách, bỏ qua cờ gửi lên).
+  - Cơ chế chung trong `FileEntityDefinition`: `AuthorSql`, `CustomerVisibleSql`, `RejectInfected` (đăng ký trong `DeliveryModule`).
+- **@nhắc tên**: `GET .../mentionable` trả danh sách người có thể nhắc. Dự án — nhân viên: PM + thành viên; khách: PM + thành viên không phải OBSERVER (đúng nhóm hiển thị trên cổng). Ticket — nhân viên: nhân viên có `tickets.view`; khách: người phụ trách + nhân viên đã trả lời công khai. `mentionUserIds` ngoài danh sách → 400 (khách không thể nhắc nhân viên bất kỳ). Người được nhắc nhận thông báo `PROJECT_MENTION` / `TICKET_MENTION`; tin nhắn của khách vẫn báo cho phần còn lại của đội dự án (`PROJECT_CUSTOMER_MESSAGE`). `sup.TicketComments.MentionUserIdsCsv` lưu người được nhắc.
+- **Trao đổi theo công việc**: `GET/POST .../comments?taskId=` (nút "Trao đổi về công việc" ở bảng công việc — staff và cổng khách hàng, chỉ task hiển thị cho khách). Trả lời (`parentId`) phải thuộc cùng dự án và khách phải nhìn thấy được.
+- **Bằng chứng ticket trên cổng**: khi tạo ticket khách đính kèm ảnh/video/log (`TICKET`), trang chi tiết ticket liệt kê tệp khách được xem và cho thêm tệp khi ticket chưa đóng.
+- Audit: `COMMENT` (PROJECT/TICKET, kèm id bình luận, task, người được nhắc), `file.uploaded`, `file.rejected_infected`.
+- UI: `components/delivery/CommentsPanel` (ô nhập có gợi ý @, chọn nhiều tệp), `ProjectDiscussion` / `TaskCommentsDrawer`, `TicketDiscussion` / `TicketEvidence`; i18n `collab.*`.
+
 ## 5. Hỗ trợ khách hàng
 - Ticket: BUG, BUSINESS_ERROR, SUPPORT, HOWTO, CHANGE_REQUEST, FEATURE_REQUEST, INTEGRATION, UPGRADE, MAINTENANCE.
 - Khách khai báo mức ảnh hưởng; nhân viên đặt độ ưu tiên.
@@ -91,4 +102,5 @@ Chỉ số không có dữ liệu trả `null`, không trả 0 giả.
 - cổng nghiệm thu và quyền `portal.approve`; upload và review dữ liệu; khách không thể "gửi" tệp nội bộ của nhân viên (404) (`Security/SecurityReviewTests`, `DeliveryTests`);
 - quyền tệp đính kèm dự án/ticket/liên hệ (`Security/FileAccessTests`);
 - vòng đời ticket; SLA breach phát đúng một lần; quy tắc CR miễn phí/tính phí;
-- hiển thị knowledge base; dashboard theo phạm vi dữ liệu.
+- hiển thị knowledge base; dashboard theo phạm vi dữ liệu;
+- cộng tác (`Delivery/CollaborationTests`): tệp đính kèm bình luận theo quyền bình luận cha, tệp của bình luận nội bộ/task ẩn không lộ cho khách, chỉ người viết được đính kèm, tệp nhiễm mã độc bị từ chối; @nhắc tên giới hạn theo nhóm nhìn thấy được; trao đổi lọc theo task; bằng chứng ticket.

@@ -24,7 +24,7 @@ import { Tabs } from '@/components/ui/Tabs';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { ContractPicker, ProjectPicker, projectLabel, QuotationPicker, UserSelect } from '@/components/shared/pickers';
 import { FilesPanel } from '@/components/shared/FilesPanel';
-import { CommentsPanel } from '@/components/delivery/CommentsPanel';
+import { TicketDiscussion } from '@/components/delivery/TicketDiscussion';
 import { SlaClock, useDuration } from '@/components/delivery/SlaClock';
 import { TicketFormDialog } from './TicketForm';
 
@@ -171,7 +171,6 @@ export function TicketDetailPage() {
   const inv = [['tickets']];
   const assign = useApiMutation({ fn: () => api.post(`tickets/${id}/assign`, { assigneeUserId: assignee }), invalidate: inv, onSuccess: () => setAssignOpen(false) });
   const status = useApiMutation({ fn: (note: string) => api.post(`tickets/${id}/status`, { status: nextStatus, note: note || null }), invalidate: inv, onSuccess: () => setNextStatus(null) });
-  const comment = useApiMutation({ fn: (c: { body: string; isInternal: boolean }) => api.post(`tickets/${id}/comments`, { body: c.body, isInternal: c.isInternal }), success: false, invalidate: inv });
   if (q.isLoading) return <LoadingState />;
   if (q.error || !q.data) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const { ticket: tk, comments, history, changeRequests } = q.data;
@@ -206,7 +205,7 @@ export function TicketDetailPage() {
             { key: 'cr', label: t('tickets.changeRequests'), count: changeRequests.length },
             { key: 'files', label: t('files.title') },
           ]} />
-          {tab === 'comments' && <CommentsPanel comments={comments} allowInternal threaded={false} posting={comment.isPending} onPost={(c) => comment.mutateAsync(c)} />}
+          {tab === 'comments' && <TicketDiscussion base={`tickets/${id}`} comments={comments} allowInternal invalidate={inv} />}
           {tab === 'history' && (
             <DataTable rows={history} rowKey={(h, i) => h.id ?? i} columns={[
               { key: 'changedAt', header: t('common.date'), render: (h) => formatDateTime(h.changedAt) },

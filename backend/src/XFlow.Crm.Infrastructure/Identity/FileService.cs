@@ -25,9 +25,15 @@ namespace XFlow.Crm.Infrastructure.Identity;
 /// <param name="StaffAccess">Optional record-level access rule for staff when visibility is not a plain owner column (e.g. project
 /// membership). Returns a SQL predicate on alias <c>e</c> and its parameters; it replaces the <paramref name="OwnerSql"/> data-scope check.
 /// It must be the same rule the owning module applies to the record itself, so files are never more visible than their record.</param>
+/// <param name="AuthorSql">Optional SQL expression (alias e) of the record's author. When set, only the author may upload or delete files
+/// (staff and portal users alike), e.g. attachments of a comment belong to whoever wrote it.</param>
+/// <param name="CustomerVisibleSql">Optional SQL predicate (alias e). When set, a file's IsCustomerVisible is derived from the record at upload
+/// (e.g. a public comment's attachments are shared with the customer, an internal comment's never are) instead of the request flag.</param>
+/// <param name="RejectInfected">Refuse (422 file_infected) and discard an upload the virus scanner reports as infected instead of storing it flagged.</param>
 public sealed record FileEntityDefinition(string EntityType, string Table, string ReadPermission, string WritePermission,
     string? OwnerSql, string? CustomerSql, bool CustomerCanUpload = false,
-    Func<ICurrentUser, (string Sql, DynamicParameters Params)>? StaffAccess = null);
+    Func<ICurrentUser, (string Sql, DynamicParameters Params)>? StaffAccess = null,
+    string? AuthorSql = null, string? CustomerVisibleSql = null, bool RejectInfected = false);
 
 public sealed partial class FileService
 {
@@ -87,6 +93,7 @@ public sealed partial class FileService
             var customerId = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
                 $"SELECT {def.CustomerSql} FROM {def.Table} e WHERE e.Id=@entityId AND e.IsDeleted=0", new { entityId }, cancellationToken: ct));
             if (customerId != _user.CustomerId) throw new NotFoundException(def.EntityType, entityId);
+            await RequireAuthorAsync(conn, def, entityId, write, ct);
             return;
         }
 
@@ -98,6 +105,16 @@ public sealed partial class FileService
             $"SELECT CASE WHEN {scopeSql} THEN 1 ELSE 0 END FROM {def.Table} e WHERE e.Id=@entityId AND e.IsDeleted=0", p, cancellationToken: ct));
         if (inScope is null) throw new NotFoundException(def.EntityType, entityId);
         if (inScope == 0) throw new ForbiddenException("Bạn không có quyền truy cập đối tượng này / You cannot access this record.");
+        await RequireAuthorAsync(conn, def, entityId, write, ct);
+    }
+
+    private async Task RequireAuthorAsync(IDbConnection conn, FileEntityDefinition def, long entityId, bool write, CancellationToken ct)
+    {
+        if (!write || def.AuthorSql is null) return;
+        var author = await conn.QuerySingleOrDefaultAsync<long?>(new CommandDefinition(
+            $"SELECT {def.AuthorSql} FROM {def.Table} e WHERE e.Id=@entityId AND e.IsDeleted=0", new { entityId }, cancellationToken: ct));
+        if (author is null || author != _user.UserId)
+            throw new ForbiddenException("Chỉ người viết mới có thể đính kèm hoặc xoá tệp / Only the author can attach or remove files here.");
     }
 
     // ------------------------------------------------------------------ queries
@@ -234,6 +251,21 @@ ORDER BY f.CreatedAt DESC, f.Id DESC";
             scan = await _scanner.ScanAsync(s, ct);
         }
 
+        if (scan.Verdict == ScanVerdict.Infected && def.RejectInfected)
+        {
+            await SafeDeleteAsync(storageKey);
+            await _audit.WriteAsync(conn, null, "file.rejected_infected", def.EntityType, cmd.EntityId, null,
+                new { fileName, size, sha256 = sha, signature = scan.Signature }, ct);
+            _log.LogWarning("Rejected infected upload {FileName} on {EntityType} {EntityId} by user {UserId}: {Signature}",
+                fileName, def.EntityType, cmd.EntityId, _user.UserId, scan.Signature);
+            throw new BusinessRuleException("file_infected", "Tệp bị phát hiện mã độc và đã bị từ chối / The file is infected and was refused.");
+        }
+
+        var customerVisible = cmd.IsCustomerVisible || IsCustomerUser;
+        if (def.CustomerVisibleSql is not null)
+            customerVisible = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+                $"SELECT CASE WHEN {def.CustomerVisibleSql} THEN 1 ELSE 0 END FROM {def.Table} e WHERE e.Id=@EntityId", new { cmd.EntityId }, cancellationToken: ct)) == 1;
+
         try
         {
             await using var tx = await conn.BeginTransactionAsync(ct);
@@ -245,7 +277,7 @@ VALUES (@et, @EntityId, @category, @fileName, @contentType, @size, @sha, @storag
                 new
                 {
                     et = def.EntityType, cmd.EntityId, category, fileName, contentType, size, sha, storageKey, status = scan.Status, versionNo,
-                    cmd.PreviousFileId, IsCustomerVisible = cmd.IsCustomerVisible || IsCustomerUser, now, actor = _user.UserId
+                    cmd.PreviousFileId, IsCustomerVisible = customerVisible, now, actor = _user.UserId
                 }, tx, cancellationToken: ct));
             await _audit.WriteAsync(conn, tx, "file.uploaded", "FILE", id, null,
                 new { entityType = def.EntityType, cmd.EntityId, fileName, size, sha256 = sha, scanStatus = scan.Status, versionNo }, ct);

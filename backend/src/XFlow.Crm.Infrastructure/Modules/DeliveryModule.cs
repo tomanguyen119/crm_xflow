@@ -15,6 +15,10 @@ namespace XFlow.Crm.Infrastructure.Modules;
 /// <summary>Customer delivery: deployment projects (WBS/Gantt/approvals), customer portal and support desk (tickets/SLA/CR/KB).</summary>
 public static class DeliveryModule
 {
+    /// <summary>Customer of a project comment, only when the customer may see the comment (public, general or on a customer-visible task).</summary>
+    private const string ProjectCommentCustomerSql = @"(SELECT pc.CustomerId FROM prj.Projects pc WHERE pc.Id = e.ProjectId AND pc.IsDeleted = 0 AND e.IsInternal = 0
+  AND (e.TaskId IS NULL OR EXISTS (SELECT 1 FROM prj.ProjectTasks tk WHERE tk.Id = e.TaskId AND tk.IsDeleted = 0 AND tk.IsCustomerVisible = 1)))";
+
     public static IServiceCollection AddDeliveryModule(this IServiceCollection services, IConfiguration configuration)
     {
         var opt = configuration.GetSection("Delivery").Get<DeliveryOptions>() ?? new DeliveryOptions();
@@ -38,6 +42,23 @@ public static class DeliveryModule
         // tickets are visible to all support-capable staff by design (tickets.view, no data scope): their files follow the ticket
         services.AddSingleton(new FileEntityDefinition("TICKET", "sup.Tickets", SupportPermissions.TicketsView, SupportPermissions.TicketsManage,
             null, "e.CustomerId", CustomerCanUpload: true));
+
+        // comment attachments (images/video/documents in project discussions and ticket conversations) follow their comment:
+        //  - staff: the parent's access rule (project access / tickets.view); only the comment's author may attach or remove files
+        //  - customers: only comments of their own company's project/ticket that they can see (public, on a customer-visible task)
+        //  - internal comments' files are never customer-visible; infected uploads are refused
+        services.AddSingleton(new FileEntityDefinition("PROJECT_COMMENT", "prj.ProjectComments", ProjectPermissions.View, ProjectPermissions.View,
+            null, ProjectCommentCustomerSql, CustomerCanUpload: true,
+            StaffAccess: u =>
+            {
+                var (sql, p) = ProjectService.StaffAccessFilter(u, "pc");
+                return ($"EXISTS (SELECT 1 FROM prj.Projects pc WHERE pc.Id = e.ProjectId AND pc.IsDeleted = 0 AND {sql})", p);
+            },
+            AuthorSql: "e.AuthorUserId", CustomerVisibleSql: "e.IsInternal = 0", RejectInfected: true));
+        services.AddSingleton(new FileEntityDefinition("TICKET_COMMENT", "sup.TicketComments", SupportPermissions.TicketsView, SupportPermissions.TicketsView,
+            null, "(SELECT tc.CustomerId FROM sup.Tickets tc WHERE tc.Id = e.TicketId AND tc.IsDeleted = 0 AND e.IsInternal = 0)", CustomerCanUpload: true,
+            StaffAccess: _ => ("EXISTS (SELECT 1 FROM sup.Tickets tc WHERE tc.Id = e.TicketId AND tc.IsDeleted = 0)", new Dapper.DynamicParameters()),
+            AuthorSql: "e.AuthorUserId", CustomerVisibleSql: "e.IsInternal = 0", RejectInfected: true));
 
         services.AddActorOverride();
         if (configuration.GetValue("Workers:Enabled", true))

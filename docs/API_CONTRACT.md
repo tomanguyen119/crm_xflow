@@ -102,7 +102,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST | /api/v1/projects/{id}/dependencies | `{ predecessorId, successorId, type: FS/SS/FF/SF, lagDays }`; cycles → 422 |
 | DELETE | /api/v1/projects/{id}/dependencies/{pred}/{succ} | |
 | GET | /api/v1/projects/{id}/gantt | critical path in working days of the holiday calendar; milestones have zero duration (successors may start the same day). `{ bars[{id,parentId,phaseCode,title,start,end,baselineStart,baselineEnd,progress,status,isMilestone,isCritical,totalFloatDays,isDelayed,assigneeName}], links, projectStart, projectEnd, baselineEnd, criticalTaskCount, delayedTaskCount }` |
-| GET/POST | /api/v1/projects/{id}/comments[?taskId] | `{ body, taskId?, parentId?, isInternal, mentionUserIds? }` |
+| GET/POST | /api/v1/projects/{id}/comments[?taskId] | `{ body, taskId?, parentId?, isInternal, mentionUserIds? }` — rows carry `mentionUserIdsCsv` and `attachmentsJson` (`[{Id, FileName, ContentType, SizeBytes, ScanStatus}]`); `mentionUserIds` outside `/mentionable` → 400; `parentId` must be a comment of the project → 400 |
+| GET | /api/v1/projects/{id}/mentionable | `[{ userId, fullName, role }]` — PM + project members (active staff) |
 | POST | /api/v1/projects/{id}/approvals | `{ approvalType, title, content?, taskId?, fileId? }` — fileId must be a file of this project (400) shared with the customer (422 `file_not_customer_visible`) |
 | POST | /api/v1/projects/{id}/approvals/{approvalId}/cancel | |
 | GET/POST | /api/v1/projects/{id}/data-submissions | POST `{ fileId, category, title, note? }` (file uploaded first via /api/v1/files with entityType=PROJECT) |
@@ -115,11 +116,13 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 |---|---|---|
 | GET | /api/v1/portal/dashboard | portal.access — `{ customerName, projects, pendingApprovals, openTickets, ticketsWaitingForYou, contracts, openReceivables }` |
 | GET | /api/v1/portal/projects, /projects/{id}, /projects/{id}/gantt | portal.access (customer-visible tasks only) |
-| GET/POST | /api/v1/portal/projects/{id}/comments | portal.access — POST `{ body, taskId?, parentId? }` (internal comments never returned) |
+| GET/POST | /api/v1/portal/projects/{id}/comments[?taskId] | portal.access — POST `{ body, taskId?, parentId?, mentionUserIds? }` (internal comments, comments on hidden tasks and their files never returned; mentions limited to `/mentionable`, else 400) |
+| GET | /api/v1/portal/projects/{id}/mentionable | portal.access — PM + non-OBSERVER members |
 | GET/POST | /api/v1/portal/projects/{id}/data-submissions | portal.access — upload via POST /api/v1/files (multipart: file, entityType=PROJECT, entityId, category) first; only files uploaded by a user of the same customer to that project are accepted, any other fileId → 404 |
 | POST | /api/v1/portal/projects/{id}/approvals/{approvalId}/respond | portal.approve — `{ approve, note }` (note required to reject); IP/time/content hash recorded |
 | GET/POST | /api/v1/portal/tickets, /tickets/{id} | portal.tickets — POST `{ ticketType, title, description, impact?, contractId?, projectId?, productId?, softwareVersion? }` |
-| POST | /api/v1/portal/tickets/{id}/comments | `{ body }` |
+| POST | /api/v1/portal/tickets/{id}/comments | `{ body, mentionUserIds? }` — mentions limited to `/mentionable` (400) |
+| GET | /api/v1/portal/tickets/{id}/mentionable | assignee + staff who replied publicly on the ticket |
 | POST | /api/v1/portal/tickets/{id}/confirm | `{ resolved, note? }` — closes or reopens |
 | POST | /api/v1/portal/tickets/{id}/rating | `{ score 1..5, note? }` after CLOSED |
 | GET | /api/v1/portal/kb?q&productLine, /kb/{id} | public + published articles only |
@@ -132,7 +135,8 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | POST/PUT | /api/v1/tickets[/{id}] | tickets.manage |
 | POST | /api/v1/tickets/{id}/assign `{ assigneeUserId }` | tickets.assign |
 | POST | /api/v1/tickets/{id}/status `{ status, note }` | tickets.manage — NEW→ACKNOWLEDGED→ANALYZING→IN_PROGRESS→WAITING_TEST→RESOLVED→WAITING_CONFIRMATION→CLOSED (+WAITING_CUSTOMER pauses SLA); invalid jump 422. Leaving WAITING_CUSTOMER and reopening a resolved ticket move `resolutionDueAt` by exactly the time that was left, in the policy's own clock (24/7 or business hours with holidays); a priority change recomputes the deadlines and clears a breach flag the new deadline no longer justifies |
-| POST | /api/v1/tickets/{id}/comments `{ body, isInternal }` | tickets.view |
+| POST | /api/v1/tickets/{id}/comments `{ body, isInternal, mentionUserIds? }` | tickets.view (+ tickets.manage) — mentioned staff get `TICKET_MENTION` |
+| GET | /api/v1/tickets/{id}/mentionable | tickets.view — active staff with tickets.view |
 | POST | /api/v1/tickets/{id}/scope `{ scopeDecision: IN_SCOPE/BILLABLE/OUT_OF_SCOPE, scopeNote }` | tickets.manage |
 | POST | /api/v1/tickets/{id}/change-request `{ title?, estimatedEffortDays?, estimatedCost?, isBillable }` | change_requests.manage — free work requires IN_SCOPE |
 | POST | /api/v1/tickets/{id}/project-task `{ projectId, phaseId?, assigneeUserId?, dueDate? }` | tickets.manage |

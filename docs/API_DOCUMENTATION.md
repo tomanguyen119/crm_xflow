@@ -360,6 +360,7 @@
 | GET | `/api/v1/portal/projects/{id}/gantt` |  |
 | GET | `/api/v1/portal/projects/{id}/comments` |  |
 | POST | `/api/v1/portal/projects/{id}/comments` |  |
+| GET | `/api/v1/portal/projects/{id}/mentionable` | People the customer can @mention (project team shown on the portal) |
 | GET | `/api/v1/portal/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/portal/projects/{id}/data-submissions` |  |
 | POST | `/api/v1/portal/projects/{id}/approvals/{approvalId}/respond` |  |
@@ -367,6 +368,7 @@
 | POST | `/api/v1/portal/tickets` |  |
 | GET | `/api/v1/portal/tickets/{id}` |  |
 | POST | `/api/v1/portal/tickets/{id}/comments` |  |
+| GET | `/api/v1/portal/tickets/{id}/mentionable` | Support staff the customer can @mention (assignee, staff who replied publicly) |
 | POST | `/api/v1/portal/tickets/{id}/confirm` |  |
 | POST | `/api/v1/portal/tickets/{id}/rating` |  |
 | GET | `/api/v1/portal/kb` |  |
@@ -424,6 +426,7 @@
 | GET | `/api/v1/projects/{id}/gantt` |  |
 | GET | `/api/v1/projects/{id}/comments` |  |
 | POST | `/api/v1/projects/{id}/comments` |  |
+| GET | `/api/v1/projects/{id}/mentionable` | Project members (and PM) who can be @mentioned |
 | POST | `/api/v1/projects/{id}/approvals` |  |
 | POST | `/api/v1/projects/{id}/approvals/{approvalId}/cancel` |  |
 | GET | `/api/v1/projects/{id}/data-submissions` |  |
@@ -527,6 +530,7 @@
 | POST | `/api/v1/tickets/{id}/assign` |  |
 | POST | `/api/v1/tickets/{id}/status` |  |
 | POST | `/api/v1/tickets/{id}/comments` |  |
+| GET | `/api/v1/tickets/{id}/mentionable` | Support staff who can be @mentioned on the ticket |
 | POST | `/api/v1/tickets/{id}/scope` |  |
 | POST | `/api/v1/tickets/{id}/change-request` |  |
 | POST | `/api/v1/tickets/{id}/project-task` |  |
