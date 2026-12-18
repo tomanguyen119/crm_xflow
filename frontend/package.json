@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
-    "e2e": "playwright test -c e2e/playwright.config.ts"
+    "e2e": "playwright test -c e2e/playwright.config.ts",
+    "screenshot:login": "node scripts/screenshot-login.mjs"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

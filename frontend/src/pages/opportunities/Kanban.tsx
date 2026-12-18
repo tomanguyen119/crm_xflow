@@ -47,7 +47,7 @@ function Column({ col, canDrag }: { col: PipelineColumn; canDrag: boolean }) {
   const { setNodeRef, isOver } = useDroppable({ id: col.stage });
   const tone = col.stage === 'WON' ? 'border-t-accent-500' : col.stage === 'LOST' ? 'border-t-slate-400' : 'border-t-brand-600';
   return (
-    <div ref={setNodeRef} className={clsx('flex w-64 shrink-0 flex-col rounded-xl border border-t-4 border-slate-200 bg-slate-100/70', tone, isOver && 'ring-2 ring-brand-400')}>
+    <div ref={setNodeRef} data-testid="kanban-column" className={clsx('flex w-64 shrink-0 flex-col rounded-xl border border-t-4 border-slate-200 bg-slate-100/70', tone, isOver && 'ring-2 ring-brand-400')}>
       <div className="px-3 py-2">
         <div className="flex items-center justify-between">
           <span className="text-sm font-semibold text-slate-800">{enumLabel('stage', col.stage)}</span>
