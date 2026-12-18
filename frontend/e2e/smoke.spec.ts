@@ -11,6 +11,8 @@ async function login(page: Page, user: string, pass: string) {
   await page.locator('#email').fill(user);
   await page.locator('#password').fill(pass);
   await page.locator('[data-testid="login-form"] button[type="submit"]').click();
+  // wait until the session is established before navigating elsewhere (navigating earlier aborts the login request)
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 20_000 });
 }
 
 test('login page renders', async ({ page }) => {

@@ -5,21 +5,34 @@ public sealed record ScheduleLink(long PredecessorId, long SuccessorId, string T
 public sealed record CriticalPathResult(IReadOnlySet<long> CriticalTaskIds, IReadOnlyDictionary<long, int> TotalFloatDays, DateOnly ProjectEnd);
 
 /// <summary>
-/// Critical path (CPM) over the planned dates. Durations are calendar-day spans of the planned bars; the forward pass
+/// Critical path (CPM) over the planned dates, measured in WORKING days of the given calendar (default Mon–Fri), so a
+/// Friday→Monday hand-over is not mistaken for 2 days of float. Durations are the working days of each bar; the forward pass
 /// respects FS/SS/FF/SF links with lag, the backward pass from the project end gives total float. Tasks with zero float
 /// are critical. Throws on dependency cycles.
 /// </summary>
 public static class CriticalPath
 {
-    public static CriticalPathResult Compute(IReadOnlyList<ScheduleTask> tasks, IReadOnlyList<ScheduleLink> links)
+    public static CriticalPathResult Compute(IReadOnlyList<ScheduleTask> tasks, IReadOnlyList<ScheduleLink> links, WorkCalendar? calendar = null)
     {
+        var cal = calendar ?? WorkCalendar.Default;
         if (tasks.Count == 0) return new CriticalPathResult(new HashSet<long>(), new Dictionary<long, int>(), DateOnly.MinValue);
         var byId = tasks.ToDictionary(t => t.Id);
         var validLinks = links.Where(l => byId.ContainsKey(l.PredecessorId) && byId.ContainsKey(l.SuccessorId)).ToList();
         var order = TopologicalOrder(tasks.Select(t => t.Id).ToList(), validLinks);
         var origin = tasks.Min(t => t.Start);
-        int Day(DateOnly d) => d.DayNumber - origin.DayNumber;
-        var dur = tasks.ToDictionary(t => t.Id, t => Math.Max(1, t.End.DayNumber - t.Start.DayNumber + 1));
+        var last = tasks.Max(t => t.End > t.Start ? t.End : t.Start);
+        // working-day index of every date in range: index(d) = number of working days in [origin, d)
+        var span = last.DayNumber - origin.DayNumber + 2;
+        var index = new int[span];
+        var workDates = new List<DateOnly>();
+        for (var i = 0; i < span; i++)
+        {
+            index[i] = workDates.Count;
+            var d = DateOnly.FromDayNumber(origin.DayNumber + i);
+            if (cal.IsWorkingDay(d)) workDates.Add(d);
+        }
+        int Day(DateOnly d) => index[d.DayNumber - origin.DayNumber];
+        var dur = tasks.ToDictionary(t => t.Id, t => Math.Max(1, Day(t.End) + (cal.IsWorkingDay(t.End) ? 1 : 0) - Day(t.Start)));
 
         // forward pass: ES/EF (EF exclusive)
         var es = new Dictionary<long, int>(); var ef = new Dictionary<long, int>();
@@ -63,7 +76,10 @@ public static class CriticalPath
         }
         var floats = order.ToDictionary(id => id, id => ls[id] - es[id]);
         var critical = floats.Where(kv => kv.Value <= 0).Select(kv => kv.Key).ToHashSet();
-        return new CriticalPathResult(critical, floats, DateOnly.FromDayNumber(origin.DayNumber + projectEnd - 1));
+        var endIndex = projectEnd - 1;
+        var endDate = endIndex >= 0 && endIndex < workDates.Count ? workDates[endIndex]
+            : cal.AddWorkingDays(workDates.Count > 0 ? workDates[^1] : origin, Math.Max(1, endIndex - workDates.Count + 2));
+        return new CriticalPathResult(critical, floats, endDate);
     }
 
     public static IReadOnlyList<long> TopologicalOrder(IReadOnlyList<long> ids, IReadOnlyList<ScheduleLink> links)
