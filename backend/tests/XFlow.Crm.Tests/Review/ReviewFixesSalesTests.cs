@@ -102,6 +102,38 @@ VALUES (@customerId, @opp, N'HĐ đã ký', 'SIGNED', 1000, CAST(SYSUTCDATETIME(
     }
 }
 
+public class ReviewFixesQuotationGroupTests : IClassFixture<SalesConfiguredApiFactory>
+{
+    private readonly SalesConfiguredApiFactory _f;
+    private readonly SalesTestKit _kit;
+    public ReviewFixesQuotationGroupTests(SalesConfiguredApiFactory f) { _f = f; _kit = new SalesTestKit(f); }
+
+    [Fact]
+    public async Task A_contracted_quotation_cannot_be_revised_until_its_contract_is_cancelled()
+    {
+        var (_, staff) = await _f.LoginAsAsync("SALES_STAFF");
+        var (_, manager) = await _f.LoginAsAsync("SALES_MANAGER");
+        var customerId = await _kit.InsertCustomerAsync("Công ty Một Hợp Đồng", "kt@mothopdong.vn");
+        var licence = await _kit.ProductIdAsync("XFLOW-PLATFORM");
+        var installments = new[] { new { name = "Đợt 1", percent = 100m, isDeploymentTrigger = true } };
+        var q1 = (await PostAsync(staff, "/api/v1/quotations", QuotationBody(customerId, null, licenceProductId: licence), HttpStatusCode.Created)).GetProperty("id").GetInt64();
+        await PostAsync(staff, $"/api/v1/quotations/{q1}/submit");
+        await PostAsync(manager, $"/api/v1/quotations/{q1}/approve", new { note = "OK" });
+        var c1 = (await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q1, startDate = DateTime.UtcNow.Date, installments },
+            HttpStatusCode.Created)).GetProperty("id").GetInt64();
+
+        var refused = await PostAsync(staff, $"/api/v1/quotations/{q1}/new-version", null, HttpStatusCode.UnprocessableEntity);
+        refused.GetProperty("code").GetString().Should().Be("quotation_already_contracted");
+
+        await PostAsync(staff, $"/api/v1/contracts/{c1}/status", new { status = "CANCELLED", reason = "Khách đổi phạm vi" });
+        var q2 = (await PostAsync(staff, $"/api/v1/quotations/{q1}/new-version")).GetProperty("id").GetInt64();
+        await PostAsync(staff, $"/api/v1/quotations/{q2}/submit");
+        await PostAsync(manager, $"/api/v1/quotations/{q2}/approve", new { note = "OK" });
+        await PostAsync(staff, "/api/v1/contracts/from-quotation", new { quotationId = q2, startDate = DateTime.UtcNow.Date, installments }, HttpStatusCode.Created);
+        await PostAsync(staff, $"/api/v1/quotations/{q2}/new-version", null, HttpStatusCode.UnprocessableEntity);
+    }
+}
+
 /// <summary>R09: phones stored before the trunk-zero fix are re-normalised by migration 0220.</summary>
 public class ReviewFixesPhoneMigrationTests : IClassFixture<XFlow.Crm.Tests.Infrastructure.CrmApiFactory>
 {

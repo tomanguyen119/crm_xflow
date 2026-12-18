@@ -269,6 +269,10 @@ VALUES (@contractId, @no, @name, @Percent, @amount, @due, @Condition, @IsDeploym
         var existing = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT TOP 1 Code FROM sales.Contracts WHERE QuotationId=@QuotationId AND IsDeleted=0 AND Status<>'CANCELLED'", new { r.QuotationId }, tx, cancellationToken: ct));
         if (existing is not null) throw new ConflictException($"Contract {existing} already exists for this quotation.");
+        var groupContract = await QuotationService.ActiveContractForGroupAsync(conn, tx, q.QuotationGroupId ?? q.Id, ct);
+        if (groupContract is not null)
+            throw new BusinessRuleException("quotation_already_contracted",
+                $"Contract {groupContract} already exists for another version of this quotation; one deal has one active contract.");
 
         var isRenewal = q.QuotationType == QuotationTypes.Renewal && q.SourceContractId is not null;
         var contractType = isRenewal ? ContractTypes.Renewal : q.QuotationType == QuotationTypes.Upgrade ? ContractTypes.Upgrade : ContractTypes.New;

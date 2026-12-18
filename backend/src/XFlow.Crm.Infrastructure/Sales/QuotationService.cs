@@ -553,6 +553,10 @@ WHERE Id=@id AND RowVersion=@rv",
         var maxVersion = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
             "SELECT MAX(VersionNo) FROM sales.Quotations WITH (UPDLOCK) WHERE QuotationGroupId=@groupId AND IsDeleted=0", new { groupId }, tx, cancellationToken: ct));
         if (q.VersionNo != maxVersion) throw new BusinessRuleException("not_latest_version", "Only the latest version of a quotation can be revised.");
+        var contracted = await ActiveContractForGroupAsync(conn, tx, groupId, ct);
+        if (contracted is not null)
+            throw new BusinessRuleException("quotation_already_contracted",
+                $"Contract {contracted} already exists for this deal; change the signed scope with an addendum or upgrade quotation, or cancel the contract first.");
 
         var today = VietnamTime.Today(_clock);
         var newId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
@@ -579,6 +583,19 @@ FROM sales.QuotationItems WHERE QuotationId=@id", new { id, newId }, tx, cancell
         await tx.CommitAsync(ct);
         _log.LogInformation("Quotation {QuotationId} revised as {NewId} (v{Version}) by {UserId}", id, newId, maxVersion + 1, _user.UserId);
         return after;
+    }
+
+    /// <summary>
+    /// Code of the non-cancelled contract created from any version of the quotation group (one deal = one active contract), or null.
+    /// Takes update locks on the group's quotation rows so a concurrent revise / create-contract on the same deal waits.
+    /// </summary>
+    internal static async Task<string?> ActiveContractForGroupAsync(IDbConnection conn, IDbTransaction tx, long groupId, CancellationToken ct)
+    {
+        await conn.ExecuteAsync(new CommandDefinition(
+            "SELECT Id FROM sales.Quotations WITH (UPDLOCK, HOLDLOCK) WHERE Id=@groupId OR QuotationGroupId=@groupId", new { groupId }, tx, cancellationToken: ct));
+        return await conn.ExecuteScalarAsync<string?>(new CommandDefinition(@"
+SELECT TOP 1 c.Code FROM sales.Contracts c JOIN sales.Quotations q ON q.Id = c.QuotationId
+WHERE (q.Id=@groupId OR q.QuotationGroupId=@groupId) AND c.IsDeleted=0 AND c.Status<>'CANCELLED' ORDER BY c.Id", new { groupId }, tx, cancellationToken: ct));
     }
 
     public async Task<(byte[] Content, string FileName)> RenderPdfAsync(long id, string language, CancellationToken ct = default)
