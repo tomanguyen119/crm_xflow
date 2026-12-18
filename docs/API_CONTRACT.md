@@ -119,3 +119,18 @@ All JSON is camelCase (including rows returned as dictionaries). Errors are prob
 | GET/POST/PUT/DELETE | /api/v1/kb[/{id}] | tickets.view / kb.manage |
 
 Automation trigger events: project.created, project.status_changed, project.approval_requested, project.approval_responded, project.accepted, project.customer_commented, project.data_submitted, ticket.created, ticket.status_changed, ticket.assigned, ticket.sla_warning, ticket.sla_breached, ticket.customer_replied, ticket.closed, change_request.created (entity types PROJECT, TICKET, CHANGE_REQUEST).
+
+## Marketing campaigns (agent 8)
+Details: `docs/modules/marketing.md`. Permissions: campaigns.view / campaigns.manage / campaigns.approve / segments.manage.
+- `marketing/segments` GET(search, entityType) / GET {id} / POST / PUT {id} (rowVersion) / DELETE {id} · `GET marketing/segments/meta` (fields, ops, options)
+  — body `{name, description?, entityType: LEAD|CONTACT|CUSTOMER, match: ALL|ANY, rules:[{field, op, value}]}`
+- `POST marketing/segments/preview {entityType, match, rules, channel?, sampleSize?}` → `{count, sample[], channel, eligible, excluded:[{reason,count}], eligibilityTruncated}` · `POST marketing/segments/{id}/preview?channel=&sampleSize=`
+- `marketing/tags` GET(entityType, search) → `[{tag, entityType, count}]` · `GET marketing/tags/{entityType}/{entityId}` · `POST marketing/tags {entityType, entityIds[], tags[]}` → `{added}` · `POST marketing/tags/remove {…}` → `{removed}`
+- `marketing/campaigns` GET(status, channel, ownerUserId, segmentId, search) / GET {id} (template, segment, variants, links, audience, approval, allowedActions, trackingWarnings, rowVersion) / POST / PUT {id} (DRAFT, rowVersion) / DELETE {id}
+  — body `{name, code?, objective?, channel: EMAIL|SMS, templateId, language?, segmentId?, throttlePerMinute?, budget?, actualCost?, currency?, ownerUserId?, variants?:[{key, subject, splitPercent}], links?:[{key, url, appendUtm}]}`
+- `POST marketing/campaigns/{id}/audience` → `{campaignId, matched, audienceCount, excluded:[{reason,count}], approvalRequired, approvalThreshold, variants:[{key,count}]}`
+- `GET marketing/campaigns/{id}/recipients?status=&variant=&search=` (paged)
+- `POST marketing/campaigns/{id}/approve {note?}` (campaigns.approve) · `POST …/{id}/schedule {sendAt?}` · `POST …/{id}/unschedule` · `POST …/{id}/pause {reason?}` · `POST …/{id}/resume` · `POST …/{id}/cancel {reason}` · `PUT …/{id}/cost {actualCost}`
+- `GET marketing/campaigns/{id}/stats` → `{audience, queued, sent, skipped, skippedByReason[], failed, excludedFromAudience[], uniqueOpens, uniqueClicks, totalOpens, totalClicks, openRate, ctr, clickToOpenRate, unsubscribes, unsubscribeRate, leadsCreated, leadsConverted, returningLeads, conversionRate, budget, actualCost, messageCost, totalCost, currency, costPerLead, budgetUsedPercent, variants[], links[]}`
+- Public (no auth): `GET /api/public/m/o/{token}` (1×1 GIF) · `GET /api/public/m/c/{token}` (302 to the stored campaign link, 404 otherwise)
+- Automation trigger events: `campaign.sent`, `campaign.link_clicked` (entity type CAMPAIGN; payload has leadId/contactId/customerId, context loads lead/contact).
