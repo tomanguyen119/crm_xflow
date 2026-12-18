@@ -41,6 +41,7 @@ builder.Services.AddAutomationModule(cfg);
 builder.Services.AddReportingModule(cfg);
 builder.Services.AddDeliveryModule(cfg);
 builder.Services.AddMarketingModule(cfg);
+builder.Services.AddAiModule(cfg);
 
 // ---- AuthN / AuthZ -------------------------------------------------------------------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
@@ -75,6 +76,8 @@ builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo { Title = "xFlow AI CRM API", Version = "v1" });
+    // modules may reuse short type names (e.g. TemplateInput) — schema ids must be unique across the whole API
+    c.CustomSchemaIds(t => t.FullName!.Replace("XFlow.Crm.", "").Replace('+', '.').Replace("`1[[", "Of").Split(',')[0]);
     c.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.Http, Scheme = "bearer", BearerFormat = "JWT" });
     c.AddSecurityRequirement(new OpenApiSecurityRequirement
     {
