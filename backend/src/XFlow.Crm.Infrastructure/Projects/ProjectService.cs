@@ -9,6 +9,7 @@ using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Projects;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Sales;
 
 namespace XFlow.Crm.Infrastructure.Projects;
 
@@ -174,7 +175,15 @@ ORDER BY ISNULL(ph.SortOrder, 999), t.SortOrder, t.Id", new { projectId, cust = 
         Validate(!string.IsNullOrWhiteSpace(r.Name) && r.Name.Length <= 300, "name", "Name is required (max 300).");
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        if (r.ContractId is not null)
+        {
+            // a project linked to a contract IS its deployment project: same readiness rule as contract.deployment_ready
+            var (ready, reason) = await ContractDeployment.CheckReadinessAsync(c, tx, r.ContractId.Value, ct);
+            if (!ready) throw new BusinessRuleException("deployment_not_ready", reason!);
+        }
         var id = await CreateCoreAsync(c, tx, r, ct);
+        if (r.ContractId is not null)
+            await ContractDeployment.MarkInProgressAsync(c, tx, _events, _audit, r.ContractId.Value, _user.UserId, $"Dự án triển khai {id} được tạo", ct);
         await tx.CommitAsync(ct);
         return id;
     }
@@ -261,19 +270,31 @@ OUTPUT INSERTED.Id VALUES (@projectId, @phase, @wbs, @SortOrder, @Title, @SkillC
             "SELECT MAX(DueDate) FROM prj.ProjectTasks WHERE ProjectId=@projectId", new { projectId }, tx) is var max ? DateOnly.FromDateTime(max) : null;
     }
 
-    /// <summary>Idempotently creates the deployment project for a contract (called when the contract meets its payment/contract conditions).</summary>
-    public async Task<long?> CreateFromContractAsync(long contractId, CancellationToken ct = default)
+    /// <summary>
+    /// Idempotently creates the deployment project for a contract. Called by the contract.deployment_ready handler and by
+    /// POST projects/from-contract/{id}. Both paths require deployment readiness (signed contract + deployment-trigger installment
+    /// paid, see <see cref="ContractDeployment.CheckReadinessAsync"/>). The API path (<paramref name="throwWhenNotReady"/>) answers
+    /// 404 / 422 <c>deployment_not_ready</c>; the event path logs and returns null.
+    /// </summary>
+    public async Task<long?> CreateFromContractAsync(long contractId, CancellationToken ct = default, bool throwWhenNotReady = false)
     {
+        if (throwWhenNotReady) RequireManage();
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         var existing = await c.ExecuteScalarAsync<long?>("SELECT Id FROM prj.Projects WITH (UPDLOCK, HOLDLOCK) WHERE ContractId=@contractId AND IsDeleted=0", new { contractId }, tx);
         if (existing is not null) { await tx.CommitAsync(ct); return existing; }
         var contract = await c.QuerySingleOrDefaultAsync<(long Id, string Code, string Title, long CustomerId, string Status, string? Scope, long? OwnerUserId, DateTime? StartDate)>(
             "SELECT Id, Code, Title, CustomerId, Status, Scope, OwnerUserId, CAST(StartDate AS DATETIME2) AS StartDate FROM sales.Contracts WHERE Id=@contractId AND IsDeleted=0", new { contractId }, tx);
-        if (contract.Id == 0) { _log.LogWarning("Contract {ContractId} not found for project creation", contractId); return null; }
-        if (contract.Status is not ("SIGNED" or "IN_PROGRESS"))
+        if (contract.Id == 0)
         {
-            _log.LogInformation("Contract {Code} is {Status}; deployment project not created", contract.Code, contract.Status);
+            if (throwWhenNotReady) throw new NotFoundException("Contract", contractId);
+            _log.LogWarning("Contract {ContractId} not found for project creation", contractId); return null;
+        }
+        var (ready, notReady) = await ContractDeployment.CheckReadinessAsync(c, tx, contractId, ct);
+        if (!ready)
+        {
+            if (throwWhenNotReady) throw new BusinessRuleException("deployment_not_ready", notReady!);
+            _log.LogInformation("Deployment project not created: {Reason}", notReady);
             await tx.CommitAsync(ct); return null;
         }
         // main software product of the contract (licence line first)
@@ -292,8 +313,7 @@ WHERE i.ContractId=@contractId AND p.Category='SOFTWARE' ORDER BY CASE i.ItemTyp
                 await pmNote.NotifyAsync(c, tx, pm.Value.UserId, "PROJECT_ASSIGNED", $"Bạn được phân công làm PM dự án triển khai hợp đồng {contract.Code}",
                     pm.Value.Reason, $"/projects/{id}", "PROJECT", id, ct);
         }
-        if (contract.Status == "SIGNED")
-            await c.ExecuteAsync("UPDATE sales.Contracts SET Status='IN_PROGRESS', UpdatedAt=SYSUTCDATETIME() WHERE Id=@contractId AND Status='SIGNED'", new { contractId }, tx);
+        await ContractDeployment.MarkInProgressAsync(c, tx, _events, _audit, contractId, _user.UserId, $"Bắt đầu triển khai: dự án {id}", ct);
         if (contract.OwnerUserId is not null && Notifier is { } n)
             await n.NotifyAsync(c, tx, contract.OwnerUserId.Value, "PROJECT_CREATED", $"Đã tạo dự án triển khai cho hợp đồng {contract.Code}", null,
                 $"/projects/{id}", "PROJECT", id, ct);

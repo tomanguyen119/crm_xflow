@@ -525,6 +525,47 @@ WHERE ContractId=@id AND Status='PENDING_CONFIRMATION'", new { id, reason = "Há»
 /// <summary>Publishes contract.deployment_ready exactly once, and only when <see cref="DeploymentReadiness"/> holds.</summary>
 internal static class ContractDeployment
 {
+    /// <summary>
+    /// True when the contract may be deployed: SIGNED/IN_PROGRESS and either contract.deployment_ready was already raised
+    /// (DeploymentReadyAt) or every deployment-trigger installment is PAID. The same rule guards the event handler, the manual
+    /// "create from contract" endpoint and manual project creation linked to a contract.
+    /// </summary>
+    public static async Task<(bool Ready, string? Reason)> CheckReadinessAsync(IDbConnection conn, IDbTransaction tx, long contractId, CancellationToken ct)
+    {
+        var c = await conn.QuerySingleOrDefaultAsync<(string Code, string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(
+            "SELECT Code, Status, DeploymentReadyAt FROM sales.Contracts WITH (UPDLOCK, ROWLOCK) WHERE Id=@contractId AND IsDeleted=0",
+            new { contractId }, tx, cancellationToken: ct));
+        if (c.Code is null) return (false, $"Contract {contractId} was not found.");
+        if (c.Status is not (ContractStatuses.Signed or ContractStatuses.InProgress))
+            return (false, $"Contract {c.Code} is {c.Status}: deployment starts only after the contract is signed and the deployment installment is paid.");
+        if (c.DeploymentReadyAt is not null) return (true, null);
+        var schedules = await ContractService.LoadSchedulesAsync(conn, tx, contractId, ct);
+        return DeploymentReadiness.IsReady(c.Status, schedules.Select(s => (s.IsDeploymentTrigger, s.Status)))
+            ? (true, null)
+            : (false, $"Contract {c.Code}: the deployment-trigger installment has not been paid and confirmed yet.");
+    }
+
+    /// <summary>
+    /// SIGNED â†’ IN_PROGRESS when deployment starts (project created). Writes the audit row and publishes contract.status_changed
+    /// exactly like a manual status change. Returns false when the contract is not SIGNED (nothing to do).
+    /// </summary>
+    public static async Task<bool> MarkInProgressAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit,
+        long contractId, long? userId, string reason, CancellationToken ct)
+    {
+        var n = await conn.ExecuteAsync(new CommandDefinition(
+            "UPDATE sales.Contracts SET Status='IN_PROGRESS', UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@userId WHERE Id=@contractId AND Status='SIGNED' AND IsDeleted=0",
+            new { contractId, userId }, tx, cancellationToken: ct));
+        if (n != 1) return false;
+        var after = await conn.QuerySingleAsync<ContractDto>(new CommandDefinition(
+            $"SELECT {ContractService.HeaderColumns} FROM {ContractService.HeaderFrom} WHERE c.Id=@contractId", new { contractId }, tx, cancellationToken: ct));
+        await audit.WriteAsync(conn, tx, "CONTRACT_IN_PROGRESS", SalesEntityTypes.Contract, contractId,
+            new { Status = ContractStatuses.Signed }, new { after.Status, reason }, ct);
+        var payload = await ContractService.EventPayloadAsync(conn, tx, after, ct,
+            new { fromStatus = ContractStatuses.Signed, toStatus = ContractStatuses.InProgress, reason });
+        await events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.ContractStatusChanged, SalesEntityTypes.Contract, contractId, payload), ct);
+        return true;
+    }
+
     public static async Task<bool> TryPublishAsync(IDbConnection conn, IDbTransaction tx, IEventPublisher events, IAuditWriter audit, long contractId, CancellationToken ct)
     {
         var c = await conn.QuerySingleOrDefaultAsync<(string Status, DateTime? DeploymentReadyAt)>(new CommandDefinition(

@@ -557,8 +557,9 @@ public class AiAgentTests : IClassFixture<AiFactory>, IAsyncLifetime
         await c.ExecuteAsync("UPDATE crm.Opportunities SET CreatedAt=DATEADD(DAY,-40,CreatedAt), UpdatedAt=DATEADD(DAY,-40,SYSUTCDATETIME()), LastActivityAt=NULL WHERE Id=@id",
             new { id = opp.Id("id") });
 
-        var contractId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, SignedAt, OwnerUserId, TotalAmount, StartDate)
-OUTPUT INSERTED.Id VALUES (@customerId, N'Triển khai HrOnline', 'SIGNED', SYSUTCDATETIME(), @adminId, 100000000, CAST(SYSUTCDATETIME() AS DATE))", new { customerId, adminId });
+        // deployment conditions met (DeploymentReadyAt is set by Sales when the deployment installment is confirmed)
+        var contractId = await c.ExecuteScalarAsync<long>(@"INSERT INTO sales.Contracts (CustomerId, Title, Status, SignedAt, OwnerUserId, TotalAmount, StartDate, DeploymentReadyAt)
+OUTPUT INSERTED.Id VALUES (@customerId, N'Triển khai HrOnline', 'SIGNED', SYSUTCDATETIME(), @adminId, 100000000, CAST(SYSUTCDATETIME() AS DATE), SYSUTCDATETIME())", new { customerId, adminId });
         await c.ExecuteAsync(@"INSERT INTO sales.ContractItems (ContractId, LineNumber, ProductId, ItemType, Description, Quantity, Unit, UnitPrice, DiscountPercent, VatPercent,
   LineSubTotal, LineDiscount, LineVat, LineTotal)
 SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000, 0, 0, 100000000, 0, 0, 100000000 FROM crm.Products WHERE Code='HRONLINE'", new { contractId });
