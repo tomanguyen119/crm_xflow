@@ -181,6 +181,7 @@ const vi = {
   },
   leads: {
     title: 'Lead', create: 'Tạo lead', edit: 'Sửa lead', import: 'Nhập lead', code: 'Mã lead', fullName: 'Họ tên', jobTitle: 'Chức danh',
+    notConvertible: 'Lead đang ở trạng thái "{{status}}" nên không thể chuyển đổi.',
     companyName: 'Công ty', taxCode: 'Mã số thuế', industry: 'Ngành nghề', companySize: 'Quy mô', employeeCount: 'Số nhân viên', province: 'Tỉnh/thành',
     website: 'Website', productLine: 'Dòng sản phẩm', product: 'Sản phẩm', needs: 'Nhu cầu', message: 'Lời nhắn', budget: 'Ngân sách',
     hasDecisionMaker: 'Đã gặp người quyết định', requestType: 'Loại yêu cầu', sourceChannel: 'Kênh nguồn', sourceWebsite: 'Website nguồn',

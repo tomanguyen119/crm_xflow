@@ -185,6 +185,7 @@ const en: Dict<typeof vi> = {
   },
   leads: {
     title: 'Leads', create: 'New lead', edit: 'Edit lead', import: 'Import leads', code: 'Lead code', fullName: 'Full name', jobTitle: 'Job title',
+    notConvertible: 'This lead is "{{status}}" and can no longer be converted.',
     companyName: 'Company', taxCode: 'Tax code', industry: 'Industry', companySize: 'Company size', employeeCount: 'Employees', province: 'Province',
     website: 'Website', productLine: 'Product line', product: 'Product', needs: 'Needs', message: 'Message', budget: 'Budget',
     hasDecisionMaker: 'Decision maker engaged', requestType: 'Request type', sourceChannel: 'Source channel', sourceWebsite: 'Source website',

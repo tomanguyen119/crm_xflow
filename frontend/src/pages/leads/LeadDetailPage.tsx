@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth';
 import { formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
 import { useEnumLabel } from '@/lib/i18n-helpers';
+import { canConvertLead } from '@/lib/leads';
 import { P } from '@/lib/permissions';
 import type { Lead, ScoreReason } from '@/types/models';
 import { Button } from '@/components/ui/Button';
@@ -98,7 +99,7 @@ export default function LeadDetailPage() {
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<Workflow className="h-4 w-4" />} onClick={() => setDialog('status')} disabled={lead.status === 'CONVERTED'}>{t('leads.changeStatus')}</Button>}
               {can(P.LeadsUpdate) && <Button variant="secondary" icon={<RefreshCw className="h-4 w-4" />} loading={rescore.isPending} onClick={() => rescore.mutate()}>{t('leads.rescore')}</Button>}
               <Button variant="secondary" icon={<Copy className="h-4 w-4" />} onClick={() => setDialog('dups')}>{t('leads.duplicates')}</Button>
-              {can(P.LeadsConvert) && lead.status !== 'CONVERTED' && <Button icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setDialog('convert')}>{t('leads.convert')}</Button>}
+              {can(P.LeadsConvert) && canConvertLead(lead.status) && <Button icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setDialog('convert')}>{t('leads.convert')}</Button>}
               {can(P.LeadsDelete) && <Button variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => setDialog('delete')} aria-label={t('common.delete')} />}
             </>}
           />
