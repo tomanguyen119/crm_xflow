@@ -1,0 +1,14 @@
+bin/
+obj/
+*.user
+.vs/
+node_modules/
+dist/
+coverage/
+storage/
+*.log
+.env
+.env.*
+!.env.example
+appsettings.Local.json
+TestResults/
