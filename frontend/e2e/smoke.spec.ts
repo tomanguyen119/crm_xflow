@@ -1,9 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readE2eData } from './e2e-data';
 
 const email = process.env.E2E_EMAIL;
 const password = process.env.E2E_PASSWORD;
-const portalEmail = process.env.E2E_PORTAL_EMAIL;
-const portalPassword = process.env.E2E_PORTAL_PASSWORD;
+// records created through the API by global-setup.ts for this run (null without admin credentials)
+const data = readE2eData();
 
 async function login(page: Page, user: string, pass: string) {
   await page.goto('/login');
@@ -21,8 +22,8 @@ test('login page renders', async ({ page }) => {
   await expect(page.locator('#email')).toBeVisible();
 });
 
-test.describe('staff (live backend)', () => {
-  test.skip(!email || !password, 'set E2E_EMAIL and E2E_PASSWORD');
+test.describe('staff', () => {
+  test.skip(!email || !password || !data, 'set E2E_EMAIL and E2E_PASSWORD (administrator) so global-setup can create the test data');
 
   test('login and visit the main screens without errors', async ({ page }) => {
     const errors: string[] = [];
@@ -47,38 +48,38 @@ test.describe('staff (live backend)', () => {
     await expect(page.getByTestId('kanban-column')).toHaveCount(12);
   });
 
-  test('first discovery campaign opens its dashboard', async ({ page }) => {
+  test('discovery campaign created for this run opens its dashboard', async ({ page }) => {
+    test.skip(data!.campaignId == null, 'no SEARCH discovery source is configured');
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await login(page, email!, password!);
     await page.goto('/discovery/campaigns');
-    await expect(page.locator('main')).toBeVisible();
-    await page.waitForLoadState('networkidle');
-    const first = page.locator('tbody a[href^="/discovery/campaigns/"]').first();
-    test.skip((await first.count()) === 0, 'no discovery campaign available');
-    await first.click();
-    await expect(page).toHaveURL(/\/discovery\/campaigns\/\d+/);
+    await page.locator(`tbody a[href="/discovery/campaigns/${data!.campaignId}"]`).first().click();
+    await expect(page).toHaveURL(new RegExp(`/discovery/campaigns/${data!.campaignId}$`));
     await expect(page.getByTestId('discovery-campaign-detail')).toBeVisible();
     await expect(page.getByTestId('campaign-kpis')).toBeVisible();
     await expect(page.locator('main [role="alert"]')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 
-  test('first project renders its Gantt chart', async ({ page }) => {
+  test('project created for this run renders its Gantt chart', async ({ page }) => {
     await login(page, email!, password!);
     await page.goto('/projects');
-    await page.locator('tbody tr').first().click();
-    test.skip(!/\/projects\/\d+/.test(page.url()), 'no project available');
+    await page.getByText(data!.projectName).first().click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${data!.projectId}`));
     await page.getByRole('tab', { name: /gantt/i }).click();
-    await expect(page.getByTestId('gantt').or(page.getByText(/Gantt|công việc có ngày/i))).toBeVisible();
+    await expect(page.getByTestId('gantt')).toBeVisible();
+    await expect(page.getByTestId('gantt').getByText('Khảo sát hiện trạng')).toBeVisible();
   });
 });
 
-test.describe('customer portal (live backend)', () => {
-  test.skip(!portalEmail || !portalPassword, 'set E2E_PORTAL_EMAIL and E2E_PORTAL_PASSWORD');
-  test('customer lands on the portal dashboard', async ({ page }) => {
-    await login(page, portalEmail!, portalPassword!);
+test.describe('customer portal', () => {
+  test.skip(!data, 'set E2E_EMAIL and E2E_PASSWORD so global-setup can create the portal account');
+  test('customer lands on the portal dashboard and sees only their project', async ({ page }) => {
+    await login(page, data!.portalEmail, data!.portalPassword);
     await expect(page).toHaveURL(/\/portal/);
     await expect(page.getByTestId('portal-dashboard')).toBeVisible();
+    await page.goto('/portal/projects');
+    await expect(page.getByText(data!.projectName)).toBeVisible();
   });
 });

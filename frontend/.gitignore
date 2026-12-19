@@ -5,3 +5,4 @@ playwright-report
 *.local
 .env
 *.png
+e2e/.state
