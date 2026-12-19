@@ -31,6 +31,12 @@ registered, no notification is written and everything else still works.
    `Qualification` (migration 0455) = QUALIFIED when score ≥ 45, the lead has a phone or e-mail and is not a support request, else
    UNQUALIFIED; recomputed on intake, edit and rescore, returned in lead list/detail, filterable (`?qualification=`), shown on the lead
    list (column + filter) and the lead score card. It is the scorer's verdict and independent of the workflow status `QUALIFIED`.
+   **Engagement** (criterion `engagement`, max 10, migration 1110): earlier registrations ×3, marketing consent +1, campaign / nurture
+   e-mail opens (≤ 2), link clicks ×2 (≤ 4), message replies ×3 (≤ 6) and logged DONE calls / meetings / demos / consultations /
+   appointments ×2 (≤ 6) (`LeadEngagement.LoadAsync`). The outbox handler `leads.engagement_rescore` re-scores the lead on
+   `campaign.email_opened` (first open), `campaign.link_clicked`, `message.replied` and `activity.logged`; a changed score is written
+   to the enrichment log (step `ENGAGEMENT_RESCORE`, old → new score with the engagement explanation) and audited (`lead.rescored`).
+   Converted, duplicate and merged leads are not re-scored.
 6. **Assignment** (`LeadAssignmentService`, `sp_getapplock 'crm:lead-assignment'`): explicit owner → configurable assignment rules
    (`lead-nurture.md`) → round-robin among active STAFF users
    with role SALES_STAFF/SALES_MANAGER having skill `SALES_{PRODUCTLINE}` (fallback: active SALES_STAFF) choosing fewest open leads

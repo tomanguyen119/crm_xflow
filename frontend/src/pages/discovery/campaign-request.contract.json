@@ -20,11 +20,16 @@
     "requireReview": false,
     "autoImportMinScore": 60,
     "defaultOwnerUserId": null,
+    "regions": ["NORTH"],
+    "businessTypes": ["TNHH", "CO_PHAN"],
+    "targetWebsites": ["kimthanh-xaydung.vn"],
+    "softwareNeeds": ["quản lý công trình", "chấm công"],
+    "aiResearch": true,
     "rowVersion": null
   },
   "formFields": [
     "name", "productLine", "sourceCodes", "enrichWebsite", "industries", "provinces", "keywords", "companySizeMin", "companySizeMax",
     "targetCount", "dailyLimit", "budget", "costPerRequest", "scheduleType", "scheduleCron", "scheduleIntervalMinutes", "requireReview",
-    "autoImportMinScore", "defaultOwnerUserId"
+    "autoImportMinScore", "defaultOwnerUserId", "regions", "businessTypes", "targetWebsites", "softwareNeeds", "aiResearch"
   ]
 }

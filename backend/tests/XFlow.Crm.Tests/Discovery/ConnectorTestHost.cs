@@ -22,7 +22,7 @@ public sealed class ConnectorsApiFactory : CrmApiFactory
         builder.ConfigureTestServices(s =>
         {
             foreach (var name in new[] { GooglePlacesConnector.HttpClientName, WebsiteAnalyzerConnector.HttpClientName, BusinessRegistryConnector.HttpClientName,
-                         SearchEngineConnector.HttpClientName })
+                         SearchEngineConnector.HttpClientName, JsonFeedConnector.HttpClientName })
                 s.AddHttpClient(name).ConfigurePrimaryHttpMessageHandler(() => new ConnectorStubHandler(Web));
             s.RemoveAll<IDiscoveryNetworkGuard>();
             s.AddSingleton<IDiscoveryNetworkGuard, AllowAll>();
@@ -49,10 +49,13 @@ public sealed partial class ConnectorWeb
 {
     public ConcurrentQueue<HttpRequestMessage> Requests { get; } = new();
     public int Count(string host) => Requests.Count(r => r.RequestUri!.Host == host);
+    /// <summary>Additional simulated hosts of a test class (returns null for hosts it does not serve).</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? Extra { get; set; }
 
     internal HttpResponseMessage Handle(HttpRequestMessage req)
     {
         Requests.Enqueue(req);
+        if (Extra?.Invoke(req) is { } extra) return extra;
         var uri = req.RequestUri!;
         var query = System.Web.HttpUtility.ParseQueryString(uri.Query);
         switch (uri.Host)

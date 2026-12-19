@@ -122,11 +122,14 @@ public class DiscoveryUiContractTests : IClassFixture<DiscoveryApiFactory>
         body["scheduleIntervalMinutes"] = 5;
         body["autoImportMinScore"] = 101;
         body["defaultOwnerUserId"] = 987_654_321;
+        body["regions"] = new JsonArray("WEST");
+        body["businessTypes"] = new JsonArray("LLC");
+        body["targetWebsites"] = new JsonArray("https://www.facebook.com/acme");
 
         var errors = await ValidationErrors(await admin.PostAsync("/api/v1/discovery/campaigns", Json(body)));
         errors.Keys.Should().BeSubsetOf(FormFields());
         errors.Keys.Should().BeEquivalentTo("name", "productLine", "sourceCodes", "keywords", "provinces", "companySizeMin", "targetCount", "dailyLimit",
-            "budget", "costPerRequest", "scheduleIntervalMinutes", "autoImportMinScore", "defaultOwnerUserId");
+            "budget", "costPerRequest", "scheduleIntervalMinutes", "autoImportMinScore", "defaultOwnerUserId", "regions", "businessTypes", "targetWebsites");
 
         var cron = UiBody();
         cron["scheduleType"] = "CRON";

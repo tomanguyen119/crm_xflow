@@ -54,9 +54,10 @@ public sealed class ActivityService
     private readonly ICurrentUser _user;
     private readonly IAuditWriter _audit;
     private readonly IClock _clock;
+    private readonly IEventPublisher? _events;
 
-    public ActivityService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock)
-    { _db = db; _user = user; _audit = audit; _clock = clock; }
+    public ActivityService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, IEventPublisher? events = null)
+    { _db = db; _user = user; _audit = audit; _clock = clock; _events = events; }
 
     internal const string Select = @"
 SELECT a.Id, a.EntityType, a.EntityId, a.CustomerId, a.ActivityType, a.Subject, a.Content, a.Outcome, a.ActivityAt, a.DurationMinutes,
@@ -150,6 +151,9 @@ VALUES (@entityType, @EntityId, @customerId, @type, @Subject, @Content, @Outcome
         if (status == "DONE") await TouchAsync(conn, tx, entityType, input.EntityId, at < now ? at : now, ct);
         await _audit.WriteAsync(conn, tx, "activity.created", "ACTIVITY", id, null,
             new { entityType, input.EntityId, type, input.Subject, status, at, input.ReminderMinutes }, ct);
+        // a logged interaction changes the lead's engagement: the lead engine re-scores it (LeadEngagementRescoreHandler)
+        if (status == "DONE" && entityType == "LEAD" && LeadEngagement.InteractionTypes.Contains(type) && _events is not null)
+            await _events.PublishAsync(conn, tx, new DomainEventMessage(EngagementEvents.ActivityLogged, entityType, input.EntityId, new { activityId = id, activityType = type }), ct);
         await tx.CommitAsync(ct);
         return await conn.QuerySingleAsync<ActivityDto>(new CommandDefinition($"{Select} WHERE a.Id=@id", new { id }, cancellationToken: ct));
     }

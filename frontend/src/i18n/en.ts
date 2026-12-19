@@ -2111,6 +2111,40 @@ const en: Dict<typeof vi> = {
       reminders: 'Receive reminders by Zalo/SMS', consent: 'You can turn reminders off here at any time.',
     },
   },
+  leadEngineX: {
+    criteria: {
+      regions: 'Regions', regionsHint: 'Without provinces, queries use the provinces of the selected regions; companies in other regions are skipped',
+      provinceCount: '{{count}} provinces', businessTypes: 'Business types',
+      businessTypesHint: 'Companies of another legal form (from the registered name) are skipped; empty = any type',
+      softwareNeeds: 'Software needs', softwareNeedsHint: 'E.g. warehouse management, timekeeping. Added to website search queries and matched on the website content',
+      targetWebsites: 'Target company websites', targetWebsitesHint: 'One domain per line; analysed directly (no search source needed). Social networks / marketplaces are not accepted',
+      aiResearch: 'AI website research', aiResearchHint: 'After the website analysis, AI summarises products/services, size, fit and an opening pitch, citing the source page. Needs the AI provider and uses the AI budget.',
+    },
+    validation: { websiteInvalid: 'Enter company website domains only (not Facebook, LinkedIn, marketplaces…)' },
+    region: { NORTH: 'North', CENTRAL: 'Central', SOUTH: 'South' },
+    businessType: { TNHH: 'Limited liability company', CO_PHAN: 'Joint stock company', TU_NHAN: 'Private enterprise', HOP_DANH: 'Partnership', HTX: 'Cooperative', HO_KINH_DOANH: 'Household business' },
+    fitLevel: { HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' },
+    research: {
+      title: 'Company research', run: 'Research with AI', rerun: 'Research again', none: 'Not researched with AI – the rule-based analysis is used.',
+      businessType: 'Business type', need: 'Matched need', fit: 'Fit', by: 'Model {{model}} · {{at}}', products: 'Products/services', industry: 'Industry',
+      companySize: 'Size', notStated: 'Not stated on the website', needs: 'Likely software needs', source: 'source',
+      disclaimer: 'Summarised by AI from the analysed page; every item links to its source page. The fit score stays rule-based.',
+    },
+    researchStatus: {
+      DONE: 'Researched with AI', NOT_CONFIGURED: 'AI is not configured', BUDGET_EXCEEDED: 'Today\'s AI budget is used up', FAILED: 'The AI service failed',
+      NO_CONTENT: 'No analysed website content to research', INVALID_ANSWER: 'The AI answer was invalid (missing citations)',
+    },
+    enrichStep: { REGISTRY_CHECK: 'Company check (business register)', WEBSITE_ANALYSIS: 'Company website analysis', ENGAGEMENT_RESCORE: 'Re-scored on engagement' },
+    outcome: { VERIFIED: 'Verified', ANALYSED: 'Analysed', FILLED: 'Filled in', NOT_FOUND: 'Not found', NOT_VERIFIED: 'Not verified', SKIPPED: 'Skipped', ERROR: 'Error' },
+    field: { registryName: 'Registered name', website: 'Website', taxCode: 'Tax code', companyName: 'Company name', address: 'Address', industry: 'Industry', score: 'Score' },
+    companyCheck: { run: 'Check company', done: 'Company checked' },
+    stats: { leadsConverted: 'Leads converted', conversion: 'Rate {{rate}}% · {{qualified}} qualified leads' },
+    sourceName: { RECRUITMENT_FEED: 'Recruitment platform (feed)', ASSOCIATION_FEED: 'Industry association (feed)', FORUM_FEED: 'Industry forum (API)', PARTNER_FEED: 'Partner data (feed)' },
+    configKey: {
+      url: 'Feed URL (may use {query}, {page}, {pageSize}, {offset}, {cursor})', method: 'Method (GET/POST)', bodyTemplate: 'JSON body template (POST)',
+      authHeader: 'Auth header', authPrefix: 'Key prefix (e.g. Bearer)', paginationMode: 'Pagination (PAGE/OFFSET/CURSOR)', nextCursorPath: 'JSON path of the next cursor',
+    },
+  },
   comingSoon: { title: 'Coming soon', text: 'This feature will be available in an upcoming release.' },
 };
 

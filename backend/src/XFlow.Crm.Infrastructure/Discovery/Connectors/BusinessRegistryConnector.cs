@@ -128,7 +128,8 @@ public sealed class BusinessRegistryConnector : IDiscoverySearchConnector, IBusi
         var url = ConnectorHttp.Combine(BaseUrl(settings), ConnectorHttp.Fill(settings.Get("searchPath")!, new Dictionary<string, string?>
         {
             ["query"] = query.TextQuery, ["keyword"] = query.Keyword ?? query.TextQuery, ["province"] = query.Province, ["page"] = page.ToString(),
-            ["pageSize"] = size.ToString(),
+            ["pageSize"] = size.ToString(), ["needs"] = query.Needs is { Count: > 0 } n ? string.Join(",", n) : null,
+            ["businessType"] = query.BusinessTypes is { Count: > 0 } bt ? string.Join(",", bt) : null,
         }));
         using var req = Request(settings, url);
         var (status, body) = await ConnectorHttp.SendAsync(_http.CreateClient(HttpClientName), req, SourceCode, "Business registry API", ct);

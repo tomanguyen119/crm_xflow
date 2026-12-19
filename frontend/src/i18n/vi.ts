@@ -2107,6 +2107,40 @@ const vi = {
       reminders: 'Nhận nhắc lịch qua Zalo/SMS', consent: 'Bạn có thể tắt nhắc lịch bất cứ lúc nào tại đây.',
     },
   },
+  leadEngineX: {
+    criteria: {
+      regions: 'Miền', regionsHint: 'Khi không nhập tỉnh/thành, truy vấn dùng các tỉnh/thành của miền đã chọn; doanh nghiệp ở miền khác bị bỏ qua',
+      provinceCount: '{{count}} tỉnh/thành', businessTypes: 'Loại hình doanh nghiệp',
+      businessTypesHint: 'Bỏ qua doanh nghiệp có loại hình khác (xác định từ tên đăng ký); để trống = mọi loại hình',
+      softwareNeeds: 'Nhu cầu phần mềm', softwareNeedsHint: 'Ví dụ: quản lý kho, chấm công. Được thêm vào truy vấn tìm website và đối chiếu với nội dung website',
+      targetWebsites: 'Website doanh nghiệp mục tiêu', targetWebsitesHint: 'Mỗi dòng một tên miền; được phân tích trực tiếp (không cần nguồn tìm kiếm). Không nhận mạng xã hội/sàn TMĐT',
+      aiResearch: 'Nghiên cứu website bằng AI', aiResearchHint: 'Sau khi phân tích website, AI tóm tắt sản phẩm/dịch vụ, quy mô, mức phù hợp và gợi ý tiếp cận, có trích dẫn trang nguồn. Cần cấu hình AI và tính vào ngân sách AI.',
+    },
+    validation: { websiteInvalid: 'Chỉ nhập tên miền website doanh nghiệp (không nhận Facebook, LinkedIn, sàn TMĐT…)' },
+    region: { NORTH: 'Miền Bắc', CENTRAL: 'Miền Trung', SOUTH: 'Miền Nam' },
+    businessType: { TNHH: 'Công ty TNHH', CO_PHAN: 'Công ty cổ phần', TU_NHAN: 'Doanh nghiệp tư nhân', HOP_DANH: 'Công ty hợp danh', HTX: 'Hợp tác xã', HO_KINH_DOANH: 'Hộ kinh doanh' },
+    fitLevel: { HIGH: 'Cao', MEDIUM: 'Trung bình', LOW: 'Thấp' },
+    research: {
+      title: 'Nghiên cứu doanh nghiệp', run: 'Nghiên cứu bằng AI', rerun: 'Nghiên cứu lại', none: 'Chưa nghiên cứu bằng AI – đang dùng kết quả phân tích theo quy tắc.',
+      businessType: 'Loại hình', need: 'Nhu cầu khớp', fit: 'Mức phù hợp', by: 'Mô hình {{model}} · {{at}}', products: 'Sản phẩm/dịch vụ', industry: 'Ngành',
+      companySize: 'Quy mô', notStated: 'Website không nêu', needs: 'Nhu cầu phần mềm có thể có', source: 'nguồn',
+      disclaimer: 'Nội dung do AI tóm tắt từ trang đã phân tích; mỗi ý có liên kết tới trang nguồn. Điểm phù hợp vẫn tính theo quy tắc.',
+    },
+    researchStatus: {
+      DONE: 'Đã nghiên cứu bằng AI', NOT_CONFIGURED: 'AI chưa được cấu hình', BUDGET_EXCEEDED: 'Đã hết ngân sách AI hôm nay', FAILED: 'Dịch vụ AI lỗi',
+      NO_CONTENT: 'Không có nội dung website để nghiên cứu', INVALID_ANSWER: 'Câu trả lời của AI không hợp lệ (thiếu trích dẫn)',
+    },
+    enrichStep: { REGISTRY_CHECK: 'Kiểm tra doanh nghiệp (đăng ký kinh doanh)', WEBSITE_ANALYSIS: 'Phân tích website doanh nghiệp', ENGAGEMENT_RESCORE: 'Chấm điểm lại theo tương tác' },
+    outcome: { VERIFIED: 'Đã xác minh', ANALYSED: 'Đã phân tích', FILLED: 'Đã bổ sung', NOT_FOUND: 'Không tìm thấy', NOT_VERIFIED: 'Không xác minh được', SKIPPED: 'Bỏ qua', ERROR: 'Lỗi' },
+    field: { registryName: 'Tên đăng ký', website: 'Website', taxCode: 'Mã số thuế', companyName: 'Tên công ty', address: 'Địa chỉ', industry: 'Ngành nghề', score: 'Điểm' },
+    companyCheck: { run: 'Kiểm tra doanh nghiệp', done: 'Đã kiểm tra doanh nghiệp' },
+    stats: { leadsConverted: 'Lead đã chuyển đổi', conversion: 'Tỷ lệ {{rate}}% · {{qualified}} lead đủ điều kiện' },
+    sourceName: { RECRUITMENT_FEED: 'Nền tảng tuyển dụng (feed)', ASSOCIATION_FEED: 'Hiệp hội ngành nghề (feed)', FORUM_FEED: 'Diễn đàn chuyên ngành (API)', PARTNER_FEED: 'Dữ liệu đối tác (feed)' },
+    configKey: {
+      url: 'URL feed (có thể dùng {query}, {page}, {pageSize}, {offset}, {cursor})', method: 'Phương thức (GET/POST)', bodyTemplate: 'Mẫu nội dung JSON (POST)',
+      authHeader: 'Header xác thực', authPrefix: 'Tiền tố khóa (ví dụ Bearer)', paginationMode: 'Kiểu phân trang (PAGE/OFFSET/CURSOR)', nextCursorPath: 'Đường dẫn JSON con trỏ trang sau',
+    },
+  },
   comingSoon: { title: 'Sắp ra mắt', text: 'Chức năng này sẽ có trong phiên bản tiếp theo.' },
 };
 

@@ -105,13 +105,14 @@ public sealed class AgentActionService
     private readonly MessagingAdminService _messaging;
     private readonly IClock _clock;
     private readonly ILogger<AgentActionService> _log;
+    private readonly XFlow.Crm.Infrastructure.Discovery.IDiscoveryCampaignService? _discovery;
 
     public AgentActionService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IEventPublisher events, ITaskWriter taskWriter,
         LeadService leads, ContactService contacts, CustomerService customers, OpportunityService opportunities, ActivityService activities,
         IQuotationService quotations, ProjectService projects, SupportService support, CampaignService campaigns, MessagingAdminService messaging,
-        IClock clock, ILogger<AgentActionService> log)
+        IClock clock, ILogger<AgentActionService> log, XFlow.Crm.Infrastructure.Discovery.IDiscoveryCampaignService? discovery = null)
     {
-        _campaigns = campaigns; _messaging = messaging;
+        _campaigns = campaigns; _messaging = messaging; _discovery = discovery;
         _db = db; _user = user; _audit = audit; _events = events; _taskWriter = taskWriter; _leads = leads; _contacts = contacts; _customers = customers;
         _opportunities = opportunities; _activities = activities; _quotations = quotations; _projects = projects; _support = support; _clock = clock; _log = log;
     }
@@ -129,6 +130,7 @@ public sealed class AgentActionService
         AgentActionTypes.TemplateDraft => new[] { AiPermissions.ActionsConfirm, Permissions.MessagingManage },
         AgentActionTypes.TicketReply => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsManage },
         AgentActionTypes.TicketAssign => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsAssign },
+        AgentActionTypes.DiscoveryCampaignDraft => new[] { AiPermissions.ActionsConfirm, XFlow.Crm.Core.Discovery.DiscoveryPermissions.Manage },
         _ => throw new ArgumentOutOfRangeException(nameof(actionType), actionType, "Unknown action type")
     };
 
@@ -297,6 +299,7 @@ WHERE Id=@id AND Status='PROPOSED'", new { id, me = _user.UserId, now = _clock.U
                 AgentActionTypes.TemplateDraft => await ExecTemplateDraftAsync(Payload<TemplateDraftPayload>(row), ct),
                 AgentActionTypes.TicketReply => await ExecTicketReplyAsync(Payload<TicketReplyPayload>(row), ct),
                 AgentActionTypes.TicketAssign => await ExecTicketAssignAsync(Payload<TicketAssignPayload>(row), ct),
+                AgentActionTypes.DiscoveryCampaignDraft => await ExecDiscoveryCampaignDraftAsync(Payload<DiscoveryCampaignDraftPayload>(row), ct),
                 _ => throw new InvalidOperationException($"No executor for {row.ActionType}")
             };
             await CompleteAsync(id, result, ct);
@@ -409,6 +412,19 @@ UPDATE ai.AgentActions SET Status='FAILED', Error=@error, UpdatedAt=@now, Update
             Budget = p.Budget, Currency = p.Currency, OwnerUserId = _user.UserId
         }, ct);
         return new { campaignId = id, status = CampaignStatuses.Draft };
+    }
+
+    private async Task<object> ExecDiscoveryCampaignDraftAsync(DiscoveryCampaignDraftPayload p, CancellationToken ct)
+    {
+        var svc = _discovery ?? throw new InvalidOperationException("AI Lead Discovery is not registered");
+        var c = await svc.CreateAsync(new XFlow.Crm.Infrastructure.Discovery.CampaignRequest
+        {
+            Name = p.Name, ProductLine = p.ProductLine, SourceCodes = p.SourceCodes.ToArray(), Keywords = p.Keywords.ToArray(), Industries = p.Industries.ToArray(),
+            Provinces = p.Provinces.ToArray(), Regions = p.Regions.ToArray(), BusinessTypes = p.BusinessTypes.ToArray(), SoftwareNeeds = p.SoftwareNeeds.ToArray(),
+            TargetWebsites = p.TargetWebsites.ToArray(), TargetCount = p.TargetCount, DailyLimit = p.DailyLimit, AiResearch = p.AiResearch,
+            ScheduleType = XFlow.Crm.Core.Discovery.CampaignScheduleTypes.Manual, RequireReview = true, EnrichWebsite = true
+        }, ct);
+        return new { discoveryCampaignId = c.Id, c.Code, c.Status };
     }
 
     private async Task<object> ExecTemplateDraftAsync(TemplateDraftPayload p, CancellationToken ct)
