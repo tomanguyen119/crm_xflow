@@ -24,6 +24,7 @@ export interface CampaignStats {
   found: number; valid: number; duplicates: number; verified: number; pendingReview: number; approved: number; rejected: number; imported: number;
   potential: number; averageFitScore: number; requests: number; cost: number; costPerValidCompany: number;
   leadsCreated: number; opportunitiesCreated: number; opportunitiesWon: number; wonValue: number; leadToOpportunityRate: number;
+  leadsQualified?: number; leadsConverted?: number; leadConversionRate?: number;
   bySource: GroupStat[]; byIndustry: GroupStat[]; byProvince: GroupStat[];
 }
 export interface CampaignRun {
@@ -104,6 +105,8 @@ export function CampaignDetailPage() {
             <Kpi testId="kpi-cost" label={t('discoveryUi.cost')} value={formatMoney(s.cost)} sub={t('discoveryUi.requests', { n: formatNumber(s.requests) })} />
             <Kpi label={t('discoveryUi.costPerValid')} value={formatMoney(s.costPerValidCompany)} sub={c.budget ? t('discoveryUi.budgetUsed', { pct: pct(s.cost, c.budget), budget: formatMoney(c.budget) }) : t('discoveryUi.noBudget')} />
             <Kpi testId="kpi-leads" label={t('discoveryUi.leadsCreated')} value={formatNumber(s.leadsCreated)} />
+            {s.leadsConverted !== undefined && <Kpi testId="kpi-leads-converted" label={t('leadEngineX.stats.leadsConverted')} value={formatNumber(s.leadsConverted)}
+              sub={t('leadEngineX.stats.conversion', { rate: formatNumber(s.leadConversionRate ?? 0), qualified: formatNumber(s.leadsQualified ?? 0) })} />}
             <Kpi label={t('discoveryUi.opportunities')} value={formatNumber(s.opportunitiesCreated)} sub={t('discoveryUi.conversion', { rate: formatNumber(s.leadToOpportunityRate) })} />
             <Kpi label={t('discoveryUi.won')} value={formatNumber(s.opportunitiesWon)} sub={formatMoney(s.wonValue)} />
           </div>

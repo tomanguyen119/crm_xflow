@@ -412,7 +412,7 @@ export function SlaPoliciesPage() {
       const body = { name: v.name.trim(), contractId: v.contractId ? Number(v.contractId) : null, productLine: v.productLine || null, ticketType: v.ticketType || null, priority: v.priority,
         firstResponseMinutes: Number(v.firstResponseMinutes), resolutionMinutes: Number(v.resolutionMinutes), businessHoursOnly: v.businessHoursOnly, warningPercent: Number(v.warningPercent), isActive: v.isActive,
         supportPackage: v.supportPackage || null };
-      return current ? api.put(`sla-policies/${current.id}`, body) : api.post('sla-policies', body);
+      return current ? api.put(`sla-policies/${current.id}`, { ...body, rowVersion: current.rowVersion }) : api.post('sla-policies', body);
     },
     invalidate: [['sla-policies']],
     onSuccess: () => setEditing(null),

@@ -78,11 +78,11 @@ ORDER BY {sortCol} {(page.SortDesc ? "DESC" : "ASC")}, Id DESC OFFSET @offset RO
         var id = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO discovery.Campaigns (Name, ProductLine, SourceCodesCsv, EnrichWebsite, IndustriesJson, ProvincesJson, KeywordsJson, CompanySizeMin, CompanySizeMax,
     TargetCount, DailyLimit, Budget, CostPerRequest, ScheduleType, ScheduleCron, ScheduleIntervalMinutes, RequireReview, AutoImportMinScore,
-    DefaultOwnerUserId, Status, CreatedBy)
+    DefaultOwnerUserId, Status, CreatedBy, RegionsJson, BusinessTypesJson, TargetWebsitesJson, SoftwareNeedsJson, AiResearch)
 OUTPUT INSERTED.Id
 VALUES (@Name, @ProductLine, @SourceCodesCsv, @EnrichWebsite, @IndustriesJson, @ProvincesJson, @KeywordsJson, @CompanySizeMin, @CompanySizeMax,
     @TargetCount, @DailyLimit, @Budget, @CostPerRequest, @ScheduleType, @ScheduleCron, @ScheduleIntervalMinutes, @RequireReview, @AutoImportMinScore,
-    @DefaultOwnerUserId, 'DRAFT', @UserId)", Params(v, req), tx, cancellationToken: ct));
+    @DefaultOwnerUserId, 'DRAFT', @UserId, @RegionsJson, @BusinessTypesJson, @TargetWebsitesJson, @SoftwareNeedsJson, @AiResearch)", Params(v, req), tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "discovery.campaign.created", "DISCOVERY_CAMPAIGN", id, null, Params(v, req), ct);
         await _events.PublishAsync(conn, tx, new DomainEventMessage("discovery.campaign_created", "DISCOVERY_CAMPAIGN", id, new { v.Name, v.ProductLine }), ct);
         await tx.CommitAsync(ct);
@@ -101,7 +101,9 @@ VALUES (@Name, @ProductLine, @SourceCodesCsv, @EnrichWebsite, @IndustriesJson, @
 
         // a change of the search space restarts the query cursor
         var searchChanged = v.KeywordsJson != current.KeywordsJson || v.ProvincesJson != current.ProvincesJson ||
-                            v.IndustriesJson != current.IndustriesJson || v.SourceCodesCsv != current.SourceCodesCsv;
+                            v.IndustriesJson != current.IndustriesJson || v.SourceCodesCsv != current.SourceCodesCsv ||
+                            v.RegionsJson != current.RegionsJson || v.SoftwareNeedsJson != current.SoftwareNeedsJson ||
+                            v.BusinessTypesJson != current.BusinessTypesJson || v.TargetWebsitesJson != current.TargetWebsitesJson;
         var p = Params(v, req);
         p.Add("Id", id); p.Add("Rv", rv); p.Add("ResetCursor", searchChanged);
         p.Add("NextRunAt", current.Status == CampaignStatuses.Running
@@ -114,6 +116,8 @@ UPDATE discovery.Campaigns SET Name = @Name, ProductLine = @ProductLine, SourceC
     CompanySizeMax = @CompanySizeMax, TargetCount = @TargetCount, DailyLimit = @DailyLimit, Budget = @Budget, CostPerRequest = @CostPerRequest,
     ScheduleType = @ScheduleType, ScheduleCron = @ScheduleCron, ScheduleIntervalMinutes = @ScheduleIntervalMinutes, RequireReview = @RequireReview,
     AutoImportMinScore = @AutoImportMinScore, DefaultOwnerUserId = @DefaultOwnerUserId,
+    RegionsJson = @RegionsJson, BusinessTypesJson = @BusinessTypesJson, TargetWebsitesJson = @TargetWebsitesJson, SoftwareNeedsJson = @SoftwareNeedsJson,
+    AiResearch = @AiResearch,
     NextQueryIndex = CASE WHEN @ResetCursor = 1 THEN 0 ELSE NextQueryIndex END,
     NextPageToken = CASE WHEN @ResetCursor = 1 THEN NULL ELSE NextPageToken END,
     NextRunAt = CASE WHEN Status = 'RUNNING' THEN @NextRunAt ELSE NextRunAt END,
@@ -171,17 +175,20 @@ SELECT COUNT(*) AS Found,
        ISNULL(CAST(AVG(CAST(CASE WHEN r.Status <> 'DUPLICATE' THEN r.FitScore END AS DECIMAL(9,2))) AS DECIMAL(9,2)), 0) AS AverageFitScore
 FROM discovery.Results r WHERE r.CampaignId = @id;
 
+-- conversion: leads attributed to the campaign (crm.Leads.DiscoveryCampaignId, set on import, migration 1110)
 SELECT COUNT(DISTINCT l.Id) AS LeadsCreated, COUNT(DISTINCT o.Id) AS OpportunitiesCreated,
        COUNT(DISTINCT CASE WHEN o.Stage = 'WON' THEN o.Id END) AS OpportunitiesWon,
-       ISNULL(SUM(CASE WHEN o.Stage = 'WON' THEN o.EstimatedValue END), 0) AS WonValue
-FROM discovery.Results r
-JOIN crm.Leads l ON l.Id = r.LeadId AND l.IsDeleted = 0
+       ISNULL(SUM(CASE WHEN o.Stage = 'WON' THEN o.EstimatedValue END), 0) AS WonValue,
+       COUNT(DISTINCT CASE WHEN l.Qualification = 'QUALIFIED' OR l.Status IN ('QUALIFIED','CONVERTED') THEN l.Id END) AS LeadsQualified,
+       COUNT(DISTINCT CASE WHEN l.Status = 'CONVERTED' THEN l.Id END) AS LeadsConverted
+FROM crm.Leads l
 LEFT JOIN crm.Opportunities o ON o.LeadId = l.Id AND o.IsDeleted = 0
-WHERE r.CampaignId = @id;
+WHERE l.DiscoveryCampaignId = @id AND l.IsDeleted = 0;
 " + Group("r.SourceCode") + Group("r.IndustryGuess") + Group("r.Province"), new { id }, cancellationToken: ct));
 
         var s = await grid.ReadSingleAsync<CampaignStats>();
-        var conv = await grid.ReadSingleAsync<(int LeadsCreated, int OpportunitiesCreated, int OpportunitiesWon, decimal WonValue)>();
+        var conv = await grid.ReadSingleAsync<(int LeadsCreated, int OpportunitiesCreated, int OpportunitiesWon, decimal WonValue, int LeadsQualified, int LeadsConverted)>();
+        s.LeadsQualified = conv.LeadsQualified; s.LeadsConverted = conv.LeadsConverted;
         s.LeadsCreated = conv.LeadsCreated; s.OpportunitiesCreated = conv.OpportunitiesCreated; s.OpportunitiesWon = conv.OpportunitiesWon; s.WonValue = conv.WonValue;
         s.BySource = (await grid.ReadAsync<GroupStat>()).ToList();
         s.ByIndustry = (await grid.ReadAsync<GroupStat>()).ToList();
@@ -193,7 +200,8 @@ WHERE r.CampaignId = @id;
 
     // ------------------------------------------------------------------ validation
     private sealed record Validated(string Name, string ProductLine, string SourceCodesCsv, string? IndustriesJson, string? ProvincesJson,
-        string? KeywordsJson, string ScheduleType, string? ScheduleCron, int? ScheduleIntervalMinutes, int AutoImportMinScore);
+        string? KeywordsJson, string ScheduleType, string? ScheduleCron, int? ScheduleIntervalMinutes, int AutoImportMinScore,
+        string? RegionsJson = null, string? BusinessTypesJson = null, string? TargetWebsitesJson = null, string? SoftwareNeedsJson = null);
 
     private DynamicParameters Params(Validated v, CampaignRequest r)
     {
@@ -202,7 +210,8 @@ WHERE r.CampaignId = @id;
         {
             v.Name, v.ProductLine, v.SourceCodesCsv, r.EnrichWebsite, v.IndustriesJson, v.ProvincesJson, v.KeywordsJson, r.CompanySizeMin, r.CompanySizeMax,
             r.TargetCount, r.DailyLimit, r.Budget, r.CostPerRequest, v.ScheduleType, v.ScheduleCron, v.ScheduleIntervalMinutes, r.RequireReview,
-            v.AutoImportMinScore, r.DefaultOwnerUserId, UserId = _user.UserId
+            v.AutoImportMinScore, r.DefaultOwnerUserId, UserId = _user.UserId,
+            v.RegionsJson, v.BusinessTypesJson, v.TargetWebsitesJson, v.SoftwareNeedsJson, r.AiResearch
         });
         return p;
     }
@@ -228,12 +237,30 @@ WHERE r.CampaignId = @id;
         var industries = Clean(r.Industries, "industries");
         var provinces = Clean(r.Provinces, "provinces");
         var keywords = Clean(r.Keywords, "keywords");
-        if (keywords.Count == 0 && industries.Count == 0) Err("keywords", "At least one keyword or industry is required to build search queries.");
-        if (Math.Max(1, keywords.Count == 0 ? industries.Count : keywords.Count) * Math.Max(1, provinces.Count) > 2500)
+        var needs = Clean(r.SoftwareNeeds, "softwareNeeds");
+        var regions = (r.Regions ?? Array.Empty<string>()).Select(x => x?.Trim().ToUpperInvariant()).Where(x => !string.IsNullOrEmpty(x)).Cast<string>().Distinct().ToList();
+        if (regions.Any(x => !DiscoveryRegions.All.Contains(x))) Err("regions", $"Regions must be {string.Join(", ", DiscoveryRegions.All)}.");
+        var types = (r.BusinessTypes ?? Array.Empty<string>()).Select(x => x?.Trim().ToUpperInvariant()).Where(x => !string.IsNullOrEmpty(x)).Cast<string>().Distinct().ToList();
+        if (types.Any(x => !BusinessTypes.All.Contains(x))) Err("businessTypes", $"Business types must be {string.Join(", ", BusinessTypes.All)}.");
+        var websites = new List<string>();
+        foreach (var raw in (r.TargetWebsites ?? Array.Empty<string>()).Select(x => x?.Trim()).Where(x => !string.IsNullOrEmpty(x)).Cast<string>())
+        {
+            var domain = raw.Length <= 300 ? XFlow.Crm.Core.Leads.ContactNormalizer.ExtractDomain(raw) : null;
+            if (domain is null || !domain.Contains('.') || !Connectors.WebsiteAnalyzerConnector.IsCompanyDomain(domain))
+            { Err("targetWebsites", $"'{(raw.Length > 60 ? raw[..60] : raw)}' is not a company website domain (social networks and marketplaces are not analysed)."); break; }
+            if (!websites.Contains(domain)) websites.Add(domain);
+        }
+        if (websites.Count > 200) Err("targetWebsites", "At most 200 websites.");
+        var provinceCount = provinces.Count > 0 ? provinces.Count
+            : regions.Where(DiscoveryRegions.Provinces.ContainsKey).Sum(x => DiscoveryRegions.Provinces[x].Length);
+        if (keywords.Count == 0 && industries.Count == 0 && websites.Count == 0)
+            Err("keywords", "At least one keyword or industry (or a target website) is required to build search queries.");
+        if (Math.Max(1, keywords.Count == 0 ? industries.Count : keywords.Count) * Math.Max(1, provinceCount) > 2500)
             Err("keywords", "Too many keyword × province combinations (max 2500).");
 
         var sources = (r.SourceCodes ?? Array.Empty<string>()).Select(s => s.Trim().ToUpperInvariant()).Where(s => s.Length > 0).Distinct().ToList();
-        if (sources.Count == 0) Err("sourceCodes", "At least one search source is required.");
+        if (sources.Count == 0 && (websites.Count == 0 || keywords.Count + industries.Count > 0))
+            Err("sourceCodes", "At least one search source is required (a campaign with only target websites needs none).");
         else
         {
             var known = (await conn.QueryAsync<string>(new CommandDefinition(
@@ -274,6 +301,7 @@ WHERE r.CampaignId = @id;
 
         if (errors.Count > 0) throw new ValidationException("The campaign is invalid.", errors);
         return new Validated(name!, line!, string.Join(',', sources), DiscoveryJson.Serialize(industries), DiscoveryJson.Serialize(provinces),
-            DiscoveryJson.Serialize(keywords), schedule, cron, interval, minScore);
+            DiscoveryJson.Serialize(keywords), schedule, cron, interval, minScore, DiscoveryJson.Serialize(regions), DiscoveryJson.Serialize(types),
+            DiscoveryJson.Serialize(websites), DiscoveryJson.Serialize(needs));
     }
 }

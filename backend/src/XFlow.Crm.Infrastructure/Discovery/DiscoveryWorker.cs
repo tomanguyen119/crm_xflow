@@ -56,7 +56,7 @@ ORDER BY NextRunAt", new { now }, cancellationToken: ct))).ToList();
             if (now - _lastPurge > TimeSpan.FromHours(1))
             {
                 var purged = await conn.ExecuteAsync(new CommandDefinition(
-                    "UPDATE discovery.Results SET RawJson = NULL WHERE RawJson IS NOT NULL AND CollectedAt < @cutoff",
+                    "UPDATE discovery.Results SET RawJson = NULL, WebsiteText = NULL WHERE (RawJson IS NOT NULL OR WebsiteText IS NOT NULL) AND CollectedAt < @cutoff",
                     new { cutoff = now.AddDays(-Math.Max(1, _opt.RawRetentionDays)) }, cancellationToken: ct));
                 if (purged > 0) _log.LogInformation("Purged raw provider payload of {Count} discovery results", purged);
                 var logs = await conn.ExecuteAsync(new CommandDefinition("DELETE TOP (5000) FROM discovery.SourceRequestLogs WHERE CreatedAt < @cutoff",

@@ -18,6 +18,8 @@ import { Checkbox, EnumSelect, Field, Input, Textarea } from '@/components/ui/fo
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { BoolBadge, Badge, StatusBadge } from '@/components/ui/Badge';
 import { ErrorState, LoadingState } from '@/components/ui/states';
+import { smsProviderTitle, speedSmsFieldLabel } from '@/lib/messagingX';
+import { SmsRoutingCard } from '@/pages/messaging/SmsRoutingCard';
 
 interface Template {
   id: number; code: string; channel: string; purpose: string; language: string; name: string; subject?: string | null; body: string;
@@ -179,7 +181,7 @@ export function MessageLogsPage() {
 
 /** GET messaging/providers: one entry per provider schema (email, zalo, sms, ai, webhook); secrets come back masked. */
 export interface ProviderField { name: string; secret: boolean; required: boolean; default?: string | null; endpoint?: boolean }
-export interface ProviderConfig { channel: string; provider: string; configured: boolean; settings: Record<string, string | null>; fields: ProviderField[] }
+export interface ProviderConfig { channel: string; provider: string; configured: boolean; settings: Record<string, string | null>; fields: ProviderField[]; rowVersion?: string | null }
 interface ProviderTestResult { status: string; provider?: string | null; providerMessageId?: string | null; error?: string | null; output?: string | null }
 
 /** Channels whose settings also require settings.manage (as in MessagingProvidersController). */
@@ -220,7 +222,7 @@ export function ProviderCard({ data, title: titleOverride, fieldLabel }: { data:
   const body = providerChanges(data.fields, data.settings, vals);
   const endpointChange = changesEndpoint(data.fields, body);
   const save = useApiMutation({
-    fn: () => api.put<ProviderConfig>(`messaging/providers/${channel}`, body ?? {}),
+    fn: () => api.put<ProviderConfig>(`messaging/providers/${channel}`, body ?? {}, { ifMatch: data.rowVersion }),
     invalidate: [['messaging/providers']],
     success: t('common.saved'),
   });
@@ -278,7 +280,8 @@ export function ProvidersPage() {
       <PageHeader title={t('automation.providers')} />
       {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {(q.data ?? []).map((p) => <ProviderCard key={`${p.channel}-${q.dataUpdatedAt}`} data={p} />)}
+          <SmsRoutingCard />
+          {(q.data ?? []).map((p) => <ProviderCard key={`${p.channel}-${q.dataUpdatedAt}`} data={p} title={smsProviderTitle(p.channel)} fieldLabel={p.channel === 'sms_speedsms' ? speedSmsFieldLabel : undefined} />)}
         </div>
       )}
     </div>

@@ -58,7 +58,7 @@ public sealed class ProjectDocumentsController : ControllerBase
 
     [HttpPost("{fileId:long}/share"), HasPermission(ProjectPermissions.View)]
     public Task<ProjectDocumentDto> Share(long projectId, long fileId, [FromBody] ShareDocumentRequest body, CancellationToken ct) =>
-        _docs.ShareAsync(projectId, fileId, body.Shared, ct);
+        _docs.ShareAsync(projectId, fileId, body.Shared, body.RowVersion, ct);
 
     [HttpGet("{fileId:long}/versions"), HasPermission(ProjectPermissions.View)]
     public Task<IReadOnlyList<ProjectDocumentDto>> Versions(long projectId, long fileId, CancellationToken ct) => _docs.VersionsAsync(projectId, fileId, ct);

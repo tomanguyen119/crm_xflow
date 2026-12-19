@@ -162,6 +162,7 @@ export const codeKey = (code: string) => code.replace(/\./g, '_');
 export const OutboundEventCodes = [
   'lead.status_changed', 'lead.converted', 'opportunity.stage_changed', 'opportunity.won', 'contract.signed', 'payment.confirmed',
   'contract.deployment_ready', 'project.status_changed', 'trial.status_changed', 'license.status_changed',
+  'customer.account_provisioned', 'customer.account_status_changed',
 ] as const;
 
 /** Events supported by the legacy per-application callback URL (backend SyncStatusMapper.DefaultSyncEvents). */

@@ -70,7 +70,11 @@ public sealed record OutboundEventInfo(string Code, string Label, string Descrip
 public static class OutboundEvents
 {
     public const string ProjectStatusChanged = "project.status_changed", TrialStatusChanged = "trial.status_changed",
-        LicenseStatusChanged = "license.status_changed", Ping = "integration.ping";
+        LicenseStatusChanged = "license.status_changed", Ping = "integration.ping",
+        CustomerAccountProvisioned = "customer.account_provisioned", CustomerAccountStatusChanged = "customer.account_status_changed";
+
+    /// <summary>Portal account events: entity = the customer's portal user (sec.Users, UserType CUSTOMER).</summary>
+    public static bool IsAccountEvent(string eventType) => eventType is CustomerAccountProvisioned or CustomerAccountStatusChanged;
 
     public static readonly IReadOnlyList<OutboundEventInfo> All = new[]
     {
@@ -89,6 +93,10 @@ public static class OutboundEvents
             TrialStatuses.SyncLabels.Keys.ToList()),
         new OutboundEventInfo(LicenseStatusChanged, "Trạng thái kích hoạt bản quyền thay đổi", "Licence activation status changed.",
             LicenseStatuses.SyncLabels.Keys.ToList()),
+        new OutboundEventInfo(CustomerAccountProvisioned, "Đã cấp tài khoản khách hàng", "Customer portal account provisioned (status + references only).",
+            new[] { "account_provisioned" }),
+        new OutboundEventInfo(CustomerAccountStatusChanged, "Trạng thái tài khoản khách hàng thay đổi", "Customer portal account activated / disabled / deleted.",
+            new[] { "account_active", "account_disabled", "account_deleted" }),
     };
 
     public static bool IsSubscribable(string eventType) => All.Any(e => e.Code == eventType);
@@ -112,6 +120,21 @@ public static class ProjectSyncStatus
 
     public static string? From(string? projectStatus) =>
         projectStatus is null ? null : Labels.ContainsKey("project_" + projectStatus.ToLowerInvariant()) ? "project_" + projectStatus.ToLowerInvariant() : null;
+}
+
+/// <summary>Outbound status vocabulary of customer portal accounts (no e-mail, name or any credential is ever sent).</summary>
+public static class AccountSyncStatus
+{
+    public const string Active = "ACTIVE", Disabled = "DISABLED", Deleted = "DELETED";
+
+    public static readonly IReadOnlyDictionary<string, string> Labels = new Dictionary<string, string>
+    {
+        ["account_provisioned"] = "Đã cấp tài khoản", ["account_active"] = "Tài khoản đang hoạt động",
+        ["account_disabled"] = "Tài khoản bị khóa", ["account_deleted"] = "Tài khoản đã xóa",
+    };
+
+    /// <summary>Opaque reference of a portal account shared with the websites.</summary>
+    public static string Ref(long userId) => $"PA-{userId}";
 }
 
 public static class TrialStatuses

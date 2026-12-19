@@ -19,6 +19,7 @@ import { Checkbox, Field, Input, Select } from '@/components/ui/form';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { Badge, type Tone } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
+import { ZaloNoticeWorkflowsCard } from './ZaloNoticeWorkflowsCard';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 
 const statusTone: Record<string, Tone> = { CONNECTED: 'success', REFRESH_FAILED: 'warning', EXPIRED: 'danger', DISCONNECTED: 'neutral' };
@@ -222,11 +223,12 @@ export function ZaloOaPage() {
     <div className="space-y-4">
       <PageHeader title={t('zaloSms.oa.pageTitle')} subtitle={t('zaloSms.oa.pageSubtitle')} />
       <Tabs active={tab} onChange={setTab} tabs={[
-        { key: 'connection', label: t('zaloSms.oa.tabConnection') }, { key: 'templates', label: t('zaloSms.zns.title') }, { key: 'inbound', label: t('zaloSms.inbound.title') },
+        { key: 'connection', label: t('zaloSms.oa.tabConnection') }, { key: 'templates', label: t('zaloSms.zns.title') }, { key: 'inbound', label: t('zaloSms.inbound.title') }, { key: 'notices', label: t('messagingX.zalo.tab') },
       ]} />
       {tab === 'connection' && <ConnectionCard />}
       {tab === 'templates' && <ZnsTemplatesCard />}
       {tab === 'inbound' && <InboundCard />}
+      {tab === 'notices' && <ZaloNoticeWorkflowsCard />}
     </div>
   );
 }
@@ -321,7 +323,7 @@ function RemindersForm({ value }: { value: CustomerReminderSettings }) {
   });
   const run = useApiMutation({
     fn: () => api.post<{ appointmentMessages: number; paymentMessages: number }>('messaging/customer-reminders/run', {}),
-    success: (r) => t('zaloSms.reminders.ran', { appointments: r.appointmentMessages, payments: r.paymentMessages }),
+    success: (r) => t('messagingX.reminders.queued', { appointments: r.appointmentMessages, payments: r.paymentMessages }),
   });
   return (
     <Card title={t('zaloSms.reminders.title')}

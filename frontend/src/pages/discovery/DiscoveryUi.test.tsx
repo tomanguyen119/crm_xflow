@@ -114,6 +114,14 @@ const fillContractForm = async () => {
   await type('scheduleIntervalMinutes', '720');
   await click(field('requireReview'));
   await type('autoImportMinScore', '60');
+  // lead engine criteria (CampaignCriteriaFields)
+  const labelBox = (text: string) => [...body().querySelectorAll('label')].find((l) => l.textContent?.startsWith(text))?.querySelector('input');
+  await click(labelBox('Miền Bắc'));
+  await click(labelBox('Công ty TNHH'));
+  await click(labelBox('Công ty cổ phần'));
+  await type('softwareNeeds', 'quản lý công trình; chấm công');
+  await type('targetWebsites', 'https://www.kimthanh-xaydung.vn/gioi-thieu');
+  await click(field('aiResearch'));
 };
 
 describe('CampaignDialog', () => {

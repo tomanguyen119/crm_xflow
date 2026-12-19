@@ -65,6 +65,8 @@ public sealed class PriceListDto
     public int ItemCount { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    /// <summary>Optimistic concurrency token (base64); send it back on update.</summary>
+    public byte[]? RowVersion { get; set; }
     public List<PriceListItemDto>? Items { get; set; }
 }
 
@@ -83,7 +85,8 @@ public sealed class PriceListItemDto
     public string? Note { get; set; }
 }
 
-public sealed record PriceListRequest(string? Code, string? Name, string? Currency, DateTime? EffectiveFrom, DateTime? EffectiveTo, bool? IsActive);
+public sealed record PriceListRequest(string? Code, string? Name, string? Currency, DateTime? EffectiveFrom, DateTime? EffectiveTo, bool? IsActive,
+    string? RowVersion = null);
 public sealed record PriceListItemRequest(long ProductId, long? ModuleId, string? ItemType, string? Unit, decimal UnitPrice, string? Note);
 
 public sealed class PriceLookupResult
@@ -312,7 +315,7 @@ WHERE Id=@moduleId", new { moduleId, code = r.Code!.Trim().ToUpperInvariant(), n
     }
 
     // ------------------------------ Price lists ------------------------------
-    private const string PriceListColumns = @"pl.Id, pl.Code, pl.Name, pl.Currency, pl.EffectiveFrom, pl.EffectiveTo, pl.IsActive, pl.CreatedAt, pl.UpdatedAt,
+    private const string PriceListColumns = @"pl.Id, pl.Code, pl.Name, pl.Currency, pl.EffectiveFrom, pl.EffectiveTo, pl.IsActive, pl.CreatedAt, pl.UpdatedAt, pl.RowVersion,
 (SELECT COUNT(*) FROM crm.PriceListItems i WHERE i.PriceListId = pl.Id) AS ItemCount";
 
     private static readonly Dictionary<string, string> PriceListSort = new()
@@ -384,6 +387,7 @@ VALUES (@code, @name, @currency, @from, @to, @active, @userId)",
         ValidatePriceList(r);
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await Concurrency.CheckAsync(conn, tx, "crm.PriceLists", id, r.RowVersion, "price list", ct);
         var before = await LoadPriceListAsync(conn, tx, id, ct);
         var currency = r.Currency ?? before.Currency;
         if (currency != before.Currency && before.Items!.Count > 0)

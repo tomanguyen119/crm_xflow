@@ -20,11 +20,11 @@ export function PortalPhoneCard() {
   const [code, setCode] = useState('');
   const [sent, setSent] = useState<OtpSendResult | null>(null);
   const [wait, setWait] = useState(0);
-  const [prefs, setPrefs] = useState({ appointmentReminders: false, paymentReminders: false, channel: 'ZALO_THEN_SMS' });
+  const [prefs, setPrefs] = useState({ appointmentReminders: false, paymentReminders: false, serviceNotices: false, channel: 'ZALO_THEN_SMS' });
 
   useEffect(() => {
     const p = q.data?.preferences;
-    if (p) setPrefs({ appointmentReminders: p.appointmentReminders, paymentReminders: p.paymentReminders, channel: p.channel || 'ZALO_THEN_SMS' });
+    if (p) setPrefs({ appointmentReminders: p.appointmentReminders, paymentReminders: p.paymentReminders, serviceNotices: !!p.serviceNotices, channel: p.channel || 'ZALO_THEN_SMS' });
   }, [q.data]);
   useEffect(() => {
     if (wait <= 0) return undefined;
@@ -49,7 +49,7 @@ export function PortalPhoneCard() {
   const s = q.data;
   const phoneOk = isVnMobile(phone);
   const codeOk = /^\d{6}$/.test(code);
-  const anyOn = prefs.appointmentReminders || prefs.paymentReminders;
+  const anyOn = prefs.appointmentReminders || prefs.paymentReminders || prefs.serviceNotices;
 
   return (
     <Card title={<span className="flex items-center gap-2">{t('zaloSms.portal.title')}{s.verifiedPhone ? <Badge tone="success">{t('zaloSms.portal.verifiedBadge')}</Badge> : <Badge tone="neutral">{t('zaloSms.portal.notVerified')}</Badge>}</span>}>
@@ -83,6 +83,7 @@ export function PortalPhoneCard() {
             <>
               <Checkbox label={t('zaloSms.contact.appointments')} checked={prefs.appointmentReminders} onChange={(e) => setPrefs({ ...prefs, appointmentReminders: e.target.checked })} />
               <Checkbox label={t('zaloSms.contact.payments')} checked={prefs.paymentReminders} onChange={(e) => setPrefs({ ...prefs, paymentReminders: e.target.checked })} />
+              <Checkbox label={t('messagingX.serviceNotices')} checked={prefs.serviceNotices} onChange={(e) => setPrefs({ ...prefs, serviceNotices: e.target.checked })} />
               <Field label={t('zaloSms.contact.channel')}>
                 <Select value={prefs.channel} onChange={(e) => setPrefs({ ...prefs, channel: e.target.value })}>
                   {REMINDER_CHANNELS.map((c) => <option key={c} value={c}>{t(`zaloSms.channel.${c}`)}</option>)}

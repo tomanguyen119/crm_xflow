@@ -31,6 +31,19 @@ public sealed class EntityContextLoader
                 await AddContactAsync(conn, ctx, null, entityId, ct);
                 await AddOwnerAsync(conn, ctx, c["ownerUserId"], ct);
                 break;
+            case EntityTypes.Contact:
+                var ct0 = await Row(conn, @"SELECT Id, CustomerId, FullName, Title, ContactRole, Phone, Email, IsPrimary, MarketingConsent
+FROM crm.Contacts WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw NotFound(entityType, entityId);
+                ctx["contact"] = ct0;
+                ctx["fullName"] = ct0["fullName"];
+                ctx["contactName"] = ct0["fullName"];
+                ctx["marketingConsent"] = ct0["marketingConsent"];
+                if (ct0["customerId"] is long contactCustomerId && await Customer(conn, contactCustomerId, ct) is { } cc)
+                {
+                    ctx["customer"] = cc;
+                    await AddOwnerAsync(conn, ctx, cc["ownerUserId"], ct);
+                }
+                break;
             case EntityTypes.Opportunity: await LoadOpportunityAsync(conn, entityId, ctx, ct); break;
             case EntityTypes.Quotation: await LoadQuotationAsync(conn, entityId, ctx, ct); break;
             case EntityTypes.Contract: await LoadContractAsync(conn, entityId, ctx, ct); break;
@@ -75,9 +88,63 @@ FROM sup.ChangeRequests WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw No
             case EntityTypes.Campaign: await LoadCampaignAsync(conn, entityId, evt, ctx, ct); break;
         }
         if (evt is not null) AddEvent(ctx, evt);
-        if (ctx.TryGetValue("customer", out var cust) && cust is Dictionary<string, object?> cd) ctx.TryAdd("customerName", cd["name"]);
+        if (ctx.TryGetValue("customer", out var cust) && cust is Dictionary<string, object?> cd)
+        {
+            ctx.TryAdd("customerName", cd["name"]);
+            if (cd["id"] is long optInCustomerId) ctx["optIn"] = await LoadOptInAsync(conn, optInCustomerId, ct);
+        }
         return ctx;
     }
+
+    /// <summary>
+    /// Zalo / SMS notice opt-in of the customer's contacts (mkt.ContactReminderPreferences), one entry per kind:
+    /// <c>optIn.appointment</c>, <c>optIn.payment</c>, <c>optIn.service</c> (contract / deployment / support / renewal / care notices).
+    /// Each is the first opted-in contact (primary first) with a valid Vietnamese mobile: <c>{contactId, contactName, phone (84…), channel,
+    /// zalo, sms}</c> (zalo = channel ZALO or ZALO_THEN_SMS, sms = SMS or ZALO_THEN_SMS); null when nobody opted in. Workflows gate
+    /// customer Zalo / SMS notices with a condition on <c>optIn.&lt;kind&gt;.phone exists</c>.
+    /// </summary>
+    public static async Task<Dictionary<string, object?>> LoadOptInAsync(IDbConnection conn, long customerId, CancellationToken ct)
+    {
+        var rows = (await conn.QueryAsync<(long ContactId, string FullName, string? Phone, string? ContactPhone, string Channel, bool Appointment, bool Payment, bool Service)>(
+            new CommandDefinition(@"SELECT ct.Id, ct.FullName, p.Phone, ct.Phone, p.Channel, p.AppointmentReminders, p.PaymentReminders, p.ServiceNotices
+FROM mkt.ContactReminderPreferences p JOIN crm.Contacts ct ON ct.Id = p.ContactId AND ct.IsDeleted = 0
+WHERE ct.CustomerId = @customerId AND (p.AppointmentReminders = 1 OR p.PaymentReminders = 1 OR p.ServiceNotices = 1)
+ORDER BY ct.IsPrimary DESC, ct.Id", new { customerId }, cancellationToken: ct))).ToList();
+        Dictionary<string, object?>? Pick(Func<(long ContactId, string FullName, string? Phone, string? ContactPhone, string Channel, bool Appointment, bool Payment, bool Service), bool> kind)
+        {
+            foreach (var r in rows.Where(kind))
+            {
+                if (Core.Messaging.RecipientNormalizer.NormalizeVnPhone(r.Phone ?? r.ContactPhone ?? "") is not { } phone) continue;
+                return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["contactId"] = r.ContactId, ["contactName"] = r.FullName, ["phone"] = phone, ["channel"] = r.Channel,
+                    ["zalo"] = r.Channel is "ZALO" or "ZALO_THEN_SMS", ["sms"] = r.Channel is "SMS" or "ZALO_THEN_SMS",
+                };
+            }
+            return null;
+        }
+        return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["appointment"] = Pick(r => r.Appointment), ["payment"] = Pick(r => r.Payment), ["service"] = Pick(r => r.Service),
+        };
+    }
+
+    private static readonly Dictionary<string, string> StatusLabelsVi = new(StringComparer.OrdinalIgnoreCase)
+    {
+        // project lifecycle
+        ["PENDING"] = "Chờ triển khai", ["KICKOFF"] = "Khởi động dự án", ["SURVEY"] = "Khảo sát", ["BUSINESS_ANALYSIS"] = "Phân tích nghiệp vụ",
+        ["SOLUTION_DESIGN"] = "Thiết kế giải pháp", ["CONFIGURATION"] = "Cấu hình hệ thống", ["CUSTOM_DEVELOPMENT"] = "Phát triển tùy chỉnh",
+        ["INTEGRATION"] = "Tích hợp", ["DATA_MIGRATION"] = "Chuyển đổi dữ liệu", ["TESTING"] = "Kiểm thử", ["TRAINING"] = "Đào tạo",
+        ["UAT"] = "Kiểm thử chấp nhận (UAT)", ["ACCEPTANCE"] = "Nghiệm thu", ["GO_LIVE"] = "Vận hành chính thức", ["WARRANTY"] = "Bảo hành",
+        ["COMPLETED"] = "Hoàn thành", ["ON_HOLD"] = "Tạm dừng", ["CANCELLED"] = "Đã hủy",
+        // ticket
+        ["NEW"] = "Mới tiếp nhận", ["ACKNOWLEDGED"] = "Đã tiếp nhận", ["ANALYZING"] = "Đang phân tích", ["WAITING_CUSTOMER"] = "Chờ khách hàng phản hồi",
+        ["IN_PROGRESS"] = "Đang xử lý", ["WAITING_TEST"] = "Chờ kiểm tra", ["RESOLVED"] = "Đã xử lý xong", ["WAITING_CONFIRMATION"] = "Chờ khách hàng xác nhận",
+        ["CLOSED"] = "Đã đóng",
+    };
+
+    /// <summary>Customer-facing Vietnamese label of a project / ticket status (the code itself when unknown).</summary>
+    public static string StatusLabel(string? code) => code is null ? "" : StatusLabelsVi.GetValueOrDefault(code, code);
 
     private static NotFoundException NotFound(string type, long id) => new(type, id);
 
@@ -96,8 +163,15 @@ FROM sup.ChangeRequests WHERE Id=@id AND IsDeleted=0", entityId, ct) ?? throw No
         };
         // flat aliases of top-level payload values (daysRemaining, daysOverdue, bucket ...) for templates and conditions
         if (payload is { ValueKind: JsonValueKind.Object } p)
+        {
             foreach (var prop in p.EnumerateObject())
                 if (prop.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array)) ctx.TryAdd(prop.Name, prop.Value);
+            // customer-facing labels for status changes (project.status_changed, ticket.status_changed) and the service end date of renewal reminders
+            if (p.TryGetProperty("to", out var to) && to.ValueKind == JsonValueKind.String) ctx["statusLabel"] = StatusLabel(to.GetString());
+            if (p.TryGetProperty("endDate", out var end) && end.ValueKind == JsonValueKind.String
+                && DateTime.TryParseExact(end.GetString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var endDate))
+                ctx["serviceEndDate"] = endDate.ToString("dd/MM/yyyy");
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

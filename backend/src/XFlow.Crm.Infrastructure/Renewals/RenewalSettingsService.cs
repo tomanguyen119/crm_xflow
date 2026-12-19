@@ -56,6 +56,7 @@ public sealed class RenewalSettingsService : IRenewalSettingsService
     public async Task<RenewalSettingsDto> GetAsync(CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
+        await SettingsConcurrency.TrackAsync(conn, null, RenewalReminderPolicy.SettingsKey, ct);
         return await LoadDtoAsync(conn, null, ct);
     }
 
@@ -73,6 +74,7 @@ public sealed class RenewalSettingsService : IRenewalSettingsService
         var json = JsonSerializer.Serialize(new Stored(policy.DaysBefore.ToList(), policy.DaysAfter.ToList()), Json);
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(conn, tx, RenewalReminderPolicy.SettingsKey, ct);
         var before = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = RenewalReminderPolicy.SettingsKey }, tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(@"
@@ -83,6 +85,7 @@ WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k,
         await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = RenewalReminderPolicy.SettingsKey, value = before },
             new { key = RenewalReminderPolicy.SettingsKey, value = json }, ct);
         var dto = await LoadDtoAsync(conn, tx, ct);
+        await SettingsConcurrency.TrackAsync(conn, tx, RenewalReminderPolicy.SettingsKey, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Renewal reminder cycle changed by {UserId}: before {Before}, after {After}", _user.UserId,
             string.Join(",", policy.DaysBefore), string.Join(",", policy.DaysAfter));

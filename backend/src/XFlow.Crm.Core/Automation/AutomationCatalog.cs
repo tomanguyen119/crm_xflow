@@ -41,6 +41,7 @@ public static class AutomationCatalog
     {
         _ when eventType.StartsWith("lead.") => EntityTypes.Lead,
         _ when eventType.StartsWith("customer.") => EntityTypes.Customer,
+        _ when eventType.StartsWith("contact.") => EntityTypes.Contact,
         _ when eventType.StartsWith("opportunity.") => EntityTypes.Opportunity,
         _ when eventType.StartsWith("quotation.") => EntityTypes.Quotation,
         EventTypes.PaymentOverdue => EntityTypes.PaymentSchedule,
@@ -61,6 +62,7 @@ public static class AutomationCatalog
     {
         EntityTypes.Lead => new[] { "lead", "owner", "customer", "event" },
         EntityTypes.Customer => new[] { "customer", "contact", "owner", "event" },
+        EntityTypes.Contact => new[] { "contact", "customer", "owner", "event" },
         EntityTypes.Opportunity => new[] { "opportunity", "customer", "contact", "owner", "event" },
         EntityTypes.Quotation => new[] { "quotation", "customer", "contact", "opportunity", "owner", "event" },
         EntityTypes.Contract => new[] { "contract", "customer", "contact", "owner", "event" },
@@ -112,6 +114,8 @@ public static class AutomationCatalog
         ["renewal.succeeded"] = "Gia hạn thành công", ["renewal.expired"] = "Dịch vụ hết hạn chưa gia hạn",
         ["contract.service_expiring"] = "Hosting / dịch vụ hỗ trợ sắp hết hạn",
         [Messaging.ZaloSmsCodes.MessageReplied] = "Khách trả lời tin nhắn (Zalo OA)",
+        [Messaging.ZaloSmsCodes.AppointmentReminderDue] = "Đến giờ nhắc lịch hẹn cho liên hệ đã đăng ký nhận nhắc",
+        [Messaging.ZaloSmsCodes.PaymentReminderDue] = "Đến ngày nhắc thanh toán cho liên hệ đã đăng ký nhận nhắc",
     };
 
     public static IReadOnlyList<TriggerEventMeta> TriggerEvents { get; } = ExtTriggers.AllTriggerable
@@ -126,9 +130,15 @@ public static class AutomationCatalog
         F("to", "path", true, "Người nhận", "Đường dẫn dữ liệu chứa email/số điện thoại, ví dụ lead.email, customer.primaryEmail, lead.phone"),
         F("template", "template", true, "Mã mẫu tin", "Mã mẫu tin (MessageTemplates.Code)"),
         F("purpose", "enum", false, "Mục đích", "MARKETING cần đồng ý nhận tin và chịu giới hạn tần suất", zalo ? new[] { "TRANSACTIONAL" } : Purposes, "TRANSACTIONAL"),
-        F("language", "string", false, "Ngôn ngữ", "vi/en; mặc định vi (tự lùi về vi nếu không có bản dịch)", null, "vi"),
+        F("language", "string", false, "Ngôn ngữ", "vi/en hoặc {{đường dẫn}} (ví dụ {{reminderLanguage}}); mặc định vi (tự lùi về vi nếu không có bản dịch)", null, "vi"),
         F("stopOnFailure", "boolean", false, "Dừng khi gửi lỗi", "Mặc định tiếp tục luồng khi tin bị chặn/lỗi", null, false),
-    };
+    }.Concat(zalo
+        ? new[] { F("requireMapping", "boolean", false, "Bắt buộc đã ánh xạ mẫu ZNS",
+            "Mặc định true: chỉ kích hoạt được khi mẫu Zalo đã gắn mẫu ZNS được duyệt. false khi luồng có nhánh dự phòng (SMS / email).", null, true) }
+        : Array.Empty<ConfigField>()).ToArray();
+
+    /// <summary>A message node's language: vi, en or a {{path}} placeholder resolved at run time.</summary>
+    public static bool IsValidLanguage(string lang) => lang is "vi" or "en" || System.Text.RegularExpressions.Regex.IsMatch(lang, @"^\{\{\s*[a-zA-Z0-9_.]+\s*\}\}$");
 
     public static IReadOnlyList<NodeTypeMeta> NodeTypes { get; } = new[]
     {
@@ -221,7 +231,9 @@ public static class WorkflowConfigValidator
                     var purpose = n.Str("purpose") ?? "TRANSACTIONAL";
                     if (!AutomationCatalog.Purposes.Contains(purpose)) errors.Add($"Node '{n.Id}': purpose must be TRANSACTIONAL or MARKETING");
                     if (n.Type == NodeTypes.SendZalo && purpose != "TRANSACTIONAL") errors.Add($"Node '{n.Id}': Zalo ZNS only allows TRANSACTIONAL messages");
-                    if (n.Str("language") is { } lang && lang is not ("vi" or "en")) errors.Add($"Node '{n.Id}': language must be vi or en");
+                    if (n.Str("language") is { } lang && !AutomationCatalog.IsValidLanguage(lang)) errors.Add($"Node '{n.Id}': language must be vi, en or a {{{{path}}}} placeholder");
+                    if (n.Type == NodeTypes.SendZalo && n.Str("requireMapping") is { } rm && rm is not ("true" or "false"))
+                        errors.Add($"Node '{n.Id}': requireMapping must be true or false");
                     break;
                 case NodeTypes.CreateTask:
                     if (n.Str("priority") is { } p && !AutomationCatalog.Priorities.Contains(p)) errors.Add($"Node '{n.Id}': priority must be HIGH, MEDIUM or LOW");

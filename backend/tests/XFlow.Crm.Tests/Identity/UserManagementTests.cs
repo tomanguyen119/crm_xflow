@@ -12,6 +12,13 @@ public class UserManagementTests : IClassFixture<IdentityApiFactory>
     private readonly IdentityApiFactory _f;
     public UserManagementTests(IdentityApiFactory f) => _f = f;
 
+    /// <summary>Concurrency token of a role (required by PUT roles/{id} and roles/{id}/permissions).</summary>
+    private async Task<string> RoleRvAsync(long roleId)
+    {
+        await using var c = await _f.OpenAsync();
+        return Convert.ToBase64String((await Dapper.SqlMapper.ExecuteScalarAsync<byte[]>(c, "SELECT RowVersion FROM sec.Roles WHERE Id=@roleId", new { roleId }))!);
+    }
+
     [Fact]
     public async Task Endpoints_require_permissions()
     {
@@ -236,20 +243,20 @@ public class UserManagementTests : IClassFixture<IdentityApiFactory>
         var roleId = created.GetProperty("id").GetInt64();
         created.GetProperty("permissionCodes").EnumerateArray().Select(p => p.GetString()).Should().Equal("leads.view");
 
-        await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}/permissions", new { permissionCodes = new[] { "nope.view" } }).ShouldBe(HttpStatusCode.BadRequest);
-        var withPerms = await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}/permissions", new { permissionCodes = new[] { "leads.view", "tasks.view" } })
+        await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}/permissions", new { permissionCodes = new[] { "nope.view" }, rowVersion = await RoleRvAsync(roleId) }).ShouldBe(HttpStatusCode.BadRequest);
+        var withPerms = await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}/permissions", new { permissionCodes = new[] { "leads.view", "tasks.view" }, rowVersion = await RoleRvAsync(roleId) })
             .ShouldBe(HttpStatusCode.OK);
         withPerms.GetProperty("permissionCount").GetInt32().Should().Be(2);
-        var upd = await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}", new { name = "Intern", description = "mô tả", dataScope = "DEPARTMENT" })
+        var upd = await admin.PutAsJsonAsync($"/api/v1/roles/{roleId}", new { name = "Intern", description = "mô tả", dataScope = "DEPARTMENT", rowVersion = await RoleRvAsync(roleId) })
             .ShouldBe(HttpStatusCode.OK);
         upd.GetProperty("dataScope").GetString().Should().Be("DEPARTMENT");
 
         // system role: permissions editable, data scope locked, not deletable, ADMIN keeps admin permissions
-        await admin.PutAsJsonAsync($"/api/v1/roles/{adminRoleId}", new { name = "Admin", dataScope = "OWN" }).ShouldBe((HttpStatusCode)422);
+        await admin.PutAsJsonAsync($"/api/v1/roles/{adminRoleId}", new { name = "Admin", dataScope = "OWN", rowVersion = await RoleRvAsync(adminRoleId) }).ShouldBe((HttpStatusCode)422);
         await admin.DeleteAsync($"/api/v1/roles/{adminRoleId}").ShouldBe((HttpStatusCode)422);
-        await admin.PutAsJsonAsync($"/api/v1/roles/{adminRoleId}/permissions", new { permissionCodes = new[] { "leads.view" } }).ShouldBe((HttpStatusCode)422);
+        await admin.PutAsJsonAsync($"/api/v1/roles/{adminRoleId}/permissions", new { permissionCodes = new[] { "leads.view" }, rowVersion = await RoleRvAsync(adminRoleId) }).ShouldBe((HttpStatusCode)422);
         var testerRole = roles.EnumerateArray().First(r => r.GetProperty("code").GetString() == "TESTER").GetProperty("id").GetInt64();
-        await admin.PutAsJsonAsync($"/api/v1/roles/{testerRole}/permissions", new { permissionCodes = new[] { "tasks.view", "tasks.manage", "products.view" } })
+        await admin.PutAsJsonAsync($"/api/v1/roles/{testerRole}/permissions", new { permissionCodes = new[] { "tasks.view", "tasks.manage", "products.view" }, rowVersion = await RoleRvAsync(testerRole) })
             .ShouldBe(HttpStatusCode.OK);
 
         // role in use cannot be deleted; unused can

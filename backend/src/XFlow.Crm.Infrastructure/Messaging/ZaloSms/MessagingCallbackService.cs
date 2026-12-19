@@ -275,6 +275,57 @@ VALUES ('ESMS', @ev, @hash, @rawPayload, @logId, @outcome, @note)",
         return new CallbackResult(200, outcome, newStatus);
     }
 
+    // ------------------------------------------------------------------ SpeedSMS delivery report
+    /// <summary>
+    /// SpeedSMS posts delivery reports to the URL configured in its dashboard (shown on the provider settings screen, query token = HMAC):
+    /// JSON <c>{type:"report", tranId, phone, status}</c>, status 0 = delivered, any other value = failed. The log is found by provider
+    /// SPEEDSMS + transaction id (+ phone). Duplicate payloads are ignored.
+    /// </summary>
+    public async Task<CallbackResult> SpeedSmsCallbackAsync(string? token, string rawPayload, CancellationToken ct)
+    {
+        if (!_keys.VerifySpeedSmsCallbackToken(token))
+        {
+            _log.LogWarning("SpeedSMS callback with an invalid token rejected");
+            return new CallbackResult(401, "INVALID_SIGNATURE");
+        }
+        JsonElement root;
+        try { using var doc = JsonDocument.Parse(rawPayload); root = doc.RootElement.Clone(); }
+        catch (JsonException) { return new CallbackResult(400, "INVALID_PAYLOAD"); }
+        var type = Str(root, "type");
+        var tranId = Str(root, "tranId");
+        var phone = RecipientNormalizer.NormalizeVnPhone(Str(root, "phone") ?? "");
+        var status = int.TryParse(Str(root, "status"), out var st) ? st : (int?)null;
+        string? newStatus = type is null or "report" && status is not null ? (status == 0 ? DeliveryStatuses.Delivered : DeliveryStatuses.Failed) : null;
+
+        await using var conn = await _db.OpenAsync(ct);
+        await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(rawPayload));
+        if (await conn.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM mkt.ProviderCallbacks WITH (UPDLOCK, HOLDLOCK) WHERE Provider='SPEEDSMS' AND PayloadHash=@hash",
+                new { hash }, tx, cancellationToken: ct)) > 0)
+        { await tx.RollbackAsync(ct); return new CallbackResult(200, "DUPLICATE"); }
+        var log = string.IsNullOrEmpty(tranId) ? null : await conn.QueryFirstOrDefaultAsync<(long Id, string Status)?>(new CommandDefinition(@"
+SELECT TOP 1 Id, Status FROM mkt.MessageDeliveryLogs WITH (UPDLOCK)
+WHERE Channel='SMS' AND Provider='SPEEDSMS' AND ProviderMessageId=@tranId AND (@phone IS NULL OR Recipient=@phone) ORDER BY Id DESC",
+            new { tranId, phone }, tx, cancellationToken: ct));
+        string outcome;
+        if (log is null) outcome = "UNMATCHED";
+        else if (newStatus is null) outcome = "IGNORED";
+        else
+        {
+            outcome = "APPLIED";
+            await conn.ExecuteAsync(new CommandDefinition(@"UPDATE mkt.MessageDeliveryLogs SET
+    Status = CASE WHEN Status IN ('QUEUED','SENT') THEN @newStatus ELSE Status END,
+    Error = CASE WHEN @newStatus='FAILED' AND Status IN ('QUEUED','SENT') THEN @error ELSE Error END WHERE Id=@id",
+                new { newStatus, id = log.Value.Id, error = $"SpeedSMS delivery report: status {status}" }, tx, cancellationToken: ct));
+        }
+        await conn.ExecuteAsync(new CommandDefinition(@"INSERT INTO mkt.ProviderCallbacks (Provider, EventName, PayloadHash, PayloadJson, DeliveryLogId, Outcome, Note)
+VALUES ('SPEEDSMS', @ev, @hash, @rawPayload, @logId, @outcome, @note)",
+            new { ev = $"{type ?? "report"}:{status}", hash, rawPayload = Cut(rawPayload, 20000), logId = log?.Id, outcome, note = newStatus }, tx, cancellationToken: ct));
+        await tx.CommitAsync(ct);
+        if (outcome == "UNMATCHED") _log.LogInformation("SpeedSMS delivery report for transaction {TranId} did not match a message", tranId);
+        return new CallbackResult(200, outcome, newStatus);
+    }
+
     // ------------------------------------------------------------------ inbound list (admin)
     public async Task<PagedResult<InboundMessageDto>> ListInboundAsync(PageRequest page, bool? matched, CancellationToken ct)
     {

@@ -43,7 +43,7 @@ public sealed class RolesController : ControllerBase
     [HttpPut("{id:long}/permissions")]
     [HasPermission(Permissions.RolesManage)]
     public Task<RoleDto> SetPermissions(long id, [FromBody] RolePermissionsRequest req, CancellationToken ct) =>
-        _roles.SetPermissionsAsync(id, req.PermissionCodes, ct);
+        _roles.SetPermissionsAsync(id, req.PermissionCodes, req.RowVersion, ct);
 
     [HttpGet("/api/v1/permissions")]
     [HasPermission(Permissions.UsersView)]

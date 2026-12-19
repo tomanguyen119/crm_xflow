@@ -133,9 +133,10 @@ SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000,
 
         // a BRD document with two versions; the customer must approve version 2
         var v1 = (await Upload(pm, $"/api/v1/projects/{projectId}/documents", FileForm("brd.csv", "BRD"))).GetProperty("fileId").GetInt64();
-        var v2 = (await Upload(pm, $"/api/v1/projects/{projectId}/documents", FileForm("brd-v2.csv", previousFileId: v1))).GetProperty("fileId").GetInt64();
+        var v2Doc = await Upload(pm, $"/api/v1/projects/{projectId}/documents", FileForm("brd-v2.csv", previousFileId: v1));
+        var v2 = v2Doc.GetProperty("fileId").GetInt64();
         await using (var c = await _f.OpenAsync()) await c.ExecuteAsync("UPDATE core.Files SET ScanStatus='CLEAN' WHERE Id IN (@v1, @v2)", new { v1, v2 });
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2}/share", new { shared = true });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2}/share", new { shared = true, rowVersion = v2Doc.GetProperty("rowVersion").GetString() });
 
         var approvalId = (await Post(pm, $"/api/v1/projects/{projectId}/approvals",
             new { approvalType = "BUSINESS_DOCUMENT", title = "Xác nhận tài liệu nghiệp vụ", content = "Phạm vi nhân sự - tiền lương", fileId = v2 })).GetProperty("id").GetInt64();
@@ -303,9 +304,11 @@ SELECT @cid, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100000000,
         await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}/access", new { roles = new[] { "CUSTOMER" } }, HttpStatusCode.BadRequest);
         await Put(dev, $"/api/v1/projects/{projectId}/documents/{fileId}/access", new { roles = Array.Empty<string>() }, HttpStatusCode.Forbidden);
         // lifting the restriction; moving the document out lets the folder be deleted
-        (await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}/access", new { roles = Array.Empty<string>(), userIds = Array.Empty<long>() }))
-            .GetProperty("isRestricted").GetBoolean().Should().BeFalse();
-        await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}", new { docType = "DESIGN", folderId = (long?)null });
+        var lifted = await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}/access", new { roles = Array.Empty<string>(), userIds = Array.Empty<long>() });
+        lifted.GetProperty("isRestricted").GetBoolean().Should().BeFalse();
+        // classification changes need the document's concurrency token (access rows do not change it)
+        await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}", new { docType = "DESIGN", folderId = (long?)null }, HttpStatusCode.BadRequest);
+        await Put(pm, $"/api/v1/projects/{projectId}/documents/{fileId}", new { docType = "DESIGN", folderId = (long?)null, rowVersion = lifted.GetProperty("rowVersion").GetString() });
         await Json(await pm.DeleteAsync($"{folders}/{l3.GetProperty("id").GetInt64()}"), HttpStatusCode.NoContent);
         await Json(await pm.DeleteAsync($"{folders}/{l2}"), HttpStatusCode.NoContent);
         (await Get(pm, folders)).GetArrayLength().Should().Be(1);

@@ -50,6 +50,8 @@ public sealed class ProjectDocumentDto
 
     private static IReadOnlyList<string> Split(string? csv) =>
         string.IsNullOrEmpty(csv) ? Array.Empty<string>() : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    /// <summary>Concurrency token of the classification row (null while unclassified); required by classify / share.</summary>
+    public byte[]? RowVersion { get; init; }
 }
 
 /// <summary>A document shared with the customer (portal). Carries no internal data (scan details, staff names, internal files).</summary>
@@ -71,12 +73,12 @@ public sealed class PortalDocumentDto
 
 public sealed record ProjectDocumentQuery(long? PhaseId = null, string? DocType = null, bool UnclassifiedOnly = false, long? FolderId = null);
 
-public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title, long? FolderId = null);
+public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title, string? RowVersion = null, long? FolderId = null);
 
 /// <summary>Staff restriction of a document: empty lists remove the restriction (every project member may see it).</summary>
 public sealed record DocumentAccessRequest(IReadOnlyList<string>? Roles, IReadOnlyList<long>? UserIds);
 
-public sealed record ShareDocumentRequest(bool Shared);
+public sealed record ShareDocumentRequest(bool Shared, string? RowVersion = null);
 
 public sealed record ProjectDocumentUpload(string FileName, string? ContentType, long Length, Func<Stream> OpenStream, string? DocType, long? PhaseId,
     string? Title, long? PreviousFileId, long? FolderId = null);
@@ -110,7 +112,8 @@ SELECT f.Id AS FileId, f.EntityId AS ProjectId, COALESCE(d.RootFileId, f.Id) AS 
        CAST(CASE WHEN cu.UserType = 'CUSTOMER' THEN 1 ELSE 0 END AS BIT) AS UploadedByCustomer,
        d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName, d.FolderId, fo.Name AS FolderName,
        (SELECT STRING_AGG(a.ProjectRole, ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.ProjectRole IS NOT NULL) AS AccessRolesCsv,
-       (SELECT STRING_AGG(CAST(a.UserId AS VARCHAR(20)), ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.UserId IS NOT NULL) AS AccessUserIdsCsv
+       (SELECT STRING_AGG(CAST(a.UserId AS VARCHAR(20)), ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.UserId IS NOT NULL) AS AccessUserIdsCsv,
+       d.RowVersion
 FROM core.Files f
 LEFT JOIN prj.ProjectDocuments d ON d.FileId = f.Id
 LEFT JOIN prj.ProjectDocumentFolders fo ON fo.Id = d.FolderId
@@ -377,6 +380,8 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
         await ValidatePhaseAsync(c, projectId, r.PhaseId, ct);
         await ValidateFolderAsync(c, projectId, r.FolderId, ct);
         await using var tx = await c.BeginTransactionAsync(ct);
+        if (before.RowVersion is not null) // already classified: optimistic concurrency (a plain file has no row yet)
+            await Concurrency.CheckAsync(c, tx, "prj.ProjectDocuments", fileId, r.RowVersion, "document", ct);
         var (root, chain) = await ChainAsync(c, projectId, fileId, tx, ct);
         var now = _clock.UtcNow;
         await c.ExecuteAsync(new CommandDefinition(@"
@@ -395,7 +400,7 @@ UPDATE prj.ProjectDocumentAccess SET RootFileId=@root WHERE RootFileId IN @chain
     }
 
     /// <summary>Shares a document version with the customer (only CLEAN, classified files) or makes it internal again.</summary>
-    public async Task<ProjectDocumentDto> ShareAsync(long projectId, long fileId, bool shared, CancellationToken ct = default)
+    public async Task<ProjectDocumentDto> ShareAsync(long projectId, long fileId, bool shared, string? rowVersion, CancellationToken ct = default)
     {
         RequireStaff();
         await using var c = await _db.OpenAsync(ct);
@@ -414,9 +419,11 @@ UPDATE prj.ProjectDocumentAccess SET RootFileId=@root WHERE RootFileId IN @chain
             throw new BusinessRuleException("document_customer_upload",
                 "Tệp do khách hàng tải lên luôn hiển thị với khách hàng / Files uploaded by the customer always stay visible to them.");
         var isShared = doc.Visibility == ProjectDocumentVisibility.Customer;
+        Concurrency.Parse(rowVersion);
         if (isShared == shared && (!shared || doc.SharedAt is not null)) return doc;
 
         await using var tx = await c.BeginTransactionAsync(ct);
+        await Concurrency.CheckAsync(c, tx, "prj.ProjectDocuments", fileId, rowVersion, "document", ct);
         var now = _clock.UtcNow;
         await c.ExecuteAsync(new CommandDefinition(@"
 UPDATE core.Files SET IsCustomerVisible=@shared WHERE Id=@fileId;

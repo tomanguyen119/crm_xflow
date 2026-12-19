@@ -3,8 +3,9 @@ using XFlow.Crm.Core.Leads;
 
 namespace XFlow.Crm.Core.Discovery;
 
-/// <summary>Campaign facts used to evaluate a found company.</summary>
-public sealed record CampaignFitContext(string ProductLine, IReadOnlyList<string> Industries, IReadOnlyList<string> Provinces);
+/// <summary>Campaign facts used to evaluate a found company (regions, business types and software needs added by migration 1110).</summary>
+public sealed record CampaignFitContext(string ProductLine, IReadOnlyList<string> Industries, IReadOnlyList<string> Provinces,
+    IReadOnlyList<string>? Regions = null, IReadOnlyList<string>? BusinessTypes = null, IReadOnlyList<string>? SoftwareNeeds = null);
 
 public sealed record DiscoveryEvaluation(
     int FitScore, string FitGrade, IReadOnlyList<ScoreReason> Reasons, string SuggestedPitch, decimal Confidence,
@@ -43,12 +44,17 @@ public static class DiscoveryFit
     }
 
     public static DiscoveryEvaluation Evaluate(CampaignFitContext campaign, DiscoveredCompany company, CompanyEnrichment? enrichment,
-        string? phone, string? email, string? website, string? taxCode, string? province, LeadScoringConfig? scoring = null)
+        string? phone, string? email, string? website, string? taxCode, string? province, LeadScoringConfig? scoring = null,
+        string? businessType = null, IReadOnlyList<string>? matchedNeeds = null)
     {
         var (industry, industrySource) = GuessIndustry(company, enrichment);
+        matchedNeeds ??= Array.Empty<string>();
         var needs = enrichment is { Verified: true }
-            ? string.Join("; ", new[] { enrichment.Description, enrichment.NeedSignals.Count > 0 ? "Tín hiệu: " + string.Join(", ", enrichment.NeedSignals) : null }
-                .Where(s => !string.IsNullOrWhiteSpace(s)))
+            ? string.Join("; ", new[]
+                {
+                    enrichment.Description, enrichment.NeedSignals.Count > 0 ? "Tín hiệu: " + string.Join(", ", enrichment.NeedSignals) : null,
+                    matchedNeeds.Count > 0 ? "Nhu cầu phần mềm: " + string.Join(", ", matchedNeeds) : null,
+                }.Where(s => !string.IsNullOrWhiteSpace(s)))
             : null;
 
         var score = LeadScorer.Score(new LeadScoringInput
@@ -79,13 +85,29 @@ public static class DiscoveryFit
             var match = campaign.Provinces.Any(p => Similar(p, province));
             reasons.Add(new ScoreReason("campaign_province", 0, 0, match ? $"Địa bàn '{province}' thuộc khu vực mục tiêu" : $"Địa bàn '{province}' ngoài khu vực mục tiêu"));
         }
+        if (campaign.Regions is { Count: > 0 } regions)
+        {
+            var region = DiscoveryRegions.RegionOf(province) ?? DiscoveryRegions.RegionOfAddress(company.Address);
+            reasons.Add(new ScoreReason("campaign_region", 0, 0, region is null
+                ? "Chưa xác định được khu vực của doanh nghiệp"
+                : regions.Contains(region) ? $"Thuộc khu vực mục tiêu ({DiscoveryRegions.Label(region)})" : $"Ngoài khu vực mục tiêu ({DiscoveryRegions.Label(region)})"));
+        }
+        if (campaign.BusinessTypes is { Count: > 0 } types)
+            reasons.Add(new ScoreReason("campaign_business_type", 0, 0, businessType is null
+                ? "Tên doanh nghiệp không cho biết loại hình doanh nghiệp"
+                : types.Contains(businessType) ? $"Loại hình '{BusinessTypes.Label(businessType)}' đúng tiêu chí chiến dịch"
+                : $"Loại hình '{BusinessTypes.Label(businessType)}' không thuộc tiêu chí chiến dịch"));
+        if (campaign.SoftwareNeeds is { Count: > 0 })
+            reasons.Add(new ScoreReason("campaign_software_need", 0, 0, matchedNeeds.Count > 0
+                ? $"Website thể hiện nhu cầu: {string.Join(", ", matchedNeeds)}"
+                : enrichment is { Verified: true } ? "Website không nêu nhu cầu phần mềm mục tiêu của chiến dịch" : "Chưa có nội dung website để đối chiếu nhu cầu phần mềm"));
         if (enrichment is not null)
             reasons.Add(new ScoreReason("website_check", 0, 0, enrichment.Verified
                 ? $"Website truy cập được{(enrichment.Title is null ? "" : $": \"{enrichment.Title}\"")}"
                 : $"Website chưa xác minh: {enrichment.Note}"));
 
         return new DiscoveryEvaluation(score.Score, score.Grade, reasons,
-            Pitch(campaign.ProductLine, company.Name, industry, province, enrichment),
+            Pitch(campaign.ProductLine, company.Name, industry, province, enrichment, matchedNeeds),
             Confidence(company, enrichment, phone, website, taxCode), industry, industrySource);
     }
 
@@ -105,7 +127,8 @@ public static class DiscoveryFit
     }
 
     /// <summary>Suggested opening pitch (template per product line). Mentions only facts that were collected.</summary>
-    public static string Pitch(string productLine, string companyName, string? industry, string? province, CompanyEnrichment? e)
+    public static string Pitch(string productLine, string companyName, string? industry, string? province, CompanyEnrichment? e,
+        IReadOnlyList<string>? matchedNeeds = null)
     {
         var where = province is null ? "" : $" tại {province}";
         var industryText = industry is null ? "" : $" trong lĩnh vực {industry.ToLowerInvariant()}";
@@ -127,6 +150,8 @@ public static class DiscoveryFit
         var hook = e is { Verified: true, NeedSignals.Count: > 0 }
             ? $" Website của quý công ty cho thấy: {string.Join(", ", e.NeedSignals)} – đây là những điểm {ProductLines.DisplayName(productLine)} có thể hỗ trợ trực tiếp."
             : "";
+        if (matchedNeeds is { Count: > 0 })
+            hook += $" Chúng tôi nhận thấy quý công ty quan tâm tới {string.Join(", ", matchedNeeds)} – {ProductLines.DisplayName(productLine)} đáp ứng trực tiếp nhu cầu này.";
         return $"Kính chào {companyName}{where}. xFlow AI có giải pháp dành cho doanh nghiệp{industryText}. {body}{hook} Anh/chị có thể dành 20 phút để chúng tôi demo giải pháp phù hợp không?";
     }
 

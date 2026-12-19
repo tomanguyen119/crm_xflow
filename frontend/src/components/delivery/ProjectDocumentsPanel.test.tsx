@@ -34,7 +34,7 @@ const phases = [{ id: 2, name: 'Khảo sát', sortOrder: 2 }, { id: 1, name: 'Kh
 const doc = (o: Partial<ProjectDocument> = {}): ProjectDocument => ({
   fileId: 10, projectId: 5, rootFileId: 10, fileName: 'hop-dong.pdf', contentType: 'application/pdf', sizeBytes: 2048, scanStatus: 'CLEAN', versionNo: 1,
   docType: 'CONTRACT', phaseId: 1, phaseName: 'Khởi động', phaseSortOrder: 1, title: 'Hợp đồng triển khai', visibility: 'INTERNAL', uploadedByCustomer: false,
-  createdAt: '2026-12-10T02:00:00Z', createdByName: 'PM A', ...o,
+  createdAt: '2026-12-10T02:00:00Z', createdByName: 'PM A', rowVersion: 'AAAAAAAAB9E=', ...o,
 });
 
 let root: Root;
@@ -100,7 +100,7 @@ describe('ProjectDocumentsPanel', () => {
     expect(surveySwitch.disabled).toBe(true);
     await click(contractSwitch);
     await waitFor(() => post.mock.calls.length > 0);
-    expect(post).toHaveBeenCalledWith('projects/5/documents/10/share', { shared: true });
+    expect(post).toHaveBeenCalledWith('projects/5/documents/10/share', { shared: true, rowVersion: 'AAAAAAAAB9E=' });
   });
 
   it('filters by type', async () => {

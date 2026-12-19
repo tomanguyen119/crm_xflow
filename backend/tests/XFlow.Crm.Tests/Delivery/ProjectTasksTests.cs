@@ -198,7 +198,7 @@ public class ProjectTasksTests : IClassFixture<CrmApiFactory>
 
         var updated = await Put(pm, $"/api/v1/projects/checklist-templates/{id}", new
         {
-            name = "Triển khai rút gọn v2", productLine = "CUSTOM", isActive = true,
+            name = "Triển khai rút gọn v2", productLine = "CUSTOM", isActive = true, rowVersion = detail.GetProperty("rowVersion").GetString(),
             items = new[] { Item("SURVEY", "Khảo sát"), Item("CONFIGURATION", "Cấu hình", 3), Item("GO_LIVE", "Go-live", 1, true, "ACCEPTANCE") }
         });
         updated.GetProperty("name").GetString().Should().Be("Triển khai rút gọn v2");

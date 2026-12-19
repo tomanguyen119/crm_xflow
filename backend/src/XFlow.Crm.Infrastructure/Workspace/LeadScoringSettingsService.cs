@@ -87,6 +87,7 @@ public sealed class LeadScoringSettingsService
     {
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(conn, tx, LeadScoringConfig.SettingsKey, ct);
         var (old, _, _) = await WorkspaceSettingsStore.GetAsync<LeadScoringConfig?>(conn, tx, LeadScoringConfig.SettingsKey, null, ct);
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM core.Settings WHERE [Key]=@k", new { k = LeadScoringConfig.SettingsKey }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "settings.lead_scoring_reset", "SETTINGS", null, old, LeadScoringConfig.Default, ct);
@@ -161,7 +162,7 @@ FROM crm.Leads l WHERE l.IsDeleted = 0 AND l.Status <> @converted AND l.Id > @la
                     ProductLine = l.ProductLine, Industry = l.Industry, CompanySize = l.CompanySize, EmployeeCount = l.EmployeeCount, RequestType = l.RequestType,
                     CompanyName = l.CompanyName, TaxCode = l.TaxCode, Email = l.Email, Phone = l.NormalizedPhone ?? l.Phone, Website = l.Website, Needs = l.Needs,
                     Message = l.Message, Budget = l.Budget, HasDecisionMaker = l.HasDecisionMaker, JobTitle = l.JobTitle, InteractionCount = l.Prior,
-                    MarketingConsent = l.MarketingConsent
+                    MarketingConsent = l.MarketingConsent, Engagement = await XFlow.Crm.Infrastructure.Crm.LeadEngagement.LoadAsync(conn, tx, l.Id, ct)
                 }, cfg);
                 grades[s.Grade]++;
                 if (s.Score != l.Score || s.Grade != l.Grade || s.Qualification != l.Qualification || s.Priority != l.Priority) changed++;

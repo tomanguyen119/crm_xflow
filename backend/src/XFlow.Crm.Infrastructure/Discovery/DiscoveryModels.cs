@@ -44,7 +44,17 @@ public sealed class CampaignRow
     public long? DefaultOwnerUserId { get; set; } public int NextQueryIndex { get; set; } public string? NextPageToken { get; set; }
     public int TotalFound { get; set; } public int TotalDuplicates { get; set; } public int TotalImported { get; set; } public int TotalRequests { get; set; }
     public decimal CostSpent { get; set; } public DateTime? LastRunAt { get; set; } public DateTime CreatedAt { get; set; } public byte[] RowVersion { get; set; }
+    public string? RegionsJson { get; set; } public string? BusinessTypesJson { get; set; } public string? TargetWebsitesJson { get; set; }
+    public string? SoftwareNeedsJson { get; set; } public bool AiResearch { get; set; }
 
+    public IReadOnlyList<string> Regions => DiscoveryJson.List(RegionsJson);
+    public IReadOnlyList<string> BusinessTypeCodes => DiscoveryJson.List(BusinessTypesJson);
+    public IReadOnlyList<string> TargetWebsites => DiscoveryJson.List(TargetWebsitesJson);
+    public IReadOnlyList<string> SoftwareNeeds => DiscoveryJson.List(SoftwareNeedsJson);
+    /// <summary>Explicit provinces, else the provinces of the selected regions (query building).</summary>
+    public IReadOnlyList<string> SearchProvinces => Provinces.Count > 0 ? Provinces
+        : Regions.Where(DiscoveryRegions.Provinces.ContainsKey).SelectMany(r => DiscoveryRegions.Provinces[r]).ToList();
+    public CampaignFitContext FitContext => new(ProductLine, Industries, Provinces, Regions, BusinessTypeCodes, SoftwareNeeds);
     public IReadOnlyList<string> Industries => DiscoveryJson.List(IndustriesJson);
     public IReadOnlyList<string> Provinces => DiscoveryJson.List(ProvincesJson);
     public IReadOnlyList<string> Keywords => DiscoveryJson.List(KeywordsJson);
@@ -53,7 +63,7 @@ public sealed class CampaignRow
     public const string Columns = @"Id, Code, Name, ProductLine, SourceCodesCsv, EnrichWebsite, IndustriesJson, ProvincesJson, KeywordsJson, CompanySizeMin,
 CompanySizeMax, TargetCount, DailyLimit, Budget, CostPerRequest, ScheduleType, ScheduleCron, ScheduleIntervalMinutes, NextRunAt, Status, StatusReason,
 RequireReview, AutoImportMinScore, DefaultOwnerUserId, NextQueryIndex, NextPageToken, TotalFound, TotalDuplicates, TotalImported, TotalRequests,
-CostSpent, LastRunAt, CreatedAt, RowVersion";
+CostSpent, LastRunAt, CreatedAt, RowVersion, RegionsJson, BusinessTypesJson, TargetWebsitesJson, SoftwareNeedsJson, AiResearch";
 }
 
 public sealed class CampaignRunDto
@@ -78,6 +88,9 @@ public sealed class CampaignStats
     public decimal CostPerValidCompany => Valid == 0 ? 0 : Math.Round(Cost / Valid, 2);
     public int LeadsCreated { get; set; } public int OpportunitiesCreated { get; set; } public int OpportunitiesWon { get; set; } public decimal WonValue { get; set; }
     public decimal LeadToOpportunityRate => LeadsCreated == 0 ? 0 : Math.Round(100m * OpportunitiesCreated / LeadsCreated, 2);
+    /// <summary>Leads of the campaign (crm.Leads.DiscoveryCampaignId) that are qualified / converted to a customer.</summary>
+    public int LeadsQualified { get; set; } public int LeadsConverted { get; set; }
+    public decimal LeadConversionRate => LeadsCreated == 0 ? 0 : Math.Round(100m * LeadsConverted / LeadsCreated, 2);
     public IReadOnlyList<GroupStat> BySource { get; set; } = Array.Empty<GroupStat>();
     public IReadOnlyList<GroupStat> ByIndustry { get; set; } = Array.Empty<GroupStat>();
     public IReadOnlyList<GroupStat> ByProvince { get; set; } = Array.Empty<GroupStat>();
@@ -89,12 +102,15 @@ public sealed record CampaignDto(
     IReadOnlyList<string> Industries, IReadOnlyList<string> Provinces, IReadOnlyList<string> Keywords, int? CompanySizeMin, int? CompanySizeMax,
     int TargetCount, int DailyLimit, decimal? Budget, decimal? CostPerRequest, string ScheduleType, string? ScheduleCron, int? ScheduleIntervalMinutes,
     DateTime? NextRunAt, string Status, string? StatusReason, bool RequireReview, int AutoImportMinScore, long? DefaultOwnerUserId,
-    int TotalFound, int TotalDuplicates, int TotalImported, int TotalRequests, decimal CostSpent, DateTime? LastRunAt, DateTime CreatedAt, string RowVersion)
+    int TotalFound, int TotalDuplicates, int TotalImported, int TotalRequests, decimal CostSpent, DateTime? LastRunAt, DateTime CreatedAt, string RowVersion,
+    IReadOnlyList<string>? Regions = null, IReadOnlyList<string>? BusinessTypes = null, IReadOnlyList<string>? TargetWebsites = null,
+    IReadOnlyList<string>? SoftwareNeeds = null, bool AiResearch = false)
 {
     public static CampaignDto From(CampaignRow r) => new(r.Id, r.Code, r.Name, r.ProductLine, r.SourceCodes, r.EnrichWebsite, r.Industries, r.Provinces,
         r.Keywords, r.CompanySizeMin, r.CompanySizeMax, r.TargetCount, r.DailyLimit, r.Budget, r.CostPerRequest, r.ScheduleType, r.ScheduleCron,
         r.ScheduleIntervalMinutes, r.NextRunAt, r.Status, r.StatusReason, r.RequireReview, r.AutoImportMinScore, r.DefaultOwnerUserId, r.TotalFound,
-        r.TotalDuplicates, r.TotalImported, r.TotalRequests, r.CostSpent, r.LastRunAt, r.CreatedAt, Convert.ToBase64String(r.RowVersion));
+        r.TotalDuplicates, r.TotalImported, r.TotalRequests, r.CostSpent, r.LastRunAt, r.CreatedAt, Convert.ToBase64String(r.RowVersion),
+        r.Regions, r.BusinessTypeCodes, r.TargetWebsites, r.SoftwareNeeds, r.AiResearch);
 }
 
 public sealed record CampaignDetailDto(CampaignDto Campaign, CampaignStats Stats, IReadOnlyList<CampaignRunDto> RecentRuns);
@@ -121,6 +137,16 @@ public sealed record CampaignRequest
     public int? AutoImportMinScore { get; init; }
     public long? DefaultOwnerUserId { get; init; }
     public string? RowVersion { get; init; }
+    /// <summary>NORTH / CENTRAL / SOUTH; without explicit provinces the queries use the provinces of these regions.</summary>
+    public string[]? Regions { get; init; }
+    /// <summary>Legal forms (TNHH, CO_PHAN, TU_NHAN, HOP_DANH, HTX, HO_KINH_DOANH); companies of another detected form are skipped.</summary>
+    public string[]? BusinessTypes { get; init; }
+    /// <summary>Company domains analysed directly (website analyser), each becomes a candidate of the campaign.</summary>
+    public string[]? TargetWebsites { get; init; }
+    /// <summary>Software needs keywords: added to web-search queries and matched on the analysed websites (fit explanation).</summary>
+    public string[]? SoftwareNeeds { get; init; }
+    /// <summary>Optional AI web research of each analysed website (needs the AI provider; uses the AI budget).</summary>
+    public bool AiResearch { get; init; }
 }
 
 #pragma warning disable CS8618
@@ -138,6 +164,9 @@ public sealed class ResultRow
     public string? DuplicateEntityType { get; set; } public long? DuplicateEntityId { get; set; } public string? DuplicateReason { get; set; }
     public long? LeadId { get; set; } public string? LeadCode { get; set; } public long? ReviewedBy { get; set; } public DateTime? ReviewedAt { get; set; }
     public string? RejectReason { get; set; } public string? ImportError { get; set; }
+    public string? BusinessType { get; set; } public string? MatchedNeedsJson { get; set; } public string? AiResearchStatus { get; set; }
+    public string? AiResearchJson { get; set; } public string? AiResearchNote { get; set; } public string? AiResearchModel { get; set; }
+    public DateTime? AiResearchedAt { get; set; } public bool CampaignAiResearch { get; set; }
     public bool? RegistryVerified { get; set; } public string? RegistryName { get; set; } public string? RegistryNote { get; set; }
     // campaign facts needed for import
     public string ProductLine { get; set; } public long? DefaultOwnerUserId { get; set; }
@@ -147,6 +176,7 @@ r.Phone, r.Website, r.WebsiteDomain, r.Email, r.EmailSourceUrl, r.PhoneSourceUrl
 r.WebsiteTitle, r.WebsiteDescription, r.WebsiteSignalsJson, r.WebsiteVerified, r.WebsiteCheckNote, r.SourceUrl, r.CollectedAt, r.Confidence, {raw} AS RawJson,
 r.FitScore, r.FitGrade, r.FitReasonsJson, r.SuggestedPitch, r.Status, r.DuplicateEntityType, r.DuplicateEntityId, r.DuplicateReason, r.LeadId,
 l.Code AS LeadCode, r.ReviewedBy, r.ReviewedAt, r.RejectReason, r.ImportError, r.RegistryVerified, r.RegistryName, r.RegistryNote,
+r.BusinessType, r.MatchedNeedsJson, r.AiResearchStatus, r.AiResearchJson, r.AiResearchNote, r.AiResearchModel, r.AiResearchedAt, dc.AiResearch AS CampaignAiResearch,
 dc.ProductLine, dc.DefaultOwnerUserId
 FROM discovery.Results r
 JOIN discovery.Campaigns dc ON dc.Id = r.CampaignId
@@ -161,14 +191,18 @@ public sealed record ResultDto(
     string? SourceUrl, DateTime CollectedAt, decimal Confidence, int FitScore, string FitGrade, IReadOnlyList<ScoreReason> FitReasons, string? SuggestedPitch,
     string Status, string? DuplicateEntityType, long? DuplicateEntityId, string? DuplicateReason, long? LeadId, string? LeadCode, long? ReviewedBy,
     DateTime? ReviewedAt, string? RejectReason, string? ImportError, JsonElement? Raw,
-    bool? RegistryVerified = null, string? RegistryName = null, string? RegistryNote = null)
+    bool? RegistryVerified = null, string? RegistryName = null, string? RegistryNote = null,
+    string? BusinessType = null, IReadOnlyList<string>? MatchedNeeds = null, string? AiResearchStatus = null, JsonElement? AiResearch = null,
+    string? AiResearchNote = null, string? AiResearchModel = null, DateTime? AiResearchedAt = null)
 {
     public static ResultDto From(ResultRow r) => new(r.Id, r.CampaignId, r.CampaignCode, r.SourceCode, r.ExternalId, r.CompanyName, r.Address, r.Province,
         r.Phone, r.PhoneSourceUrl, r.Website, r.Email, r.EmailSourceUrl, r.TaxCode, r.IndustryGuess, r.IndustrySource, r.BusinessStatus, r.WebsiteTitle,
         r.WebsiteDescription, DiscoveryJson.List(r.WebsiteSignalsJson), r.WebsiteVerified, r.WebsiteCheckNote, r.SourceUrl, r.CollectedAt, r.Confidence,
         r.FitScore, r.FitGrade, DiscoveryJson.Reasons(r.FitReasonsJson), r.SuggestedPitch, r.Status, r.DuplicateEntityType, r.DuplicateEntityId,
         r.DuplicateReason, r.LeadId, r.LeadCode, r.ReviewedBy, r.ReviewedAt, r.RejectReason, r.ImportError,
-        r.RawJson is null ? null : JsonDocument.Parse(r.RawJson).RootElement.Clone(), r.RegistryVerified, r.RegistryName, r.RegistryNote);
+        r.RawJson is null ? null : JsonDocument.Parse(r.RawJson).RootElement.Clone(), r.RegistryVerified, r.RegistryName, r.RegistryNote,
+        r.BusinessType, DiscoveryJson.List(r.MatchedNeedsJson), r.AiResearchStatus,
+        r.AiResearchJson is null ? null : JsonDocument.Parse(r.AiResearchJson).RootElement.Clone(), r.AiResearchNote, r.AiResearchModel, r.AiResearchedAt);
 }
 
 public sealed record ApproveResultRequest(long? OwnerUserId);
