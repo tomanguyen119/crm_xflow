@@ -87,6 +87,7 @@ LEFT JOIN sec.Users u ON u.Id = cu.OwnerUserId";
     public async Task<HealthSettings> GetSettingsAsync(CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
+        await SettingsConcurrency.TrackAsync(conn, null, HealthSettings.SettingsKey, ct);
         return await LoadSettingsAsync(conn, null, ct);
     }
 
@@ -104,6 +105,7 @@ LEFT JOIN sec.Users u ON u.Id = cu.OwnerUserId";
         input.Validate();
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(conn, tx, HealthSettings.SettingsKey, ct);
         var before = await LoadSettingsAsync(conn, tx, ct);
         var json = JsonSerializer.Serialize(input, JsonDefaults.Options);
         await conn.ExecuteAsync(new CommandDefinition(@"
@@ -112,6 +114,7 @@ WHEN MATCHED THEN UPDATE SET ValueJson = @json, IsSecret = 0, UpdatedAt = SYSUTC
 WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 0, @uid);",
             new { k = HealthSettings.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = HealthSettings.SettingsKey, before }, new { key = HealthSettings.SettingsKey, after = input }, ct);
+        await SettingsConcurrency.TrackAsync(conn, tx, HealthSettings.SettingsKey, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Customer health settings updated by {UserId}", _user.UserId);
         return input;

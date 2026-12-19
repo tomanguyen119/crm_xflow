@@ -5,6 +5,7 @@ using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Discovery;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Discovery;
 
@@ -65,10 +66,11 @@ public sealed class DiscoverySourceUsage : IDiscoverySourceUsage
     private readonly IClock _clock;
     private readonly ICurrentUser _user;
     private readonly ILogger<DiscoverySourceUsage> _log;
+    private readonly IRateLimitCounterStore _counters;
 
-    public DiscoverySourceUsage(IDbConnectionFactory db, IClock clock, ICurrentUser user, ILogger<DiscoverySourceUsage> log)
+    public DiscoverySourceUsage(IDbConnectionFactory db, IClock clock, ICurrentUser user, ILogger<DiscoverySourceUsage> log, IRateLimitCounterStore counters)
     {
-        _db = db; _clock = clock; _user = user; _log = log;
+        _db = db; _clock = clock; _user = user; _log = log; _counters = counters;
     }
 
     private DateTime Today => VietnamTime.Today(_clock);
@@ -76,27 +78,30 @@ public sealed class DiscoverySourceUsage : IDiscoverySourceUsage
     public async Task EnsureCanRequestAsync(string sourceCode, int requests, CancellationToken ct)
     {
         requests = Math.Max(1, requests);
-        await using var conn = await _db.OpenAsync(ct);
+        (int? DailyQuota, int? RateLimit, int UsedToday) s;
+        await using (var conn = await _db.OpenAsync(ct))
+        {
+            s = await conn.QuerySingleOrDefaultAsync<(int? DailyQuota, int? RateLimit, int UsedToday)>(new CommandDefinition(@"
+SELECT s.DailyQuota, s.RateLimitPerMinute,
+       ISNULL((SELECT SUM(RequestCount) FROM discovery.SourceRequestLogs WHERE SourceCode = s.Code AND UsageDate = @today), 0)
+FROM discovery.Sources s WHERE s.Code = @sourceCode", new { sourceCode, today = Today }, cancellationToken: ct));
+        }
+
+        if (s.DailyQuota is { } quota && s.UsedToday + requests > quota)
+        {
+            _log.LogWarning("Discovery source {Code} daily quota {Quota} reached ({Used} used)", sourceCode, quota, s.UsedToday);
+            throw new DiscoveryQuotaException(sourceCode, true,
+                $"Nguồn '{sourceCode}' đã dùng hết hạn mức {quota} yêu cầu/ngày ({s.UsedToday} đã dùng hôm nay). Chiến dịch sẽ tiếp tục vào ngày mai hoặc khi tăng hạn mức.");
+        }
+        if (s.RateLimit is not { } limit) return;
+
+        // Per-minute limit: requests are reserved atomically in the shared counter store (holds across API instances).
         for (var attempt = 0; ; attempt++)
         {
-            var s = await conn.QuerySingleOrDefaultAsync<(int? DailyQuota, int? RateLimit, int UsedToday, int LastMinute, long? OldestMs)>(new CommandDefinition(@"
-SELECT s.DailyQuota, s.RateLimitPerMinute,
-       ISNULL((SELECT SUM(RequestCount) FROM discovery.SourceRequestLogs WHERE SourceCode = s.Code AND UsageDate = @today), 0),
-       ISNULL((SELECT SUM(RequestCount) FROM discovery.SourceRequestLogs WHERE SourceCode = s.Code AND CreatedAt > DATEADD(SECOND, -60, SYSUTCDATETIME())), 0),
-       (SELECT DATEDIFF_BIG(MILLISECOND, MIN(CreatedAt), SYSUTCDATETIME()) FROM discovery.SourceRequestLogs
-         WHERE SourceCode = s.Code AND RequestCount > 0 AND CreatedAt > DATEADD(SECOND, -60, SYSUTCDATETIME()))
-FROM discovery.Sources s WHERE s.Code = @sourceCode", new { sourceCode, today = Today }, cancellationToken: ct));
-
-            if (s.DailyQuota is { } quota && s.UsedToday + requests > quota)
-            {
-                _log.LogWarning("Discovery source {Code} daily quota {Quota} reached ({Used} used)", sourceCode, quota, s.UsedToday);
-                throw new DiscoveryQuotaException(sourceCode, true,
-                    $"Nguồn '{sourceCode}' đã dùng hết hạn mức {quota} yêu cầu/ngày ({s.UsedToday} đã dùng hôm nay). Chiến dịch sẽ tiếp tục vào ngày mai hoặc khi tăng hạn mức.");
-            }
-            if (s.RateLimit is not { } limit || s.LastMinute + requests <= limit) return;
-
-            var wait = TimeSpan.FromMilliseconds(Math.Max(50, 60_000 - (s.OldestMs ?? 0) + 50));
-            if (wait > MaxRateLimitWait || attempt >= 3)
+            var d = await _counters.TryAcquireAsync($"discovery:source:{sourceCode}", requests, Math.Max(1, limit), TimeSpan.FromMinutes(1), ct);
+            if (d.Acquired) return;
+            var wait = d.RetryAfter + TimeSpan.FromMilliseconds(50);
+            if (wait > MaxRateLimitWait || attempt >= 3 || requests > limit)
                 throw new DiscoveryQuotaException(sourceCode, false,
                     $"Nguồn '{sourceCode}' đã đạt giới hạn {limit} yêu cầu/phút. Thử lại sau {Math.Ceiling(wait.TotalSeconds)} giây.");
             _log.LogDebug("Discovery source {Code} rate limit: waiting {Wait} ms", sourceCode, wait.TotalMilliseconds);

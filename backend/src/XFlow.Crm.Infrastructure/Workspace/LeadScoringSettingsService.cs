@@ -87,6 +87,7 @@ public sealed class LeadScoringSettingsService
     {
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(conn, tx, LeadScoringConfig.SettingsKey, ct);
         var (old, _, _) = await WorkspaceSettingsStore.GetAsync<LeadScoringConfig?>(conn, tx, LeadScoringConfig.SettingsKey, null, ct);
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM core.Settings WHERE [Key]=@k", new { k = LeadScoringConfig.SettingsKey }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "settings.lead_scoring_reset", "SETTINGS", null, old, LeadScoringConfig.Default, ct);

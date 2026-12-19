@@ -19,12 +19,21 @@ public sealed class UserService
     private readonly IPasswordHasher<object> _hasher;
     private readonly UserSecurityStampCache _stamps;
     private readonly ILogger<UserService> _log;
+    private readonly IEventPublisher _events;
 
     public UserService(IDbConnectionFactory db, IClock clock, ICurrentUser user, IAuditWriter audit, IPasswordHasher<object> hasher,
-        UserSecurityStampCache stamps, ILogger<UserService> log)
+        UserSecurityStampCache stamps, ILogger<UserService> log, IEventPublisher events)
     {
-        _db = db; _clock = clock; _user = user; _audit = audit; _hasher = hasher; _stamps = stamps; _log = log;
+        _db = db; _clock = clock; _user = user; _audit = audit; _hasher = hasher; _stamps = stamps; _log = log; _events = events;
     }
+
+    /// <summary>
+    /// Customer portal accounts: publishes customer.account_provisioned / customer.account_status_changed (outbox) so subscribed
+    /// websites learn the account status. Only the status and opaque references leave the CRM (see IntegrationSyncHandler).
+    /// </summary>
+    private Task PublishAccountEventAsync(IDbConnection conn, IDbTransaction tx, string userType, long userId, string eventType, string? to, CancellationToken ct) =>
+        userType != "CUSTOMER" ? Task.CompletedTask
+            : _events.PublishAsync(conn, tx, new DomainEventMessage(eventType, "USER", userId, to is null ? null : new { to }, _user.UserId), ct);
 
     private const string SelectUser = @"
 SELECT u.Id, u.Email, u.FullName, u.Phone, u.UserType, u.CustomerId, c.Name AS CustomerName, u.DepartmentId, d.Name AS DepartmentName,
@@ -167,6 +176,7 @@ VALUES (@email, @norm, @fullName, @phone, @hash, @userType, @customerId, @depart
             await conn.ExecuteAsync(new CommandDefinition("INSERT INTO sec.UserRoles (UserId, RoleId) VALUES (@id, @rid)", new { id, rid }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "user.created", "USER", id, null,
             new { email, fullName, userType, req.CustomerId, req.DepartmentId, roles = roleCodes }, ct);
+        await PublishAccountEventAsync(conn, tx, userType, id, Core.Integration.OutboundEvents.CustomerAccountProvisioned, null, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("User {UserId} created by {ActorId}", id, _user.UserId);
@@ -259,6 +269,9 @@ WHERE Id=@id", new { id, isActive, now, actor = _user.UserId }, tx, cancellation
         if (!isActive) await IdentityRules.RevokeAllRefreshTokensAsync(conn, tx, id, "USER_DEACTIVATED", now);
         await _audit.WriteAsync(conn, tx, isActive ? "user.activated" : "user.deactivated", "USER", id,
             new { old.IsActive }, new { isActive }, ct);
+        if (old.IsActive != isActive)
+            await PublishAccountEventAsync(conn, tx, old.UserType, id, Core.Integration.OutboundEvents.CustomerAccountStatusChanged,
+                isActive ? Core.Integration.AccountSyncStatus.Active : Core.Integration.AccountSyncStatus.Disabled, ct);
         var dto = await GetAsync(conn, tx, id, ct);
         await tx.CommitAsync(ct);
         _stamps.Invalidate(id);
@@ -279,6 +292,8 @@ WHERE Id=@id", new { id, isActive, now, actor = _user.UserId }, tx, cancellation
             new { id, now, actor = _user.UserId }, tx, cancellationToken: ct));
         await IdentityRules.RevokeAllRefreshTokensAsync(conn, tx, id, "USER_DELETED", now);
         await _audit.WriteAsync(conn, tx, "user.deleted", "USER", id, new { old.Email, old.FullName, old.Roles }, null, ct);
+        await PublishAccountEventAsync(conn, tx, old.UserType, id, Core.Integration.OutboundEvents.CustomerAccountStatusChanged,
+            Core.Integration.AccountSyncStatus.Deleted, ct);
         await tx.CommitAsync(ct);
         _stamps.Invalidate(id);
     }

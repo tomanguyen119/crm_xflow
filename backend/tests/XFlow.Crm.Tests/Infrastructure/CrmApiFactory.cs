@@ -44,6 +44,8 @@ public class CrmApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Storage:RootPath"] = Path.Combine(Path.GetTempPath(), DatabaseName),
                 // marketing email needs a verified sending domain in production; suites that do not test sending domains run without the check
                 ["Email:RequireVerifiedDomainForMarketing"] = "false",
+                // all anonymous test traffic shares one "IP": the global API limiter is exercised by Security/SecurityHardeningTests only
+                ["RateLimiting:Api:Enabled"] = "false",
             };
             foreach (var kv in ExtraSettings) settings[kv.Key] = kv.Value;
             foreach (var kv in settings) builder.UseSetting(kv.Key, kv.Value);

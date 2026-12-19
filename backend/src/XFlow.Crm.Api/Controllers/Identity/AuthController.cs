@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.RateLimiting;
 using XFlow.Crm.Api.Security;
 using XFlow.Crm.Core.Common;
@@ -15,8 +16,15 @@ public sealed class AuthController : ControllerBase
     private readonly AuthService _auth;
     private readonly IJwtTokenService _tokens;
     private readonly ICurrentUser _user;
+    private readonly RefreshCookieOptions _cookie;
+    private readonly IdentitySecurityOptions _identity;
+    private readonly ILogger<AuthController> _log;
 
-    public AuthController(AuthService auth, IJwtTokenService tokens, ICurrentUser user) { _auth = auth; _tokens = tokens; _user = user; }
+    public AuthController(AuthService auth, IJwtTokenService tokens, ICurrentUser user, RefreshCookieOptions cookie, IdentitySecurityOptions identity,
+        ILogger<AuthController> log)
+    {
+        _auth = auth; _tokens = tokens; _user = user; _cookie = cookie; _identity = identity; _log = log;
+    }
 
     private string? UserAgent => Request.Headers.UserAgent.ToString() is { Length: > 0 } ua ? ua : null;
     private long Me => _user.UserId ?? throw new UnauthorizedAccessException();
@@ -33,7 +41,17 @@ public sealed class AuthController : ControllerBase
     {
         var token = await _tokens.IssueAsync(userId, sessionId, ct);
         var user = await _auth.GetUserAsync(userId, ct);
-        return new LoginResponse(token.Token, token.ExpiresAt, refreshToken, user);
+        var csrf = RefreshTokenCookies.Issue(Response, refreshToken, DateTime.UtcNow.AddDays(_identity.RefreshTokenDays), _cookie);
+        return new LoginResponse(token.Token, token.ExpiresAt, _cookie.ReturnTokenInBody ? refreshToken : null, user, csrf);
+    }
+
+    private ObjectResult CsrfFailed()
+    {
+        _log.LogWarning("Refresh-cookie request {Path} rejected: missing or invalid {Header} header", Request.Path.Value, RefreshTokenCookies.CsrfHeader);
+        var problem = new ProblemDetails { Status = 403, Title = "Thiếu hoặc sai mã CSRF / Missing or invalid CSRF token.", Instance = Request.Path };
+        problem.Extensions["code"] = "csrf_failed";
+        problem.Extensions["traceId"] = HttpContext.TraceIdentifier;
+        return new ObjectResult(problem) { StatusCode = 403, ContentTypes = { "application/problem+json" } };
     }
 
     /// <summary>Email + password (+ TOTP code when 2FA is enabled). Failures always return the same generic 401.</summary>
@@ -51,26 +69,36 @@ public sealed class AuthController : ControllerBase
         };
     }
 
+    /// <summary>
+    /// Rotates the refresh token. Browsers send no body: the HttpOnly xflow_rt cookie is used and the X-CSRF-Token header must match
+    /// the xflow_csrf cookie. A refresh token in the body is still accepted (deprecated, one release).
+    /// </summary>
     [HttpPost("refresh")]
     [AllowAnonymous]
-    public async Task<IActionResult> Refresh([FromBody] RefreshRequest req, CancellationToken ct)
+    public async Task<IActionResult> Refresh([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? req, CancellationToken ct)
     {
+        var (source, refreshToken) = RefreshTokenCookies.Resolve(Request, req?.RefreshToken);
+        if (source == RefreshTokenCookies.Source.CsrfFailed) return CsrfFailed();
         try
         {
-            var r = await _auth.RefreshAsync(req.RefreshToken, UserAgent, ct);
+            var r = await _auth.RefreshAsync(refreshToken, UserAgent, ct);
             return Ok(await BuildAsync(r.UserId, r.RefreshToken, r.SessionId, ct));
         }
         catch (UnauthorizedAccessException)
         {
+            if (source == RefreshTokenCookies.Source.Cookie) RefreshTokenCookies.Clear(Response, _cookie);
             return Unauthorized401("invalid_refresh_token", "Phiên đăng nhập đã hết hạn / Session expired, please sign in again.");
         }
     }
 
     [HttpPost("logout")]
     [AllowAnonymous]
-    public async Task<IActionResult> Logout([FromBody] RefreshRequest req, CancellationToken ct)
+    public async Task<IActionResult> Logout([FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] RefreshRequest? req, CancellationToken ct)
     {
-        await _auth.LogoutAsync(req.RefreshToken, ct);
+        var (source, refreshToken) = RefreshTokenCookies.Resolve(Request, req?.RefreshToken);
+        if (source == RefreshTokenCookies.Source.CsrfFailed) return CsrfFailed();
+        await _auth.LogoutAsync(refreshToken, ct);
+        RefreshTokenCookies.Clear(Response, _cookie);
         return NoContent();
     }
 

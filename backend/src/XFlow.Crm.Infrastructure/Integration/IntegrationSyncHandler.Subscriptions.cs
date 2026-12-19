@@ -68,6 +68,9 @@ FROM prj.Projects p JOIN crm.Customers cu ON cu.Id = p.CustomerId WHERE p.Id = @
     t.ProductLine, t.Status AS CurrentStatus, t.Code, pr.Code AS ProductCode, t.StartDate, t.EndDate, t.TrialPlan, t.InstanceRef
 FROM crm.ProductTrials t LEFT JOIN crm.Leads l ON l.Id = t.LeadId LEFT JOIN crm.Customers cu ON cu.Id = t.CustomerId
 LEFT JOIN crm.Products pr ON pr.Id = t.ProductId WHERE t.Id = @id",
+        "account" => @"SELECT NULL AS LeadId, u.CustomerId, NULL AS DirectApplicationId, cu.Code AS CustomerCode,
+    CASE WHEN u.IsDeleted = 1 THEN 'DELETED' WHEN u.IsActive = 1 THEN 'ACTIVE' ELSE 'DISABLED' END AS CurrentStatus, CONCAT('PA-', u.Id) AS Code
+FROM sec.Users u JOIN crm.Customers cu ON cu.Id = u.CustomerId WHERE u.Id = @id AND u.UserType = 'CUSTOMER'",
         "license" => @"SELECT NULL AS LeadId, a.CustomerId, a.ApplicationId AS DirectApplicationId, cu.Code AS CustomerCode, pr.ProductLine,
     a.Status AS CurrentStatus, a.Code, pr.Code AS ProductCode, a.ExpiresAt AS EndDate, a.InstanceId AS InstanceRef, a.ActivatedDomain,
     a.KeyLast4, a.ActivatedAt
@@ -85,13 +88,16 @@ FROM sales.LicenseActivations a JOIN crm.Customers cu ON cu.Id = a.CustomerId JO
             OutboundEvents.TrialStatusChanged => TrialStatuses.SyncStatus(PayloadValue(evt.PayloadJson, "to") ?? ctx.CurrentStatus ?? "",
                 PayloadValue(evt.PayloadJson, "change") == "extended"),
             OutboundEvents.LicenseStatusChanged => LicenseStatuses.SyncStatus(PayloadValue(evt.PayloadJson, "to") ?? ctx.CurrentStatus ?? ""),
+            OutboundEvents.CustomerAccountProvisioned => "account_provisioned",
+            OutboundEvents.CustomerAccountStatusChanged => "account_" + (PayloadValue(evt.PayloadJson, "to") ?? ctx.CurrentStatus ?? "").ToLowerInvariant(),
             _ => null
         };
         if (status is null) return (null, null);
         var label = SyncStatusMapper.Labels.TryGetValue(status, out var l) ? l
             : ProjectSyncStatus.Labels.TryGetValue(status, out l) ? l
             : TrialStatuses.SyncLabels.TryGetValue(status, out l) ? l
-            : LicenseStatuses.SyncLabels.TryGetValue(status, out l) ? l : null;
+            : LicenseStatuses.SyncLabels.TryGetValue(status, out l) ? l
+            : AccountSyncStatus.Labels.TryGetValue(status, out l) ? l : null;
         return label is null ? (null, null) : (status, label);
     }
 
@@ -99,6 +105,7 @@ FROM sales.LicenseActivations a JOIN crm.Customers cu ON cu.Id = a.CustomerId JO
     {
         "contract" or "payment" => new { contractCode = c.Code },
         "project" => new { projectCode = c.Code },
+        "account" => new { accountRef = c.Code, accountStatus = c.CurrentStatus },
         "trial" => new
         {
             trialCode = c.Code, productCode = c.ProductCode, plan = c.TrialPlan, instanceRef = c.InstanceRef,
@@ -114,7 +121,7 @@ FROM sales.LicenseActivations a JOIN crm.Customers cu ON cu.Id = a.CustomerId JO
 
     private async Task SubscriptionsAsync(SqlConnection conn, DomainEventEnvelope evt, CancellationToken ct)
     {
-        var prefix = evt.EventType.Split('.')[0];
+        var prefix = OutboundEvents.IsAccountEvent(evt.EventType) ? "account" : evt.EventType.Split('.')[0];
         var sql = ContextSql(prefix);
         if (sql.Length == 0) return;
         var ctx = await conn.QuerySingleOrDefaultAsync<EntityContext>(new CommandDefinition(sql, new { id = evt.EntityId }, cancellationToken: ct));

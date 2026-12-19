@@ -17,9 +17,11 @@ public sealed record TemplateItemDto(long Id, int SortOrder, string PhaseCode, s
     bool RequiresCustomerApproval, string? ApprovalType, bool IsCustomerVisible);
 
 public sealed record TemplateDetail(long Id, string Code, string Name, string ProductLine, bool IsActive, DateTime CreatedAt, DateTime? UpdatedAt,
-    IReadOnlyList<TemplateItemDto> Items);
+    IReadOnlyList<TemplateItemDto> Items, byte[]? RowVersion = null);
 
-public sealed record TemplateUpdateInput(string Name, string ProductLine, bool IsActive, IReadOnlyList<ProjectService.TemplateItemInput> Items);
+/// <summary>Full update of a checklist template; RowVersion (from GET) is required (409 when the template changed meanwhile).</summary>
+public sealed record TemplateUpdateInput(string Name, string ProductLine, bool IsActive, IReadOnlyList<ProjectService.TemplateItemInput> Items,
+    string? RowVersion = null);
 
 /// <summary>Project task checklist (prj.ProjectTasks.ChecklistJson): <c>[{"text": "...", "done": false}]</c>.</summary>
 public static class TaskChecklist
@@ -272,12 +274,12 @@ VALUES (@id, @ord, @PhaseCode, @title, @skill, @DurationDays, @IsMilestone, @Req
     {
         if (IsCustomer || !_user.Has(ProjectPermissions.View)) throw new ForbiddenException();
         await using var c = await _db.OpenAsync(ct);
-        var t = await c.QuerySingleOrDefaultAsync<(long Id, string Code, string Name, string ProductLine, bool IsActive, DateTime CreatedAt, DateTime? UpdatedAt)>(
-            "SELECT Id, Code, Name, ProductLine, IsActive, CreatedAt, UpdatedAt FROM prj.ChecklistTemplates WHERE Id=@id", new { id });
+        var t = await c.QuerySingleOrDefaultAsync<(long Id, string Code, string Name, string ProductLine, bool IsActive, DateTime CreatedAt, DateTime? UpdatedAt, byte[] RowVersion)>(
+            "SELECT Id, Code, Name, ProductLine, IsActive, CreatedAt, UpdatedAt, RowVersion FROM prj.ChecklistTemplates WHERE Id=@id", new { id });
         if (t.Id == 0) throw new NotFoundException("Checklist template", id);
         var items = (await c.QueryAsync<TemplateItemDto>(@"SELECT Id, SortOrder, PhaseCode, Title, SkillCode, DurationDays, IsMilestone, RequiresCustomerApproval, ApprovalType, IsCustomerVisible
 FROM prj.ChecklistTemplateItems WHERE TemplateId=@id ORDER BY SortOrder", new { id })).ToList();
-        return new TemplateDetail(t.Id, t.Code, t.Name, t.ProductLine, t.IsActive, t.CreatedAt, t.UpdatedAt, items);
+        return new TemplateDetail(t.Id, t.Code, t.Name, t.ProductLine, t.IsActive, t.CreatedAt, t.UpdatedAt, items, t.RowVersion);
     }
 
     /// <summary>Creates a checklist template. The code is permanent and unique (422 checklist_template_code_exists).</summary>
@@ -307,6 +309,7 @@ VALUES (@code, @name, @ProductLine, @IsActive, @uid)", new { code, name = t.Name
         ValidateTemplate(t.Name, t.ProductLine, t.Items);
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        await Data.Concurrency.CheckAsync(c, tx, "prj.ChecklistTemplates", id, t.RowVersion, "checklist template", ct);
         var old = await c.QuerySingleOrDefaultAsync<(long Id, string Name, string ProductLine, bool IsActive, int Items)>(@"
 SELECT Id, Name, ProductLine, IsActive, (SELECT COUNT(*) FROM prj.ChecklistTemplateItems i WHERE i.TemplateId=t.Id) FROM prj.ChecklistTemplates t WITH (UPDLOCK) WHERE Id=@id", new { id }, tx);
         if (old.Id == 0) throw new NotFoundException("Checklist template", id);
