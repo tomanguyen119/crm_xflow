@@ -99,7 +99,7 @@ public static class AutomationCatalog
         ["contract.deployment_condition_lost"] = "Hợp đồng mất điều kiện triển khai (sau hoàn tiền)",
         ["contract.deployment_condition_restored"] = "Hợp đồng đủ lại điều kiện triển khai",
         ["quotation.viewed"] = "Khách mở xem báo giá (lần đầu)", ["contract.appendix_approved"] = "Phụ lục hợp đồng được duyệt",
-        ["contract.esign_failed"] = "Ký điện tử hợp đồng không thành công", ["contract.payment_proof_submitted"] = "Khách gửi chứng từ thanh toán",
+        ["contract.esign_failed"] = "Ký điện tử hợp đồng không thành công", ["contract.payment_proof_submitted"] = "Khách gửi chứng từ thanh toán", ["contract.accepted"] = "Hợp đồng được nghiệm thu (biên bản nghiệm thu)",
         ["project.created"] = "Dự án triển khai mới", ["project.status_changed"] = "Dự án đổi giai đoạn",
         ["project.approval_requested"] = "Gửi khách phê duyệt", ["project.approval_responded"] = "Khách phản hồi phê duyệt",
         ["project.accepted"] = "Khách nghiệm thu dự án", ["project.customer_commented"] = "Khách bình luận dự án",

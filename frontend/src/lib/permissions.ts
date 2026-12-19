@@ -10,7 +10,7 @@ export const P = {
   QuotationsView: 'quotations.view', QuotationsCreate: 'quotations.create', QuotationsUpdate: 'quotations.update',
   QuotationsApprove: 'quotations.approve', QuotationsSend: 'quotations.send',
   ContractsView: 'contracts.view', ContractsCreate: 'contracts.create', ContractsUpdate: 'contracts.update',
-  ContractsApprove: 'contracts.approve', ContractsSign: 'contracts.sign',
+  ContractsApprove: 'contracts.approve', ContractsSign: 'contracts.sign', ContractsAcceptance: 'contracts.acceptance',
   RenewalsView: 'renewals.view', RenewalsManage: 'renewals.manage', RenewalsTermsManage: 'renewals.terms.manage',
   PaymentsView: 'payments.view', PaymentsRecord: 'payments.record', PaymentsConfirm: 'payments.confirm', ReceivablesView: 'receivables.view',
   IntegrationManage: 'integration.manage', TrialsManage: 'trials.manage', LicensesManage: 'licenses.manage',
@@ -26,6 +26,7 @@ export const P = {
   CampaignsView: 'campaigns.view', CampaignsManage: 'campaigns.manage', CampaignsApprove: 'campaigns.approve', SegmentsManage: 'segments.manage',
   AiUse: 'ai.use', AiActionsConfirm: 'ai.actions.confirm', AiSettingsManage: 'ai.settings.manage', AiAgentsManagement: 'ai.agents.management',
   UsersView: 'users.view', UsersManage: 'users.manage', RolesManage: 'roles.manage', AuditView: 'audit.view', SettingsManage: 'settings.manage',
+  SkillsView: 'skills.view', SkillsManage: 'skills.manage',
 } as const;
 
 /** Lead intake enrichment, merge, assignment rules and nurture sequences (backend LeadNurturePermissions). */

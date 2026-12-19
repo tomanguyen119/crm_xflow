@@ -11,9 +11,13 @@ export interface ProjectDocument {
   versionNo: number; previousFileId?: number | null; docType?: ProjectDocumentType | null; phaseId?: number | null; phaseCode?: string | null;
   phaseName?: string | null; phaseSortOrder?: number | null; title?: string | null; visibility: 'INTERNAL' | 'CUSTOMER'; uploadedByCustomer: boolean;
   sharedAt?: string | null; sharedByName?: string | null; createdAt: string; createdByName?: string | null;
+  folderId?: number | null; folderName?: string | null; accessRoles?: string[]; accessUserIds?: number[]; isRestricted?: boolean;
   /** Concurrency token (base64) sent back on classify/share. */
   rowVersion?: string | null;
 }
+
+/** A user-defined folder of project documents (tree, at most 3 levels). */
+export interface ProjectFolder { id: number; projectId: number; parentId?: number | null; name: string; depth: number; sortOrder: number; documentCount: number; childCount: number }
 
 /** A document shared with the customer (portal). */
 export interface PortalDocument {

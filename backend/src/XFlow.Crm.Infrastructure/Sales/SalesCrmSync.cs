@@ -62,11 +62,15 @@ INSERT INTO crm.OpportunityStageHistory (OpportunityId, FromStage, ToStage, Note
     public sealed record PartyInfo(long CustomerId, string CustomerCode, string CustomerName, string? CustomerEmail, string? CustomerPhone,
         string? CustomerAddress, string? CustomerTaxCode, long? CustomerOwnerUserId);
 
+    /// <summary>Customer party of sales documents; the address is the default BILLING address when one exists, else the head office (crm.Customers.Address).</summary>
     public static async Task<PartyInfo> LoadCustomerAsync(IDbConnection conn, IDbTransaction? tx, long customerId, CancellationToken ct) =>
-        await conn.QuerySingleOrDefaultAsync<PartyInfo>(new CommandDefinition(@"
+        await conn.QuerySingleOrDefaultAsync<PartyInfo>(new CommandDefinition($@"
 SELECT c.Id AS CustomerId, c.Code AS CustomerCode, c.Name AS CustomerName,
        COALESCE(c.Email, (SELECT TOP 1 ct.Email FROM crm.Contacts ct WHERE ct.CustomerId=c.Id AND ct.IsDeleted=0 AND ct.Email IS NOT NULL ORDER BY ct.IsPrimary DESC, ct.Id)) AS CustomerEmail,
-       c.Phone AS CustomerPhone, c.Address AS CustomerAddress, c.TaxCode AS CustomerTaxCode, c.OwnerUserId AS CustomerOwnerUserId
+       c.Phone AS CustomerPhone,
+       COALESCE((SELECT TOP 1 {Crm.CustomerAddressService.FormatSql("a")} FROM crm.CustomerAddresses a
+                 WHERE a.CustomerId=c.Id AND a.IsDeleted=0 AND a.IsDefault=1 AND a.AddressType='BILLING'), c.Address) AS CustomerAddress,
+       c.TaxCode AS CustomerTaxCode, c.OwnerUserId AS CustomerOwnerUserId
 FROM crm.Customers c WHERE c.Id=@customerId AND c.IsDeleted=0", new { customerId }, tx, cancellationToken: ct))
         ?? throw new NotFoundException("Customer", customerId);
 }

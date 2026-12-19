@@ -76,6 +76,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/system/departments', perm: P.UsersView, element: page(() => import('@/pages/system/DepartmentsPage')) },
   { path: '/system/holidays', perm: P.SettingsManage, element: page(() => import('@/pages/system/HolidaysPage')) },
   { path: '/system/skills', perm: P.UsersView, element: page(() => import('@/pages/system/SkillsPage')) },
+  { path: '/system/skill-matrix', perm: P.SkillsView, element: page(() => import('@/pages/system/SkillMatrixPage')) },
   { path: '/system/audit-logs', perm: P.AuditView, element: page(() => import('@/pages/system/AuditLogsPage')) },
   { path: '/profile', element: page(() => import('@/pages/system/ProfilePage')) },
   // Workspace: calendar, notification center, admin settings

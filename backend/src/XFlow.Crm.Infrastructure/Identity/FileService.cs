@@ -30,10 +30,13 @@ namespace XFlow.Crm.Infrastructure.Identity;
 /// <param name="CustomerVisibleSql">Optional SQL predicate (alias e). When set, a file's IsCustomerVisible is derived from the record at upload
 /// (e.g. a public comment's attachments are shared with the customer, an internal comment's never are) instead of the request flag.</param>
 /// <param name="RejectInfected">Refuse (422 file_infected) and discard an upload the virus scanner reports as infected instead of storing it flagged.</param>
+/// <param name="FileAccess">Optional per-file rule on top of the record rule: a SQL predicate on alias <c>f</c> (core.Files) and its parameters,
+/// e.g. a project document restricted to some project roles. Files failing it are hidden from lists and answered 404 on download.</param>
 public sealed record FileEntityDefinition(string EntityType, string Table, string ReadPermission, string WritePermission,
     string? OwnerSql, string? CustomerSql, bool CustomerCanUpload = false,
     Func<ICurrentUser, (string Sql, DynamicParameters Params)>? StaffAccess = null,
-    string? AuthorSql = null, string? CustomerVisibleSql = null, bool RejectInfected = false);
+    string? AuthorSql = null, string? CustomerVisibleSql = null, bool RejectInfected = false,
+    Func<ICurrentUser, (string Sql, DynamicParameters Params)>? FileAccess = null);
 
 public sealed partial class FileService
 {
@@ -128,13 +131,15 @@ FROM core.Files f LEFT JOIN sec.Users u ON u.Id = f.CreatedBy";
         var def = Definition(entityType);
         await using var conn = await _db.OpenAsync(ct);
         await AuthorizeAsync(conn, def, entityId, write: false, ct);
+        var (accessSql, prm) = def.FileAccess is null ? ("1=1", new DynamicParameters()) : def.FileAccess(_user);
+        prm.AddDynamicParams(new { et = def.EntityType, entityId, customerOnly = IsCustomerUser, all = includeAllVersions });
         var sql = $@"{SelectFile}
 WHERE f.EntityType=@et AND f.EntityId=@entityId AND f.IsDeleted=0
   AND (@customerOnly = 0 OR f.IsCustomerVisible = 1)
   AND (@all = 1 OR NOT EXISTS (SELECT 1 FROM core.Files n WHERE n.PreviousFileId=f.Id AND n.IsDeleted=0))
+  AND {accessSql}
 ORDER BY f.CreatedAt DESC, f.Id DESC";
-        return (await conn.QueryAsync<FileDto>(new CommandDefinition(sql,
-            new { et = def.EntityType, entityId, customerOnly = IsCustomerUser, all = includeAllVersions }, cancellationToken: ct))).ToList();
+        return (await conn.QueryAsync<FileDto>(new CommandDefinition(sql, prm, cancellationToken: ct))).ToList();
     }
 
     private async Task<(FileDto File, string StorageKey)> LoadAsync(IDbConnection conn, long id, bool write, CancellationToken ct)
@@ -144,6 +149,16 @@ ORDER BY f.CreatedAt DESC, f.Id DESC";
         var def = Definition(row.EntityType);
         await AuthorizeAsync(conn, def, row.EntityId, write, ct);
         if (IsCustomerUser && !row.IsCustomerVisible) throw new NotFoundException("File", id);
+        if (def.FileAccess is not null)
+        {
+            var (accessSql, prm) = def.FileAccess(_user);
+            prm.Add("__fileId", id);
+            if (await conn.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT COUNT(*) FROM core.Files f WHERE f.Id=@__fileId AND {accessSql}", prm, cancellationToken: ct)) == 0)
+            {
+                _log.LogInformation("File {FileId} hidden from user {UserId} by its access list", id, _user.UserId);
+                throw new NotFoundException("File", id);
+            }
+        }
         var key = await conn.ExecuteScalarAsync<string>(new CommandDefinition("SELECT StorageKey FROM core.Files WHERE Id=@id", new { id }, cancellationToken: ct));
         return (row, key!);
     }

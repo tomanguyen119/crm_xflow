@@ -233,6 +233,7 @@ public class ProjectTasksTests : IClassFixture<CrmApiFactory>
         var generalist = await _f.CreateUserAsync($"gen-{Guid.NewGuid():N}@t.local", roles: new[] { "CONSULTANT" }, fullName: "Tư vấn chung");
         await using (var c = await _f.OpenAsync())
         {
+            await c.ExecuteAsync("INSERT INTO sec.SkillCatalog (Code, Name, SkillGroup) VALUES (@skill, @skill, 'OTHER')", new { skill });
             await c.ExecuteAsync("INSERT INTO sec.EmployeeSkills (UserId, SkillCode, Level, YearsOfExperience) VALUES (@lineExpert, @skill, 3, 2), (@generalist, @skill, 3, 2), (@lineExpert, 'LANDCORE', 4, 3)",
                 new { lineExpert, generalist, skill });
         }

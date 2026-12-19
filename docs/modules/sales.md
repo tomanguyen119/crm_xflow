@@ -225,3 +225,28 @@ table `sales.PaymentRefunds`, view `sales.vReceivables` + `RefundedAmount`.
 
 ## Migration 0300
 `sales.Contracts` + `MaintenanceMonths`, `SubmittedAt`, `SubmittedBy`, `DeploymentReadyAt`; `sales.Quotations.SourceContractId`; table `sales.BankTransactions`.
+
+## Contract acceptance (migration `1143_Contract_Acceptance.sql`, `Infrastructure/Sales/ContractAcceptanceService.cs`)
+- `sales.Contracts` gains `AcceptedAt`, `AcceptedDate` (Vietnam calendar day), `AcceptanceSource` (`PORTAL` | `MANUAL`), `AcceptedByName`, `AcceptedByUserId`,
+  `AcceptedByContactId`, `AcceptanceApprovalId`, `AcceptanceProjectId`, `AcceptanceFileId`, `AcceptanceFileVersionNo`, `AcceptanceNote`, `AcceptanceRecordedBy`.
+  Existing approved `ACCEPTANCE` approvals of deployment projects are back-filled.
+- **Portal**: when the customer approves the project's `ACCEPTANCE` request, the acceptance is written onto the contract in the same transaction (see delivery.md §9.4).
+- **Manual** (minutes signed outside the system): `POST /api/v1/contracts/{id}/acceptance` `{ acceptedDate, acceptedByName?, contactId?, fileId, note? }`,
+  permission `contracts.acceptance` (ADMIN, SALES_MANAGER, PROJECT_MANAGER) + contract data scope. Rules: contract `SIGNED|IN_PROGRESS|COMPLETED`
+  (422 `contract_not_acceptable`), not accepted yet (422 `contract_already_accepted`), date required, not in the future and not before signing; signer name or a
+  contact of the contract's customer; the minutes file is required and must be a file of the contract or of its deployment project (not infected → 422 `file_infected`).
+- `GET /api/v1/contracts/{id}/acceptance` (`contracts.view`; owner scope or access to the deployment project) → acceptance + `canRecord` + `deploymentProjectId`.
+- Both paths: audit `CONTRACT_ACCEPTED`, event `contract.accepted` (`SalesEvents.ContractAccepted`, in `EventTypes.Triggerable`, payload = contract payload +
+  `source`, `approvalId`, `projectId`, `fileId`, `acceptedDate`), notification `CONTRACT_ACCEPTED` to the contract owner.
+- UI: card "Nghiệm thu hợp đồng" on the contract page (`components/deliveryX/ContractAcceptanceCard.tsx`): status, signer, file + version, link to the approval;
+  "Ghi nhận nghiệm thu" dialog uploads the minutes to the contract (or to the project when the user cannot update the contract).
+
+## Customer addresses (migration `1144_Customer_Addresses.sql`, `Infrastructure/Crm/CustomerAddressService.cs`)
+- `crm.CustomerAddresses`: `AddressType` `HEADQUARTERS|BILLING|SHIPPING|BRANCH|OTHER`, label, line 1/2, ward, district, province, country, postal code,
+  recipient, phone, `IsDefault` (unique filtered index: one default per customer and type), soft delete. Existing `crm.Customers.Address` → default HEADQUARTERS row;
+  new customers get one from their address.
+- API `GET|POST /api/v1/customers/{customerId}/addresses`, `PUT|DELETE .../{id}` (`customers.view` / `customers.update` + customer data scope; max 50 → 422
+  `too_many_addresses`). The first address of a type becomes default; setting a default clears the previous one; the default head office is mirrored into
+  `crm.Customers.Address/Province`. Audited (`customer.address_created|updated|deleted`, entity CUSTOMER).
+- Quotation and contract PDFs print the **default BILLING address** (fallback: `crm.Customers.Address`) via `SalesCrmSync.LoadCustomerAsync`.
+- UI: tab "Địa chỉ" on the customer page (`components/deliveryX/CustomerAddressesPanel.tsx`).

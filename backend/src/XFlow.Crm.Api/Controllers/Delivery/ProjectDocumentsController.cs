@@ -24,10 +24,10 @@ public sealed class ProjectDocumentsController : ControllerBase
 
     [HttpGet, HasPermission(ProjectPermissions.View)]
     public Task<IReadOnlyList<ProjectDocumentDto>> List(long projectId, [FromQuery] long? phaseId, [FromQuery] string? docType,
-        [FromQuery] bool unclassified = false, CancellationToken ct = default) =>
-        _docs.ListAsync(projectId, new ProjectDocumentQuery(phaseId, docType, unclassified), ct);
+        [FromQuery] bool unclassified = false, [FromQuery] long? folderId = null, CancellationToken ct = default) =>
+        _docs.ListAsync(projectId, new ProjectDocumentQuery(phaseId, docType, unclassified, folderId), ct);
 
-    /// <summary>multipart/form-data: file, docType, phaseId?, title?, previousFileId? (new version of an existing document).</summary>
+    /// <summary>multipart/form-data: file, docType, phaseId?, folderId?, title?, previousFileId? (new version of an existing document).</summary>
     [HttpPost, HasPermission(ProjectPermissions.View)]
     [RequestFormLimits(MultipartBodyLengthLimit = long.MaxValue)]
     [DisableRequestSizeLimit]
@@ -41,7 +41,8 @@ public sealed class ProjectDocumentsController : ControllerBase
         var form = await Request.ReadFormAsync(new FormOptions { MultipartBodyLengthLimit = limit }, ct);
         var file = form.Files.GetFile("file") ?? throw ValidationException.For("file", "Thiếu tệp / The 'file' field is required.");
         var dto = await _docs.UploadAsync(projectId, new ProjectDocumentUpload(file.FileName, file.ContentType, file.Length, file.OpenReadStream,
-            form["docType"].ToString(), OptionalId(form["phaseId"], "phaseId"), form["title"].ToString(), OptionalId(form["previousFileId"], "previousFileId")), ct);
+            form["docType"].ToString(), OptionalId(form["phaseId"], "phaseId"), form["title"].ToString(), OptionalId(form["previousFileId"], "previousFileId"),
+            OptionalId(form["folderId"], "folderId")), ct);
         return StatusCode(StatusCodes.Status201Created, dto);
     }
 
@@ -61,6 +62,35 @@ public sealed class ProjectDocumentsController : ControllerBase
 
     [HttpGet("{fileId:long}/versions"), HasPermission(ProjectPermissions.View)]
     public Task<IReadOnlyList<ProjectDocumentDto>> Versions(long projectId, long fileId, CancellationToken ct) => _docs.VersionsAsync(projectId, fileId, ct);
+
+    /// <summary>Restricts the document (every version) to project roles / members; empty lists lift the restriction. PM or projects.manage.</summary>
+    [HttpPut("{fileId:long}/access"), HasPermission(ProjectPermissions.View)]
+    public Task<ProjectDocumentDto> SetAccess(long projectId, long fileId, [FromBody] DocumentAccessRequest body, CancellationToken ct) =>
+        _docs.SetAccessAsync(projectId, fileId, body, ct);
+}
+
+/// <summary>Custom document folders of a project (tree, max depth 3). Listing: project access; changes: PM or projects.manage.</summary>
+[ApiController]
+[Route("api/v1/projects/{projectId:long}/document-folders")]
+public sealed class ProjectDocumentFoldersController : ControllerBase
+{
+    private readonly ProjectDocumentService _docs;
+    public ProjectDocumentFoldersController(ProjectDocumentService docs) => _docs = docs;
+
+    [HttpGet, HasPermission(ProjectPermissions.View)]
+    public Task<IReadOnlyList<ProjectFolderDto>> List(long projectId, CancellationToken ct) => _docs.ListFoldersAsync(projectId, ct);
+
+    [HttpPost, HasPermission(ProjectPermissions.View)]
+    public async Task<ActionResult<ProjectFolderDto>> Create(long projectId, [FromBody] FolderRequest body, CancellationToken ct) =>
+        StatusCode(StatusCodes.Status201Created, await _docs.CreateFolderAsync(projectId, body, ct));
+
+    [HttpPut("{folderId:long}"), HasPermission(ProjectPermissions.View)]
+    public async Task<IActionResult> Update(long projectId, long folderId, [FromBody] FolderRequest body, CancellationToken ct)
+    { await _docs.UpdateFolderAsync(projectId, folderId, body, ct); return NoContent(); }
+
+    [HttpDelete("{folderId:long}"), HasPermission(ProjectPermissions.View)]
+    public async Task<IActionResult> Delete(long projectId, long folderId, CancellationToken ct)
+    { await _docs.DeleteFolderAsync(projectId, folderId, ct); return NoContent(); }
 }
 
 /// <summary>Customer portal: documents the project team shared with the customer (CLEAN files of the customer's own project only).</summary>

@@ -10,7 +10,7 @@ export interface Project extends ProjectListItem {
   warrantyEndDate?: string | null; maintenanceEndDate?: string | null; rowVersion?: string;
 }
 export interface ProjectPhase { id: number; code: string; name: string; sortOrder: number; taskCount: number; doneCount: number; startDate?: string | null; dueDate?: string | null }
-export interface ProjectMember { userId: number; fullName: string; email?: string; title?: string | null; projectRole: string; allocationPercent: number }
+export interface ProjectMember { userId: number; fullName: string; email?: string; title?: string | null; projectRole: string; /** staff only (not returned to the customer portal) */ allocationPercent?: number }
 export interface ProjectTask {
   id: number; projectId: number; phaseId?: number | null; phaseCode?: string | null; parentTaskId?: number | null; wbsCode?: string | null; sortOrder: number;
   title: string; description?: string | null; skillCode?: string | null; assigneeUserId?: number | null; assigneeName?: string | null;
@@ -22,6 +22,7 @@ export interface ProjectTask {
 export interface ProjectApproval {
   id: number; taskId?: number | null; approvalType: string; title: string; content?: string | null; fileId?: number | null; fileVersionNo?: number | null;
   status: string; requestedAt: string; requestedByName?: string; respondedAt?: string | null; respondedByName?: string | null; responseNote?: string | null;
+  fileName?: string | null; previousApprovalId?: number | null; reminderCount?: number; lastRemindedAt?: string | null;
 }
 export interface ProjectDetail { project: Project; phases: ProjectPhase[]; members: ProjectMember[]; tasks: ProjectTask[]; approvals: ProjectApproval[] }
 

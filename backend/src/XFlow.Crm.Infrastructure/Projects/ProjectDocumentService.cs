@@ -36,6 +36,20 @@ public sealed class ProjectDocumentDto
     public string? SharedByName { get; init; }
     public DateTime CreatedAt { get; init; }
     public string? CreatedByName { get; init; }
+    /// <summary>Custom folder of the document (prj.ProjectDocumentFolders), in addition to the phase.</summary>
+    public long? FolderId { get; init; }
+    public string? FolderName { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? AccessRolesCsv { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore] public string? AccessUserIdsCsv { get; init; }
+    /// <summary>Staff restriction: project roles allowed to see the document (empty = every project member when nothing is restricted).</summary>
+    public IReadOnlyList<string> AccessRoles => Split(AccessRolesCsv);
+    /// <summary>Staff restriction: members allowed to see the document.</summary>
+    public IReadOnlyList<long> AccessUserIds => Split(AccessUserIdsCsv).Select(long.Parse).ToList();
+    /// <summary>True when the document is restricted to <see cref="AccessRoles"/> / <see cref="AccessUserIds"/> (plus the PM and project administrators).</summary>
+    public bool IsRestricted => AccessRolesCsv is not null || AccessUserIdsCsv is not null;
+
+    private static IReadOnlyList<string> Split(string? csv) =>
+        string.IsNullOrEmpty(csv) ? Array.Empty<string>() : csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     /// <summary>Concurrency token of the classification row (null while unclassified); required by classify / share.</summary>
     public byte[]? RowVersion { get; init; }
 }
@@ -57,14 +71,17 @@ public sealed class PortalDocumentDto
     public DateTime CreatedAt { get; init; }
 }
 
-public sealed record ProjectDocumentQuery(long? PhaseId = null, string? DocType = null, bool UnclassifiedOnly = false);
+public sealed record ProjectDocumentQuery(long? PhaseId = null, string? DocType = null, bool UnclassifiedOnly = false, long? FolderId = null);
 
-public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title, string? RowVersion = null);
+public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title, string? RowVersion = null, long? FolderId = null);
+
+/// <summary>Staff restriction of a document: empty lists remove the restriction (every project member may see it).</summary>
+public sealed record DocumentAccessRequest(IReadOnlyList<string>? Roles, IReadOnlyList<long>? UserIds);
 
 public sealed record ShareDocumentRequest(bool Shared, string? RowVersion = null);
 
 public sealed record ProjectDocumentUpload(string FileName, string? ContentType, long Length, Func<Stream> OpenStream, string? DocType, long? PhaseId,
-    string? Title, long? PreviousFileId);
+    string? Title, long? PreviousFileId, long? FolderId = null);
 
 /// <summary>
 /// Project document management on top of the generic project files (core.Files, EntityType PROJECT): fixed document types,
@@ -73,7 +90,7 @@ public sealed record ProjectDocumentUpload(string FileName, string? ContentType,
 /// projects.manage or being the project manager. Only CLEAN (virus-scanned) files can be shared. Portal users only ever see
 /// shared, CLEAN, classified documents of their own company's project; anything else is answered as not found.
 /// </summary>
-public sealed class ProjectDocumentService
+public sealed partial class ProjectDocumentService
 {
     private readonly IDbConnectionFactory _db;
     private readonly ICurrentUser _user;
@@ -93,9 +110,13 @@ SELECT f.Id AS FileId, f.EntityId AS ProjectId, COALESCE(d.RootFileId, f.Id) AS 
        f.VersionNo, f.PreviousFileId, d.DocType, d.PhaseId, ph.Code AS PhaseCode, ph.Name AS PhaseName, ph.SortOrder AS PhaseSortOrder, d.Title,
        CASE WHEN f.IsCustomerVisible = 1 THEN 'CUSTOMER' ELSE 'INTERNAL' END AS Visibility,
        CAST(CASE WHEN cu.UserType = 'CUSTOMER' THEN 1 ELSE 0 END AS BIT) AS UploadedByCustomer,
-       d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName, d.RowVersion
+       d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName, d.FolderId, fo.Name AS FolderName,
+       (SELECT STRING_AGG(a.ProjectRole, ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.ProjectRole IS NOT NULL) AS AccessRolesCsv,
+       (SELECT STRING_AGG(CAST(a.UserId AS VARCHAR(20)), ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.UserId IS NOT NULL) AS AccessUserIdsCsv,
+       d.RowVersion
 FROM core.Files f
 LEFT JOIN prj.ProjectDocuments d ON d.FileId = f.Id
+LEFT JOIN prj.ProjectDocumentFolders fo ON fo.Id = d.FolderId
 LEFT JOIN prj.ProjectPhases ph ON ph.Id = d.PhaseId
 LEFT JOIN sec.Users cu ON cu.Id = f.CreatedBy
 LEFT JOIN sec.Users su ON su.Id = d.SharedBy";
@@ -132,6 +153,40 @@ LEFT JOIN sec.Users su ON su.Id = d.SharedBy";
     {
         if (IsCustomer || !(_user.Has(ProjectPermissions.Manage) || (p.ProjectManagerId is not null && p.ProjectManagerId == _user.UserId)))
             throw new ForbiddenException("Chỉ PM hoặc người quản lý dự án được thực hiện / Only the project manager or a project administrator can do this.");
+    }
+
+    /// <summary>
+    /// Per-document staff restriction (prj.ProjectDocumentAccess, keyed by the version-chain root) as a SQL predicate on a core.Files alias
+    /// of a PROJECT file. Unrestricted documents pass; restricted ones only for project administrators (projects.manage), the project
+    /// manager, the listed members and members holding a listed project role. Customers are governed by the CUSTOMER visibility instead.
+    /// Used by the documents API and by the generic file API (list / download of PROJECT files).
+    /// </summary>
+    public static (string Sql, DynamicParameters Params) DocumentAccessFilter(ICurrentUser u, string fileAlias)
+    {
+        var p = new DynamicParameters();
+        if (u.CustomerId is not null || u.DataScope == DataScope.Customer || u.Has(ProjectPermissions.Manage)) return ("1=1", p);
+        p.Add("__docUser", u.UserId ?? -1);
+        return ($@"(NOT EXISTS (SELECT 1 FROM prj.ProjectDocuments d0 JOIN prj.ProjectDocumentAccess a0 ON a0.RootFileId = d0.RootFileId WHERE d0.FileId = {fileAlias}.Id)
+  OR EXISTS (SELECT 1 FROM prj.Projects p0 WHERE p0.Id = {fileAlias}.EntityId AND p0.ProjectManagerId = @__docUser)
+  OR EXISTS (SELECT 1 FROM prj.ProjectDocuments d1 JOIN prj.ProjectDocumentAccess a1 ON a1.RootFileId = d1.RootFileId
+             WHERE d1.FileId = {fileAlias}.Id AND (a1.UserId = @__docUser
+               OR a1.ProjectRole IN (SELECT m.ProjectRole FROM prj.ProjectMembers m WHERE m.ProjectId = {fileAlias}.EntityId AND m.UserId = @__docUser))))", p);
+    }
+
+    private async Task EnsureDocumentVisibleAsync(SqlConnection c, long fileId, CancellationToken ct)
+    {
+        var (sql, prm) = DocumentAccessFilter(_user, "f");
+        prm.Add("fileId", fileId);
+        if (await c.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT COUNT(*) FROM core.Files f WHERE f.Id=@fileId AND {sql}", prm, cancellationToken: ct)) == 0)
+            throw new NotFoundException("Document", fileId);
+    }
+
+    private static async Task ValidateFolderAsync(SqlConnection c, long projectId, long? folderId, CancellationToken ct)
+    {
+        if (folderId is null) return;
+        if (await c.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM prj.ProjectDocumentFolders WHERE Id=@folderId AND ProjectId=@projectId",
+                new { folderId, projectId }, cancellationToken: ct)) == 0)
+            throw ValidationException.For("folderId", "Thư mục không thuộc dự án / The folder does not belong to this project.");
     }
 
     private static string? NormalizeType(string? docType) => string.IsNullOrWhiteSpace(docType) ? null : docType.Trim().ToUpperInvariant();
@@ -187,15 +242,18 @@ SELECT d.Id FROM down d JOIN core.Files f ON f.Id = d.Id WHERE f.EntityType='PRO
         if (docType is not null) ValidateType(docType);
         await using var c = await _db.OpenAsync(ct);
         await LoadProjectAsync(c, projectId, ct);
+        var (accessSql, prm) = DocumentAccessFilter(_user, "f");
+        prm.AddDynamicParams(new { projectId, q.PhaseId, docType, unclassified = q.UnclassifiedOnly ? 1 : 0, q.FolderId });
         var sql = $@"{StaffSelect}
 WHERE f.EntityType='PROJECT' AND f.EntityId=@projectId AND f.IsDeleted=0
   AND NOT EXISTS (SELECT 1 FROM core.Files n WHERE n.PreviousFileId = f.Id AND n.IsDeleted = 0)
   AND (@phaseId IS NULL OR d.PhaseId = @phaseId)
   AND (@docType IS NULL OR d.DocType = @docType)
   AND (@unclassified = 0 OR d.FileId IS NULL)
+  AND (@FolderId IS NULL OR d.FolderId = @FolderId)
+  AND {accessSql}
 ORDER BY CASE WHEN ph.SortOrder IS NULL THEN 1 ELSE 0 END, ph.SortOrder, d.DocType, f.CreatedAt DESC, f.Id DESC";
-        return (await c.QueryAsync<ProjectDocumentDto>(new CommandDefinition(sql,
-            new { projectId, q.PhaseId, docType, unclassified = q.UnclassifiedOnly ? 1 : 0 }, cancellationToken: ct))).ToList();
+        return (await c.QueryAsync<ProjectDocumentDto>(new CommandDefinition(sql, prm, cancellationToken: ct))).ToList();
     }
 
     /// <summary>All versions of the document <paramref name="fileId"/> belongs to, newest first (staff).</summary>
@@ -205,6 +263,7 @@ ORDER BY CASE WHEN ph.SortOrder IS NULL THEN 1 ELSE 0 END, ph.SortOrder, d.DocTy
         await using var c = await _db.OpenAsync(ct);
         await LoadProjectAsync(c, projectId, ct);
         await LoadFileAsync(c, projectId, fileId, null, ct);
+        await EnsureDocumentVisibleAsync(c, fileId, ct);
         var (_, ids) = await ChainAsync(c, projectId, fileId, null, ct);
         return (await c.QueryAsync<ProjectDocumentDto>(new CommandDefinition(
             $"{StaffSelect} WHERE f.Id IN @ids AND f.IsDeleted=0 ORDER BY f.VersionNo DESC, f.Id DESC", new { ids }, cancellationToken: ct))).ToList();
@@ -250,6 +309,7 @@ ORDER BY CASE WHEN PhaseSortOrder IS NULL THEN 1 ELSE 0 END, PhaseSortOrder, Doc
         if (docType is not null) ValidateType(docType);
         var title = CleanTitle(u.Title);
         long? phaseId = u.PhaseId;
+        long? folderId = u.FolderId;
         long root;
         var inheritShare = false;
         await using (var c = await _db.OpenAsync(ct))
@@ -263,6 +323,7 @@ ORDER BY CASE WHEN PhaseSortOrder IS NULL THEN 1 ELSE 0 END, PhaseSortOrder, Doc
                 catch (NotFoundException) { throw ValidationException.For("previousFileId", "Phiên bản trước không thuộc dự án / The previous version is not a file of this project."); }
                 docType ??= prev.DocType;
                 phaseId ??= prev.PhaseId;
+                folderId ??= prev.FolderId;
                 title ??= prev.Title;
                 root = prev.RootFileId;
                 inheritShare = prev.DocType is not null && prev.Visibility == ProjectDocumentVisibility.Customer && prev.SharedAt is not null;
@@ -270,6 +331,7 @@ ORDER BY CASE WHEN PhaseSortOrder IS NULL THEN 1 ELSE 0 END, PhaseSortOrder, Doc
             else root = 0;
             if (docType is null) throw ValidationException.For("docType", "Chọn loại tài liệu / The document type is required.");
             await ValidatePhaseAsync(c, projectId, phaseId, ct);
+            await ValidateFolderAsync(c, projectId, folderId, ct);
         }
 
         var file = await _files.UploadAsync(new FileUploadCommand("PROJECT", projectId, docType, u.FileName, u.ContentType, u.Length, u.OpenStream,
@@ -284,10 +346,10 @@ ORDER BY CASE WHEN PhaseSortOrder IS NULL THEN 1 ELSE 0 END, PhaseSortOrder, Doc
         var (chainRoot, chain) = await ChainAsync(conn, projectId, file.Id, tx, ct);
         if (u.PreviousFileId is not null) root = chainRoot;
         await conn.ExecuteAsync(new CommandDefinition(@"
-INSERT INTO prj.ProjectDocuments (FileId, ProjectId, RootFileId, DocType, PhaseId, Title, SharedAt, SharedBy, CreatedAt, CreatedBy)
-SELECT f.Id, @projectId, @root, @docType, @phaseId, @title, NULL, NULL, @now, @uid
+INSERT INTO prj.ProjectDocuments (FileId, ProjectId, RootFileId, DocType, PhaseId, Title, SharedAt, SharedBy, CreatedAt, CreatedBy, FolderId)
+SELECT f.Id, @projectId, @root, @docType, @phaseId, @title, NULL, NULL, @now, @uid, @folderId
 FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.ProjectDocuments d WHERE d.FileId = f.Id)",
-            new { projectId, root, docType, phaseId, title, now, uid = _user.UserId, chain }, tx, cancellationToken: ct));
+            new { projectId, root, docType, phaseId, title, now, uid = _user.UserId, chain, folderId }, tx, cancellationToken: ct));
         if (share)
         {
             await conn.ExecuteAsync(new CommandDefinition("UPDATE core.Files SET IsCustomerVisible=1 WHERE Id=@id", new { id = file.Id }, tx, cancellationToken: ct));
@@ -295,7 +357,7 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
                 new { id = file.Id, now, uid = _user.UserId }, tx, cancellationToken: ct));
         }
         await _audit.WriteAsync(conn, tx, "DOCUMENT_UPLOADED", "PROJECT", projectId, null,
-            new { fileId = file.Id, file.FileName, docType, phaseId, title, file.VersionNo, previousFileId = u.PreviousFileId, file.ScanStatus, shared = share }, ct);
+            new { fileId = file.Id, file.FileName, docType, phaseId, folderId, title, file.VersionNo, previousFileId = u.PreviousFileId, file.ScanStatus, shared = share }, ct);
         if (share)
             await _audit.WriteAsync(conn, tx, "DOCUMENT_SHARED", "PROJECT", projectId, null, new { fileId = file.Id, file.FileName, docType, inherited = true }, ct);
         await tx.CommitAsync(ct);
@@ -316,19 +378,21 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
         RequireManage(p);
         var before = await LoadFileAsync(c, projectId, fileId, null, ct);
         await ValidatePhaseAsync(c, projectId, r.PhaseId, ct);
+        await ValidateFolderAsync(c, projectId, r.FolderId, ct);
         await using var tx = await c.BeginTransactionAsync(ct);
         if (before.RowVersion is not null) // already classified: optimistic concurrency (a plain file has no row yet)
             await Concurrency.CheckAsync(c, tx, "prj.ProjectDocuments", fileId, r.RowVersion, "document", ct);
         var (root, chain) = await ChainAsync(c, projectId, fileId, tx, ct);
         var now = _clock.UtcNow;
         await c.ExecuteAsync(new CommandDefinition(@"
-UPDATE prj.ProjectDocuments SET DocType=@docType, PhaseId=@PhaseId, Title=@title, RootFileId=@root, UpdatedAt=@now, UpdatedBy=@uid WHERE FileId IN @chain;
-INSERT INTO prj.ProjectDocuments (FileId, ProjectId, RootFileId, DocType, PhaseId, Title, CreatedAt, CreatedBy)
-SELECT f.Id, @projectId, @root, @docType, @PhaseId, @title, @now, @uid
-FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.ProjectDocuments d WHERE d.FileId = f.Id);",
-            new { docType, r.PhaseId, title, root, now, uid = _user.UserId, chain, projectId }, tx, cancellationToken: ct));
+UPDATE prj.ProjectDocuments SET DocType=@docType, PhaseId=@PhaseId, Title=@title, RootFileId=@root, FolderId=@FolderId, UpdatedAt=@now, UpdatedBy=@uid WHERE FileId IN @chain;
+INSERT INTO prj.ProjectDocuments (FileId, ProjectId, RootFileId, DocType, PhaseId, Title, CreatedAt, CreatedBy, FolderId)
+SELECT f.Id, @projectId, @root, @docType, @PhaseId, @title, @now, @uid, @FolderId
+FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.ProjectDocuments d WHERE d.FileId = f.Id);
+UPDATE prj.ProjectDocumentAccess SET RootFileId=@root WHERE RootFileId IN @chain AND RootFileId <> @root;",
+            new { docType, r.PhaseId, title, root, now, uid = _user.UserId, chain, projectId, r.FolderId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(c, tx, "DOCUMENT_CLASSIFIED", "PROJECT", projectId,
-            new { fileId, before.DocType, before.PhaseId, before.Title }, new { fileId, docType, r.PhaseId, title, versions = chain.Count }, ct);
+            new { fileId, before.DocType, before.PhaseId, before.Title, before.FolderId }, new { fileId, docType, r.PhaseId, title, r.FolderId, versions = chain.Count }, ct);
         await tx.CommitAsync(ct);
         _log.LogInformation("Project {ProjectId}: document {FileId} classified as {DocType} (phase {PhaseId}) by user {UserId}",
             projectId, fileId, docType, r.PhaseId, _user.UserId);

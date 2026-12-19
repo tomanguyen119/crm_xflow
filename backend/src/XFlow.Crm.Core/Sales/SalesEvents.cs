@@ -19,10 +19,13 @@ public static class SalesEvents
         /// <summary>After a refund the deployment-trigger installment(s) of a contract that was ready for deployment are no longer fully paid.</summary>
         ContractDeploymentConditionLost = "contract.deployment_condition_lost",
         /// <summary>The lost deployment condition is satisfied again (paid back in full). contract.deployment_ready is NOT raised again.</summary>
-        ContractDeploymentConditionRestored = "contract.deployment_condition_restored";
+        ContractDeploymentConditionRestored = "contract.deployment_condition_restored",
+        /// <summary>The contract's acceptance (biên bản nghiệm thu) was recorded: the customer approved the project's ACCEPTANCE request on the
+        /// portal (source PORTAL) or staff recorded minutes signed offline (source MANUAL). Payload: contract, customer, extra {source, approvalId, projectId, fileId, acceptedDate}.</summary>
+        ContractAccepted = "contract.accepted";
 
     public static readonly string[] All = { QuotationAccepted, QuotationDeclined, QuotationVersionCreated, PaymentRejected, BankTransactionUnmatched,
-        PaymentRefundRequested, PaymentRefunded, PaymentRefundRejected, ContractDeploymentConditionLost, ContractDeploymentConditionRestored };
+        PaymentRefundRequested, PaymentRefunded, PaymentRefundRejected, ContractDeploymentConditionLost, ContractDeploymentConditionRestored, ContractAccepted };
 }
 
 public static class SalesEntityTypes

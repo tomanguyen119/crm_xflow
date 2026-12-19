@@ -13,9 +13,9 @@ namespace XFlow.Crm.Core.Automation;
 public static class ExtNodeTypes
 {
     public const string CreateQuotation = "create_quotation", CreateProjectTask = "create_project_task", CreateTicket = "create_ticket",
-        CreateReminder = "create_reminder", CreateContract = "create_contract", RunAiAgent = "run_ai_agent";
+        CreateReminder = "create_reminder", CreateContract = "create_contract", RunAiAgent = "run_ai_agent", CreateProject = "create_project";
 
-    public static readonly string[] All = { CreateQuotation, CreateProjectTask, CreateTicket, CreateReminder, CreateContract, RunAiAgent };
+    public static readonly string[] All = { CreateQuotation, CreateProjectTask, CreateTicket, CreateReminder, CreateContract, RunAiAgent, CreateProject };
 }
 
 /// <summary>Triggers produced by the scheduler for this package (each workflow carries its own trigger settings).</summary>
@@ -228,6 +228,10 @@ public static class ExtNodeCatalog
             F("maintenanceMonths", "number", false, "Bảo trì (tháng)"),
             F("installments", "string", false, "Tỷ lệ các đợt thanh toán (%)", "Ví dụ 50,50 hoặc 30,40,30; tổng 100", null, "100"),
         }),
+        new NodeTypeMeta(ExtNodeTypes.CreateProject, "Tạo dự án triển khai từ hợp đồng", "action", false, new[]
+        {
+            F("contract", "path", false, "Hợp đồng", "Đường dẫn tới id hợp đồng; mặc định contract.id. Hợp đồng phải đủ điều kiện triển khai (đã ký + đã thu đợt kích hoạt); mỗi hợp đồng chỉ có một dự án", null, "contract.id"),
+        }),
         new NodeTypeMeta(ExtNodeTypes.CreateProjectTask, "Tạo công việc dự án", "action", false, new[]
         {
             F("title", "text", true, "Tiêu đề", "Hỗ trợ {{placeholder}}"),
@@ -295,6 +299,10 @@ public static class ExtNodeCatalog
                 if (ParseInstallments(n.Str("installments")) is null) yield return $"Node '{id}': installments must be 1..{MaxInstallments} positive percents adding up to 100 (e.g. 50,50)";
                 if (n.Str("quotation") is null && triggerEvent is not null && AutomationCatalog.EntityTypeOf(triggerEvent) != EntityTypes.Quotation)
                     yield return $"Node '{id}': create_contract needs a quotation in the context (quotation trigger) or the 'quotation' path";
+                break;
+            case ExtNodeTypes.CreateProject:
+                if (n.Str("contract") is null && triggerEvent is not null && AutomationCatalog.EntityTypeOf(triggerEvent) is not (EntityTypes.Contract or EntityTypes.Payment or EntityTypes.PaymentSchedule))
+                    yield return $"Node '{id}': create_project needs a contract in the context (contract / payment trigger) or the 'contract' path";
                 break;
             case ExtNodeTypes.CreateProjectTask:
                 if (n.Str("title") is null) yield return $"Node '{id}': create_project_task requires title";

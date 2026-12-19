@@ -15,7 +15,8 @@ const download = vi.fn();
 vi.mock('@/lib/api', async (orig) => ({
   ...(await orig<typeof import('@/lib/api')>()),
   api: {
-    get: (...a: unknown[]) => get(...a), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a), del: (...a: unknown[]) => del(...a),
+    // folders are covered by DeliveryX.test.tsx; here the project has none
+    get: (...a: unknown[]) => (String(a[0]).endsWith('/document-folders') ? Promise.resolve([]) : get(...a)), post: (...a: unknown[]) => post(...a), put: (...a: unknown[]) => put(...a), del: (...a: unknown[]) => del(...a),
     download: (...a: unknown[]) => download(...a),
   },
 }));

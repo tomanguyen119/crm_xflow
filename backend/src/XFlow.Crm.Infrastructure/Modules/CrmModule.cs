@@ -19,6 +19,7 @@ public static class CrmModule
         services.AddScoped<LeadService>();
         services.AddScoped<LeadImportService>();
         services.AddScoped<CustomerService>();
+        services.AddScoped<CustomerAddressService>();
         services.AddScoped<ContactService>();
         services.AddScoped<OpportunityService>();
         services.AddScoped<ActivityService>();

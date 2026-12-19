@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download, Folder, FolderOpen, History, Tag, Trash2, Upload } from 'lucide-react';
+import { Download, Folder, FolderOpen, History, Lock, Tag, Trash2, Upload } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -18,6 +18,7 @@ import { DataTable } from '@/components/ui/DataTable';
 import { Field, Input, Select, Toggle } from '@/components/ui/form';
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
+import { DocumentAccessDialog, DocumentFolderTree, FolderSelect, RestrictedBadge, folderAndDescendants, useProjectFolders } from './ProjectDocumentFolders';
 
 type PhaseRef = Pick<ProjectPhase, 'id' | 'name' | 'sortOrder'>;
 
@@ -40,8 +41,8 @@ export function groupDocuments<D extends { docType?: string | null; phaseId?: nu
   return result.filter((f) => f.count > 0);
 }
 
-function DocumentDialog({ projectId, phases, previous, classify, onClose }: {
-  projectId: number; phases: PhaseRef[]; previous?: ProjectDocument | null; classify?: ProjectDocument | null; onClose: () => void;
+function DocumentDialog({ projectId, phases, previous, classify, folderId: defaultFolder, onClose }: {
+  projectId: number; phases: PhaseRef[]; previous?: ProjectDocument | null; classify?: ProjectDocument | null; folderId?: number | null; onClose: () => void;
 }) {
   const { t } = useTranslation();
   const base = classify ?? previous;
@@ -49,15 +50,18 @@ function DocumentDialog({ projectId, phases, previous, classify, onClose }: {
   const [phaseId, setPhaseId] = useState<string>(base?.phaseId ? String(base.phaseId) : '');
   const [title, setTitle] = useState(base?.title ?? '');
   const [file, setFile] = useState<File | null>(null);
-  const inv = [['projects', projectId, 'documents']];
+  const folders = useProjectFolders(projectId);
+  const [folderId, setFolderId] = useState<number | null>(base ? base.folderId ?? null : defaultFolder ?? null);
+  const inv = [['projects', projectId, 'documents'], ['projects', projectId, 'document-folders']];
   const save = useApiMutation({
     fn: () => {
       if (classify)
-        return api.put(`projects/${projectId}/documents/${classify.fileId}`, { docType, phaseId: phaseId ? Number(phaseId) : null, title: title.trim() || null, rowVersion: classify.rowVersion ?? null });
+        return api.put(`projects/${projectId}/documents/${classify.fileId}`, { docType, phaseId: phaseId ? Number(phaseId) : null, title: title.trim() || null, folderId, rowVersion: classify.rowVersion ?? null });
       const fd = new FormData();
       if (docType) fd.append('docType', docType);
       if (phaseId) fd.append('phaseId', phaseId);
       if (title.trim()) fd.append('title', title.trim());
+      if (folderId) fd.append('folderId', String(folderId));
       if (previous) fd.append('previousFileId', String(previous.fileId));
       fd.append('file', file!);
       return api.post(`projects/${projectId}/documents`, fd);
@@ -90,6 +94,11 @@ function DocumentDialog({ projectId, phases, previous, classify, onClose }: {
             {phases.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </Select>
         </Field>
+        {!previous && (
+          <Field label={t('deliveryX.folders.folder')} htmlFor="doc-folder">
+            <FolderSelect id="doc-folder" folders={folders.data ?? []} value={folderId} onChange={setFolderId} />
+          </Field>
+        )}
         <Field label={t('projectDocuments.titleField')} htmlFor="doc-title">
           <Input id="doc-title" maxLength={300} value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
@@ -137,6 +146,9 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
   const [dialog, setDialog] = useState<{ previous?: ProjectDocument; classify?: ProjectDocument } | null>(null);
   const [versionsOf, setVersionsOf] = useState<ProjectDocument | null>(null);
   const [toDelete, setToDelete] = useState<ProjectDocument | null>(null);
+  const [accessOf, setAccessOf] = useState<ProjectDocument | null>(null);
+  const [folderFilter, setFolderFilter] = useState<number | null>(null);
+  const folderQ = useProjectFolders(projectId);
   const key = ['projects', projectId, 'documents'];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<ProjectDocument[]>(`projects/${projectId}/documents`) });
   const share = useApiMutation({
@@ -148,9 +160,11 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
   const remove = useApiMutation({ fn: (fileId: number) => api.del(`files/${fileId}`), invalidate: [key], success: t('common.deleted'), onSuccess: () => setToDelete(null) });
   const download = (d: ProjectDocument) => void api.download(`files/${d.fileId}/download`, d.fileName).catch((e) => toast.error(errorMessage(e)));
 
+  const inFolder = useMemo(() => (folderFilter == null ? null : folderAndDescendants(folderQ.data ?? [], folderFilter)), [folderFilter, folderQ.data]);
   const filtered = useMemo(() => (q.data ?? []).filter((d) =>
-    (!typeFilter || d.docType === typeFilter)
-    && (!phaseFilter || (phaseFilter === 'none' ? d.docType && d.phaseId == null : d.phaseId === Number(phaseFilter)))), [q.data, typeFilter, phaseFilter]);
+    (!inFolder || (d.folderId != null && inFolder.has(d.folderId)))
+    && (!typeFilter || d.docType === typeFilter)
+    && (!phaseFilter || (phaseFilter === 'none' ? d.docType && d.phaseId == null : d.phaseId === Number(phaseFilter)))), [q.data, typeFilter, phaseFilter, inFolder]);
   const folders = useMemo(() => groupDocuments(filtered, phases), [filtered, phases]);
 
   return (
@@ -168,6 +182,9 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
         {canUpload && <Button size="sm" icon={<Upload className="h-4 w-4" />} onClick={() => setDialog({})}>{t('projectDocuments.upload')}</Button>}
       </>
     )}>
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <DocumentFolderTree projectId={projectId} folders={folderQ.data ?? []} selected={folderFilter} onSelect={setFolderFilter} canManage={canManage} />
+      <div className="min-w-0">
       {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} />
         : folders.length === 0 ? <EmptyState message={t('projectDocuments.empty')} />
         : (
@@ -194,6 +211,7 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
                             <div>
                               <button type="button" className="text-left font-medium text-brand-700 hover:underline" onClick={() => download(d)}>{d.title || d.fileName}</button>
                               {d.title && <div className="text-xs text-slate-500">{d.fileName}</div>}
+                              {(d.folderName || d.isRestricted) && <div className="mt-0.5 flex flex-wrap items-center gap-1 text-xs text-slate-500">{d.folderName && <span><Folder className="mr-0.5 inline h-3 w-3" />{d.folderName}</span>}<RestrictedBadge doc={d} /></div>}
                             </div>
                           ),
                         },
@@ -225,6 +243,7 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
                               <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} aria-label={t('common.download')} onClick={() => download(d)} />
                               {d.versionNo > 1 && <Button size="sm" variant="ghost" icon={<History className="h-4 w-4" />} aria-label={t('projectDocuments.versions')} onClick={() => setVersionsOf(d)} />}
                               {canUpload && d.docType && <Button size="sm" variant="ghost" icon={<Upload className="h-4 w-4" />} aria-label={t('projectDocuments.newVersion')} onClick={() => setDialog({ previous: d })} />}
+                              {canManage && d.docType && <Button size="sm" variant="ghost" icon={<Lock className="h-4 w-4" />} aria-label={t('deliveryX.access.title')} title={t('deliveryX.access.title')} onClick={() => setAccessOf(d)} />}
                               {canManage && <Button size="sm" variant="ghost" icon={<Tag className="h-4 w-4" />} aria-label={t('projectDocuments.classify')} onClick={() => setDialog({ classify: d })} />}
                               {canUpload && !d.uploadedByCustomer && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} aria-label={t('common.delete')} onClick={() => setToDelete(d)} />}
                             </div>
@@ -238,7 +257,10 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
             ))}
           </div>
         )}
-      {dialog && <DocumentDialog projectId={projectId} phases={phases} previous={dialog.previous} classify={dialog.classify} onClose={() => setDialog(null)} />}
+      </div>
+      </div>
+      {dialog && <DocumentDialog projectId={projectId} phases={phases} previous={dialog.previous} classify={dialog.classify} folderId={folderFilter} onClose={() => setDialog(null)} />}
+      {accessOf && <DocumentAccessDialog projectId={projectId} doc={accessOf} onClose={() => setAccessOf(null)} />}
       {versionsOf && <VersionsDialog projectId={projectId} doc={versionsOf} download={download} onClose={() => setVersionsOf(null)} />}
       <ConfirmDialog open={!!toDelete} onClose={() => setToDelete(null)} danger loading={remove.isPending} onConfirm={() => toDelete && remove.mutate(toDelete.fileId)} />
     </Card>

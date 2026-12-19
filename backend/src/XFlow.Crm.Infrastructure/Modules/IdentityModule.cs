@@ -38,6 +38,7 @@ public static class IdentityModule
         services.AddSingleton<JwtSecurityStampValidator>();
         services.AddScoped<AuthService>();
         services.AddScoped<UserService>();
+        services.AddScoped<SkillMatrixService>();
         services.AddScoped<RoleService>();
         services.AddScoped<DepartmentService>();
         services.AddSingleton<HolidayCalendar>();

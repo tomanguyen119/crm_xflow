@@ -37,7 +37,7 @@ Sự kiện hoàn tiền và điều kiện triển khai dùng được làm tri
 `payment.refunded` (payload `paymentId, refundId, contractId, amount, fullyRefunded, paymentCode, contractCode, customerName, currency` và các
 object `refund`, `payment`, `contract`, `customer`), `payment.refund_rejected`, `contract.deployment_condition_lost`,
 `contract.deployment_condition_restored`. Context `payment` có `payment.refundedAmount`; `contract` có `contract.deploymentReadyAt`,
-`contract.deploymentConditionLostAt`. Chứng từ bán hàng: `quotation.viewed` (khách mở liên kết báo giá lần đầu; payload: object `quotation`, `customer`, `contact`, `view {linkId, viewedAt, recipientEmail}`, `quotationCode`, `customerName`), `contract.appendix_approved`, `contract.esign_failed` (yêu cầu ký điện tử bị từ chối/hết hạn/lỗi), `contract.payment_proof_submitted` (khách gửi chứng từ chuyển khoản qua portal). Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
+`contract.deploymentConditionLostAt`. Nghiệm thu: `contract.accepted` (khách duyệt yêu cầu nghiệm thu ACCEPTANCE trên cổng hoặc nhân viên ghi nhận biên bản ký ngoài hệ thống; payload: object `contract` + `source` PORTAL/MANUAL, `approvalId`, `projectId`, `fileId`, `acceptedDate`). Chứng từ bán hàng: `quotation.viewed` (khách mở liên kết báo giá lần đầu; payload: object `quotation`, `customer`, `contact`, `view {linkId, viewedAt, recipientEmail}`, `quotationCode`, `customerName`), `contract.appendix_approved`, `contract.esign_failed` (yêu cầu ký điện tử bị từ chối/hết hạn/lỗi), `contract.payment_proof_submitted` (khách gửi chứng từ chuyển khoản qua portal). Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
 | `vars` | kết quả node trước | `vars.summary` (ai_generate), `vars.e1_status` |
 | `optIn` | mọi thực thể có khách hàng | liên hệ đã đồng ý nhận Zalo/SMS của khách (bảng `mkt.ContactReminderPreferences`), theo loại: `optIn.appointment`, `optIn.payment`, `optIn.service` (thông báo hợp đồng, triển khai, hỗ trợ, gia hạn, chăm sóc). Mỗi loại là liên hệ đầu tiên (ưu tiên liên hệ chính) có số di động hợp lệ: `{contactId, contactName, phone (84…), channel, zalo, sms}`; `null` khi không ai đồng ý. Ví dụ điều kiện `optIn.service.zalo eq true`, người nhận `optIn.service.phone` |
 | Bí danh phẳng cho mẫu tin | | `statusLabel` (nhãn tiếng Việt của `to` trong sự kiện đổi trạng thái dự án/ticket), `serviceEndDate` (dd/MM/yyyy từ `endDate` của sự kiện gia hạn), `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
@@ -58,6 +58,7 @@ Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` 
 | `ai_generate` | prompt, system, outputKey, maxTokens | kết quả ở `vars.<outputKey>`; cần cấu hình AI |
 | `create_quotation` | title, opportunity (mặc định `opportunity.id`), validDays (30), vatPercent (10), unit ("Gói"), notes, skipIfOpenQuotation (true) | báo giá **nháp** từ cơ hội: 1 dòng sản phẩm của cơ hội (giá theo bảng giá) hoặc dòng "Khác" theo giá trị dự kiến; bỏ qua cơ hội WON/LOST hoặc đã có báo giá đang mở. Xem mục 12. |
 | `create_contract` | quotation (mặc định `quotation.id`), title, startInDays, warrantyMonths, maintenanceMonths, installments ("50,50") | hợp đồng **nháp** chỉ từ báo giá ACCEPTED; báo giá đã có hợp đồng → bỏ qua |
+| `create_project` | contract (đường dẫn id hợp đồng, mặc định `contract.id` trong ngữ cảnh trigger hợp đồng / thanh toán) | tạo **dự án triển khai** từ hợp đồng qua `ProjectService.CreateFromContractAsync` — cùng quy tắc với `DeploymentReadyHandler`: hợp đồng phải sẵn sàng triển khai (đã ký + đợt điều kiện triển khai đã thanh toán), tối đa 1 dự án/hợp đồng (idempotent). Chưa sẵn sàng hoặc đã có dự án → bỏ qua (SKIPPED). Xem mục 12. |
 | `create_project_task` | title, description, project (mặc định `project.id` / `ticket.projectId`), assignee / assigneeUserId, dueInDays, priority, isCustomerVisible | công việc trong dự án triển khai |
 | `create_ticket` | title, description, ticketType, priority, customer (mặc định `customer.id`), project, contract | ticket hỗ trợ; không dùng được với trigger `ticket.created` |
 | `create_reminder` | user / userId, title, body, link, delayMinutes/Hours/Days **hoặc** relativeTo (đường dẫn ngày) + offsetDays + atTime (HH:mm giờ VN) | thông báo trong hệ thống gửi đúng giờ hẹn (loại `AUTOMATION_REMINDER`); hủy lượt chạy thì hủy nhắc chưa gửi |
@@ -137,7 +138,7 @@ Cả ba có EntityType `CONTRACT` (EntityId = hợp đồng). `contract.maintena
 - Test: dùng `Workers:Enabled=false` và gọi `IEventDispatcher.DispatchPendingAsync()`, `IWorkflowEngine.ResumeDueAsync(now)`, `IScheduledScanner.RunAsync(now)` trong scope `ActorScope.Create(sp, ActorScope.Automation)`.
 
 ## 12. Hành động tạo dữ liệu, AI Agent, lịch chạy, chạy lại và phiên bản
-**Quyền khi chạy.** Các node `create_quotation`, `create_contract`, `create_project_task`, `create_ticket`, `run_ai_agent` chạy **với quyền
+**Quyền khi chạy.** Các node `create_quotation`, `create_contract`, `create_project`, `create_project_task`, `create_ticket`, `run_ai_agent` chạy **với quyền
 và phạm vi dữ liệu của người đã kích hoạt (duyệt) workflow**, qua đúng service của module (cùng kiểm tra nghiệp vụ, audit, sự kiện như khi
 người đó thao tác trên màn hình). Người duyệt phải có quyền tương ứng: `quotations.create`, `contracts.create`, `projects.manage`,
 `tickets.manage`, `ai.use`. Thiếu quyền, tài khoản bị khóa hoặc workflow chưa có người duyệt → bước lỗi (FAILED) kèm lý do; sửa xong có thể chạy lại.
@@ -163,3 +164,10 @@ Nhật ký thực thi lọc được theo khoảng ngày, nguồn chạy (sự k
 **Phiên bản.** Mỗi lần phát hành (lưu khi đang ACTIVE hoặc kích hoạt) tạo một phiên bản **bất biến** (CSDL chặn sửa/xóa). Mục "Lịch sử phiên bản"
 ở màn hình thiết kế: xem người lưu/phát hành, so sánh hai phiên bản cạnh nhau (JSON), **Khôi phục** (quyền `automation.approve`) = phát hành bản
 sao của phiên bản cũ thành phiên bản mới và kích hoạt với người khôi phục là người duyệt (nội dung cũ được kiểm tra lại theo quy tắc hiện tại).
+
+**Tạo dự án triển khai (`create_project`).** Dự án vẫn được tạo **mặc định** bởi `DeploymentReadyHandler` khi có sự kiện
+`contract.deployment_ready`; node này dành cho quy trình muốn tự quyết thời điểm (ví dụ sau `contract.signed` với hợp đồng không có đợt điều kiện,
+hoặc sau `payment.confirmed`). Node dùng chung `ProjectService.CreateFromContractAsync` (chọn checklist theo dòng sản phẩm, sinh kế hoạch, tự gán PM,
+chuyển hợp đồng sang IN_PROGRESS, audit) với quyền `projects.manage` của người duyệt workflow. Hợp đồng chưa sẵn sàng triển khai hoặc đã có dự án →
+SKIPPED kèm lý do (không lỗi); khi chạy thử không tạo dữ liệu. Dự án tạo ra ghi vào "Dữ liệu được tạo" (loại `PROJECT`). Kiểm tra khi lưu: cần trigger
+về hợp đồng / thanh toán (hoặc khai báo đường dẫn `contract`).

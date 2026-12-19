@@ -3,7 +3,7 @@ import {
   AtSign, BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
   Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle, MessageCircle, Smartphone,
-  Bug, ChartLine, ChartPie, CreditCard, FileClock, FilePlus, Kanban, MessagesSquare, MonitorSmartphone, Presentation, Puzzle, SearchCheck, Zap,
+  Bug, ChartLine, ChartPie, CreditCard, FileClock, FilePlus, Kanban, MessagesSquare, MonitorSmartphone, Presentation, Puzzle, SearchCheck, Zap, Grid3x3,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { LeadNurturePerms, P } from '@/lib/permissions';
@@ -134,6 +134,7 @@ export const menu: MenuGroup[] = [
       { key: 'users', label: 'users', to: '/system/users', icon: Users, perm: P.UsersView },
       { key: 'departments', label: 'departments', to: '/system/departments', icon: Network, perm: P.UsersView },
       { key: 'roles', label: 'roles', to: '/system/roles', icon: ShieldCheck, perm: P.RolesManage },
+      { key: 'skillMatrix', label: 'skillMatrix', to: '/system/skill-matrix', icon: Grid3x3, perm: P.SkillsView },
       { key: 'apps', label: 'integrationApps', to: '/integration/applications', icon: KeyRound, perm: P.IntegrationManage },
       { key: 'apiDocs', label: 'integrationDocs', to: '/integration/docs', icon: BookOpen, perm: P.IntegrationManage },
       { key: 'requests', label: 'integrationRequests', to: '/integration/requests', icon: ClipboardList, perm: P.IntegrationManage },

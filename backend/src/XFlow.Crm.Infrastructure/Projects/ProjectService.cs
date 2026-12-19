@@ -138,14 +138,17 @@ SELECT ph.Id, ph.Code, ph.Name, ph.SortOrder,
        (SELECT CAST(MIN(t.StartDate) AS DATETIME2) FROM prj.ProjectTasks t WHERE t.PhaseId=ph.Id AND t.IsDeleted=0) AS StartDate,
        (SELECT CAST(MAX(t.DueDate) AS DATETIME2) FROM prj.ProjectTasks t WHERE t.PhaseId=ph.Id AND t.IsDeleted=0) AS DueDate
 FROM prj.ProjectPhases ph WHERE ph.ProjectId=@id ORDER BY ph.SortOrder", new { id, cust = IsCustomer ? 1 : 0 });
-        var members = await c.QueryAsync(@"
-SELECT m.UserId, u.FullName, u.Email, u.Title, m.ProjectRole, m.AllocationPercent FROM prj.ProjectMembers m JOIN sec.Users u ON u.Id=m.UserId
+        // portal: no staff e-mail and no internal allocation (workload) of the team
+        var members = await c.QueryAsync($@"
+SELECT m.UserId, u.FullName, {(IsCustomer ? "" : "u.Email, ")}u.Title, m.ProjectRole{(IsCustomer ? "" : ", m.AllocationPercent")}
+FROM prj.ProjectMembers m JOIN sec.Users u ON u.Id=m.UserId
 WHERE m.ProjectId=@id AND (@cust=0 OR m.ProjectRole <> 'OBSERVER') ORDER BY CASE m.ProjectRole WHEN 'PM' THEN 0 ELSE 1 END, u.FullName", new { id, cust = IsCustomer ? 1 : 0 });
         var tasks = await GetTasksAsync(c, id);
         var approvals = await c.QueryAsync(@"
-SELECT a.Id, a.TaskId, a.ApprovalType, a.Title, a.Content, a.FileId, a.FileVersionNo, a.Status, a.RequestedAt, ru.FullName AS RequestedByName,
-       a.RespondedAt, rsp.FullName AS RespondedByName, a.ResponseNote
+SELECT a.Id, a.TaskId, a.ApprovalType, a.Title, a.Content, a.FileId, a.FileVersionNo, af.FileName, a.Status, a.RequestedAt, ru.FullName AS RequestedByName,
+       a.RespondedAt, rsp.FullName AS RespondedByName, a.ResponseNote, a.PreviousApprovalId, a.ReminderCount, a.LastRemindedAt
 FROM prj.ProjectApprovals a JOIN sec.Users ru ON ru.Id=a.RequestedBy LEFT JOIN sec.Users rsp ON rsp.Id=a.RespondedBy
+LEFT JOIN core.Files af ON af.Id=a.FileId
 WHERE a.ProjectId=@id ORDER BY a.RequestedAt DESC", new { id });
         return new { project, phases, members, tasks, approvals };
     }
@@ -470,7 +473,7 @@ UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Status, ui
     }
 
     // ------------------------------------------------------------------ members
-    private static readonly string[] MemberRoles = { "PM", "CONSULTANT", "DEVELOPER", "TESTER", "TRAINER", "DBA", "INTEGRATION", "DEVOPS", "CUSTOMER", "OBSERVER" };
+    internal static readonly string[] MemberRoles = { "PM", "CONSULTANT", "DEVELOPER", "TESTER", "TRAINER", "DBA", "INTEGRATION", "DEVOPS", "CUSTOMER", "OBSERVER" };
 
     public async Task AddMemberAsync(long id, MemberRequest r, CancellationToken ct = default)
     {
@@ -893,7 +896,9 @@ OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ParentId, @uid, @Body, @isInter
     }
 
     // ------------------------------------------------------------------ approvals
-    public async Task<long> RequestApprovalAsync(long projectId, ApprovalRequest r, CancellationToken ct = default)
+    public Task<long> RequestApprovalAsync(long projectId, ApprovalRequest r, CancellationToken ct = default) => RequestApprovalCoreAsync(projectId, r, null, ct);
+
+    private async Task<long> RequestApprovalCoreAsync(long projectId, ApprovalRequest r, long? previousApprovalId, CancellationToken ct)
     {
         RequireManage();
         var types = new[] { "SURVEY", "BUSINESS_DOCUMENT", "CONFIGURATION", "TEST_RESULT", "TRAINING", "UAT", "ACCEPTANCE", "HANDOVER", "OTHER" };
@@ -921,9 +926,13 @@ OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ParentId, @uid, @Body, @isInter
         }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{r.ApprovalType}\n{r.Title}\n{r.Content}\n{fileHash}"))).ToLowerInvariant();
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
-        var id = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.ProjectApprovals (ProjectId, TaskId, ApprovalType, Title, Content, FileId, FileVersionNo, RequestedBy, ContentHash)
-OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ApprovalType, @Title, @Content, @FileId, @fileVersion, @uid, @hash)",
-            new { projectId, r.TaskId, r.ApprovalType, r.Title, r.Content, r.FileId, fileVersion, uid = _user.UserId, hash }, tx);
+        if (previousApprovalId is not null) await EnsureReRequestableAsync(c, tx, projectId, previousApprovalId.Value, ct);
+        var id = await c.ExecuteScalarAsync<long>(@"INSERT INTO prj.ProjectApprovals (ProjectId, TaskId, ApprovalType, Title, Content, FileId, FileVersionNo, RequestedBy, ContentHash, PreviousApprovalId)
+OUTPUT INSERTED.Id VALUES (@projectId, @TaskId, @ApprovalType, @Title, @Content, @FileId, @fileVersion, @uid, @hash, @previousApprovalId)",
+            new { projectId, r.TaskId, r.ApprovalType, r.Title, r.Content, r.FileId, fileVersion, uid = _user.UserId, hash, previousApprovalId }, tx);
+        if (previousApprovalId is not null)
+            await AddApprovalEventAsync(c, tx, previousApprovalId.Value, "RE_REQUESTED", null, r.FileId, fileVersion, id, ct);
+        await AddApprovalEventAsync(c, tx, id, "REQUESTED", r.Content is null ? null : Truncate(r.Content, 2000), r.FileId, fileVersion, previousApprovalId, ct);
         if (r.TaskId is not null)
             await c.ExecuteAsync("UPDATE prj.ProjectTasks SET Status='WAITING_CUSTOMER', UpdatedAt=SYSUTCDATETIME() WHERE Id=@TaskId AND Status NOT IN ('DONE','CANCELLED')", new { r.TaskId }, tx);
         if (Notifier is { } n)
@@ -933,7 +942,7 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
             foreach (var uid in customerUsers)
                 await n.NotifyAsync(c, tx, uid, "PORTAL_APPROVAL_REQUESTED", $"Yêu cầu xác nhận: {r.Title}", null, $"/portal/projects/{projectId}/approvals", "PROJECT", projectId, ct);
         }
-        await _audit.WriteAsync(c, tx, "REQUEST_APPROVAL", "PROJECT", projectId, null, new { approvalId = id, r.ApprovalType, r.Title, hash }, ct);
+        await _audit.WriteAsync(c, tx, "REQUEST_APPROVAL", "PROJECT", projectId, null, new { approvalId = id, r.ApprovalType, r.Title, hash, r.FileId, fileVersion, previousApprovalId }, ct);
         await _events.PublishAsync(c, tx, new DomainEventMessage(ProjectEvents.ApprovalRequested, "PROJECT", projectId, new { projectId, approvalId = id, r.ApprovalType, customerId = p.CustomerId }), ct);
         await tx.CommitAsync(ct);
         return id;
@@ -957,8 +966,13 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
         if (a.TaskId is not null)
             await c.ExecuteAsync("UPDATE prj.ProjectTasks SET Status=@s, UpdatedAt=SYSUTCDATETIME() WHERE Id=@TaskId AND Status='WAITING_CUSTOMER'",
                 new { a.TaskId, s = r.Approve ? "IN_REVIEW" : "IN_PROGRESS" }, tx);
+        await AddApprovalEventAsync(c, tx, approvalId, status, r.Note, null, null, null, ct);
         if (r.Approve && a.ApprovalType == "ACCEPTANCE")
+        {
             await c.ExecuteAsync("UPDATE prj.Projects SET Status='ACCEPTANCE', UpdatedAt=SYSUTCDATETIME() WHERE Id=@projectId AND Status NOT IN ('GO_LIVE','WARRANTY','COMPLETED','CANCELLED')", new { projectId }, tx);
+            // the customer's acceptance is the contract's acceptance record (biên bản nghiệm thu)
+            await ContractAcceptance.RecordFromApprovalAsync(c, tx, _events, _audit, Notifier, projectId, approvalId, _user.UserId, _clock.UtcNow, _log, ct);
+        }
         if (Notifier is { } n)
             await n.NotifyAsync(c, tx, a.RequestedBy, "PROJECT_APPROVAL_RESPONDED", $"Khách hàng đã {(r.Approve ? "xác nhận" : "từ chối")}: {a.Title}", r.Note,
                 $"/projects/{projectId}?tab=approvals", "PROJECT", projectId, ct);
@@ -973,8 +987,12 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
         RequireManage();
         await using var c = await _db.OpenAsync(ct);
         await LoadAccessibleAsync(c, projectId);
-        var n = await c.ExecuteAsync("UPDATE prj.ProjectApprovals SET Status='CANCELLED' WHERE Id=@approvalId AND ProjectId=@projectId AND Status='PENDING'", new { approvalId, projectId });
+        await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        var n = await c.ExecuteAsync("UPDATE prj.ProjectApprovals SET Status='CANCELLED' WHERE Id=@approvalId AND ProjectId=@projectId AND Status='PENDING'", new { approvalId, projectId }, tx);
         if (n == 0) throw new BusinessRuleException("approval_closed", "Only pending requests can be cancelled.");
+        await AddApprovalEventAsync(c, tx, approvalId, "CANCELLED", null, null, null, null, ct);
+        await _audit.WriteAsync(c, tx, "CANCEL_APPROVAL", "PROJECT_APPROVAL", approvalId, new { Status = "PENDING" }, new { Status = "CANCELLED", projectId }, ct);
+        await tx.CommitAsync(ct);
     }
 
     // customer data center: ProjectService.DataCenter.cs

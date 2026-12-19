@@ -449,6 +449,18 @@ WHERE r.Code='ADMIN' AND u.IsActive=1 AND u.IsDeleted=0 AND u.Id<>@excludingUser
         if (userType != "STAFF") throw new BusinessRuleException("not_staff", "Chỉ nhân viên mới có ma trận kỹ năng / Only staff users have skills.");
         var old = (await conn.QueryAsync<SkillDto>(new CommandDefinition(
             "SELECT SkillCode, Level, YearsOfExperience, Note FROM sec.EmployeeSkills WHERE UserId=@userId", new { userId }, tx, cancellationToken: ct))).ToList();
+        // skills reference the catalog (sec.SkillCatalog): unknown codes are refused, inactive ones only kept when the person already had them
+        var catalog = (await conn.QueryAsync<(string Code, bool IsActive)>(new CommandDefinition("SELECT Code, IsActive FROM sec.SkillCatalog", transaction: tx, cancellationToken: ct)))
+            .ToDictionary(x => x.Code, x => x.IsActive, StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < skills.Count; i++)
+        {
+            var code = skills[i].SkillCode!.Trim().ToUpperInvariant();
+            if (!catalog.TryGetValue(code, out var active))
+                errors[$"[{i}].skillCode"] = new[] { $"Kỹ năng {code} không có trong danh mục / Skill {code} is not in the skill catalog." };
+            else if (!active && !old.Any(o => o.SkillCode == code))
+                errors[$"[{i}].skillCode"] = new[] { $"Kỹ năng {code} đã ngừng sử dụng / Skill {code} is no longer active." };
+        }
+        if (errors.Count > 0) throw new ValidationException("Dữ liệu kỹ năng không hợp lệ / Invalid skills.", errors);
         await conn.ExecuteAsync(new CommandDefinition("DELETE FROM sec.EmployeeSkills WHERE UserId=@userId", new { userId }, tx, cancellationToken: ct));
         foreach (var s in skills)
             await conn.ExecuteAsync(new CommandDefinition(@"

@@ -7,6 +7,7 @@ import { useAuth } from '@/lib/auth';
 import { SkillLevels } from '@/lib/codes';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
 import { P } from '@/lib/permissions';
+import { skillOptions, useSkillCatalog } from '@/lib/skillCatalog';
 import { Button } from '@/components/ui/Button';
 import { Card, PageHeader } from '@/components/ui/Card';
 import { DataTable } from '@/components/ui/DataTable';
@@ -29,6 +30,7 @@ export default function SkillsPage() {
   const [submitted, setSubmitted] = useState<typeof search | null>(null);
   const hits = useQuery({ queryKey: ['skills', 'search', submitted], queryFn: () => api.get<SkillHit[]>('skills/search', { skillCode: submitted!.skillCode, minLevel: submitted!.minLevel }), enabled: !!submitted?.skillCode });
   const manage = can(P.UsersManage);
+  const catalog = useSkillCatalog(true);
   const set = (i: number, patch: Partial<Skill>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div>
@@ -38,7 +40,12 @@ export default function SkillsPage() {
           <Field label={t('skills.selectUser')} className="mb-3"><UserSelect value={userId} onChange={setUserId} placeholder={t('common.select')} /></Field>
           {!userId ? <EmptyState message={t('skills.selectUser')} /> : (
             <DataTable<Skill> rows={rows} loading={q.isLoading} error={q.error} rowKey={(_, i) => i} columns={[
-              { key: 'skillCode', header: t('skills.skillCode'), render: (r) => <Input value={r.skillCode} disabled={!manage} onChange={(e) => set(rows.indexOf(r), { skillCode: e.target.value })} /> },
+              { key: 'skillCode', header: t('skills.skillCode'), render: (r) => (
+                <Select aria-label={t('skills.skillCode')} value={r.skillCode} disabled={!manage} onChange={(e) => set(rows.indexOf(r), { skillCode: e.target.value })}>
+                  <option value="">{t('common.select')}</option>
+                  {skillOptions(catalog.data, r.skillCode).map((s) => <option key={s.code} value={s.code} disabled={!s.isActive && s.code !== r.skillCode}>{s.name} ({s.code})</option>)}
+                </Select>
+              ) },
               { key: 'level', header: t('skills.level'), render: (r) => <Select value={r.level} disabled={!manage} onChange={(e) => set(rows.indexOf(r), { level: Number(e.target.value) })}>{SkillLevels.map((l) => <option key={l} value={l}>{l}</option>)}</Select> },
               { key: 'yearsOfExperience', header: t('skills.years'), render: (r) => <Input type="number" step="0.5" min={0} value={r.yearsOfExperience ?? ''} disabled={!manage} onChange={(e) => set(rows.indexOf(r), { yearsOfExperience: e.target.value === '' ? null : Number(e.target.value) })} /> },
               { key: 'note', header: t('skills.note'), render: (r) => <Input value={r.note ?? ''} disabled={!manage} onChange={(e) => set(rows.indexOf(r), { note: e.target.value })} /> },
@@ -48,7 +55,12 @@ export default function SkillsPage() {
         </Card>
         <Card title={t('skills.search')}>
           <form className="mb-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); setSubmitted({ ...search }); }}>
-            <Field label={t('skills.skillCode')} className="flex-1"><Input value={search.skillCode} onChange={(e) => setSearch({ ...search, skillCode: e.target.value.toUpperCase() })} /></Field>
+            <Field label={t('skills.skillCode')} className="flex-1">
+              <Select value={search.skillCode} onChange={(e) => setSearch({ ...search, skillCode: e.target.value })}>
+                <option value="">{t('common.select')}</option>
+                {skillOptions(catalog.data).map((s) => <option key={s.code} value={s.code}>{s.name} ({s.code})</option>)}
+              </Select>
+            </Field>
             <Field label={t('skills.minLevel')}><Select value={search.minLevel} onChange={(e) => setSearch({ ...search, minLevel: e.target.value })}>{SkillLevels.map((l) => <option key={l} value={l}>{l}</option>)}</Select></Field>
             <Button type="submit" icon={<Search className="h-4 w-4" />} disabled={!search.skillCode.trim()}>{t('common.search')}</Button>
           </form>
