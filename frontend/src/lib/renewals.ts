@@ -1,9 +1,14 @@
 import type { Tone } from '@/components/ui/Badge';
 
 /** Codes mirrored from backend RenewalRules.cs (migration 0930_Renewals.sql). */
-export const RenewalStatuses = ['OPEN', 'CONTACTED', 'QUOTED', 'WON', 'LOST'] as const;
-export const ActiveRenewalStatuses = ['OPEN', 'CONTACTED', 'QUOTED'] as const;
-export const TermTypes = ['LICENSE_MAINTENANCE', 'HOSTING', 'SUPPORT', 'WARRANTY'] as const;
+export const RenewalStatuses = ['OPEN', 'CONTACTED', 'QUOTED', 'AWAITING_PAYMENT', 'WON', 'LOST'] as const;
+export const ActiveRenewalStatuses = ['OPEN', 'CONTACTED', 'QUOTED', 'AWAITING_PAYMENT'] as const;
+export const TermTypes = ['LICENSE_MAINTENANCE', 'HOSTING', 'SUPPORT', 'WARRANTY', 'OTHER'] as const;
+/** When an accepted renewal extends the term (setting renewals.extension, migration 1131). */
+export const ExtendOnModes = ['PAYMENT', 'ACCEPTANCE'] as const;
+export type ExtendOn = (typeof ExtendOnModes)[number];
+/** Payment progress of the renewal contract (backend RenewalPaymentStatuses). */
+export type RenewalPaymentStatus = 'NONE' | 'UNPAID' | 'PARTIAL' | 'OVERDUE' | 'PAID';
 export const BillingCycles = ['MONTHLY', 'QUARTERLY', 'SEMI_ANNUAL', 'ANNUAL', 'BIENNIAL', 'TRIENNIAL'] as const;
 export const RenewalChannels = ['CALL', 'EMAIL', 'ZALO', 'SMS', 'MEETING', 'OTHER'] as const;
 export const RenewalResponses = ['INTERESTED', 'NEEDS_TIME', 'PRICE_CONCERN', 'AGREED', 'DECLINED', 'NO_RESPONSE'] as const;
@@ -35,11 +40,25 @@ export interface RenewalCase {
   quotationTotal?: number | null; renewalContractId?: number | null; renewalContractCode?: string | null; proposedPeriods?: number | null; proposedMonths?: number | null;
   proposedUnitPrice?: number | null; newEndDate?: string | null; lastContactAt?: string | null; lastResponse?: string | null; nextFollowUpDate?: string | null;
   lostReason?: string | null; closedAt?: string | null; expiredAt?: string | null; createdAt: string; logs?: RenewalLog[] | null;
+  extendOn?: ExtendOn | null; acceptedAt?: string | null; renewalContractStatus?: string | null; renewalContractTotal?: number | null; paidAmount?: number | null;
+  installmentCount?: number | null; paidInstallmentCount?: number | null; nextDueDate?: string | null; paymentStatus?: RenewalPaymentStatus | null;
 }
 
 export interface RenewalSettings { daysBefore: number[]; daysAfter: number[]; windowDays: number; lookbackDays: number; updatedAt?: string | null }
 
-export const caseTone: Record<RenewalStatus, Tone> = { OPEN: 'brand', CONTACTED: 'info', QUOTED: 'warning', WON: 'success', LOST: 'danger' };
+/** GET/PUT renewals/settings/extension (own ETag / If-Match). */
+export interface RenewalExtension { extendOn: ExtendOn; updatedAt?: string | null; updatedBy?: number | null }
+
+export const caseTone: Record<RenewalStatus, Tone> = { OPEN: 'brand', CONTACTED: 'info', QUOTED: 'warning', AWAITING_PAYMENT: 'warning', WON: 'success', LOST: 'danger' };
+
+export const paymentTone: Record<RenewalPaymentStatus, Tone> = { NONE: 'neutral', UNPAID: 'warning', PARTIAL: 'info', OVERDUE: 'danger', PAID: 'success' };
+
+/** Statuses a user may set by hand (RenewalWorkflow): WON is reached only through acceptance / payment; an awaiting-payment case can only be lost. */
+export function manualStatusOptions(status: string): string[] {
+  if (status === 'LOST') return ['OPEN'];
+  if (status === 'AWAITING_PAYMENT') return ['LOST'];
+  return ['CONTACTED', 'LOST'].filter((s) => s !== status);
+}
 
 /** Urgency colour of the days left before the end date (negative = expired). */
 export function daysTone(days: number): Tone {

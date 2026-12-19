@@ -36,8 +36,10 @@ public static class AgentActionTypes
         TicketReply = "TICKET_REPLY", TicketAssign = "TICKET_ASSIGN";
     /// <summary>Added by migration 1110: a DRAFT AI Lead Discovery campaign (created, not started, after confirmation).</summary>
     public const string DiscoveryCampaignDraft = "DISCOVERY_CAMPAIGN_DRAFT";
+    /// <summary>Migration 1133: a ticket's type / priority / impact (Support agent) and meeting minutes drafted for a project meeting (Project agent).</summary>
+    public const string TicketClassify = "TICKET_CLASSIFY", MeetingMinutes = "MEETING_MINUTES";
     public static readonly string[] All = { CreateTask, SendMessage, UpdateLeadStatus, AssignOwner, CreateActivity, QuotationNotes,
-        QuotationDraft, CampaignDraft, TemplateDraft, TicketReply, TicketAssign, DiscoveryCampaignDraft };
+        QuotationDraft, CampaignDraft, TemplateDraft, TicketReply, TicketAssign, DiscoveryCampaignDraft, TicketClassify, MeetingMinutes };
 }
 
 public static class AgentActionStatuses

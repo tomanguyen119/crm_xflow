@@ -10,7 +10,7 @@ import { useApiMutation, useApiQuery, usePaged } from '@/lib/hooks';
 import { enumLabel, tx } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
 import {
-  NO_CASE, RenewalChannels, RenewalResponses, RenewalStatuses, RenewalWindows, TermTypes, canCreateQuotation, isActiveCase, parseDayList,
+  NO_CASE, RenewalChannels, RenewalResponses, RenewalStatuses, RenewalWindows, TermTypes, canCreateQuotation, isActiveCase, manualStatusOptions, parseDayList,
   type RenewalCase, type RenewalSettings, type ServiceTerm,
 } from '@/lib/renewals';
 import { Badge } from '@/components/ui/Badge';
@@ -21,6 +21,7 @@ import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
 import { Checkbox, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { QueryView } from '@/components/ui/states';
+import { RenewalExtensionSetting, RenewalPaymentCard } from '@/components/renewals/RenewalPayment';
 import { Tabs } from '@/components/ui/Tabs';
 import { UserSelect } from '@/components/shared/pickers';
 import { CaseStatusBadge, DaysBadge } from '@/components/renewals/RenewalBadges';
@@ -82,7 +83,7 @@ function InteractionDialog({ kase, kind, onClose }: { kase: RenewalCase; kind: '
 
 function StatusDialog({ kase, open, onClose }: { kase: RenewalCase; open: boolean; onClose: () => void }) {
   const { t } = useTranslation();
-  const options = kase.status === 'LOST' ? ['OPEN'] : kase.status === 'OPEN' ? ['CONTACTED', 'LOST'] : ['CONTACTED', 'LOST'].filter((s) => s !== kase.status);
+  const options = manualStatusOptions(kase.status);
   const [status, setStatus] = useState(options[0]);
   const [reason, setReason] = useState('');
   const [touched, setTouched] = useState(false);
@@ -202,6 +203,7 @@ export function RenewalCaseDrawer({ id, onClose }: { id: number | null; onClose:
                 ]} />
                 {active && <p className="mt-3 text-xs text-slate-500">{t('renewals.wonHint')}</p>}
               </Card>
+              <RenewalPaymentCard c={c} />
               <Card title={t('renewals.detail.history')}>
                 {(c.logs?.length ?? 0) === 0 ? <p className="text-sm text-slate-500">{t('renewals.detail.noLogs')}</p> : (
                   <ol className="space-y-3" data-testid="renewal-logs">
@@ -395,7 +397,7 @@ export default function RenewalsPage() {
       ]} />
       {tab === 'cases' && <CasesTab onOpen={open} />}
       {tab === 'expiring' && <ExpiringTab onOpen={open} />}
-      {tab === 'settings' && <RenewalSettingsTab />}
+      {tab === 'settings' && <><RenewalSettingsTab /><RenewalExtensionSetting /></>}
       <RenewalCaseDrawer id={caseId} onClose={() => update({ case: null })} />
     </div>
   );

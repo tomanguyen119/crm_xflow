@@ -167,7 +167,7 @@ WHERE Id=@id AND RowVersion=@rv",
             // the open renewal case follows the corrected end date (unless a case for that date already exists)
             await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE sales.RenewalCases SET TermEndDate=@newEnd, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
-WHERE ServiceTermId=@id AND TermEndDate=@oldEnd AND Status IN ('OPEN','CONTACTED','QUOTED')
+WHERE ServiceTermId=@id AND TermEndDate=@oldEnd AND Status IN " + RenewalStatuses.ActiveSql + @"
   AND NOT EXISTS (SELECT 1 FROM sales.RenewalCases x WHERE x.ServiceTermId=@id AND x.TermEndDate=@newEnd)",
                 new { id, newEnd, oldEnd = before.EndDate.Date, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "SERVICE_TERM_UPDATED", RenewalEntityTypes.ServiceTerm, id,
@@ -194,7 +194,7 @@ UPDATE sales.ServiceTerms SET Status='CANCELLED', CancelReason=@reason, Cancelle
 WHERE Id=@id", new { id, reason, uid = _user.UserId }, tx, cancellationToken: ct));
         // open renewal cases of the term are closed as LOST with the same reason
         var open = (await conn.QueryAsync<(long Id, string Status)>(new CommandDefinition(
-            "SELECT Id, Status FROM sales.RenewalCases WITH (UPDLOCK) WHERE ServiceTermId=@id AND Status IN ('OPEN','CONTACTED','QUOTED')",
+            "SELECT Id, Status FROM sales.RenewalCases WITH (UPDLOCK) WHERE ServiceTermId=@id AND Status IN " + RenewalStatuses.ActiveSql,
             new { id }, tx, cancellationToken: ct))).ToList();
         foreach (var (caseId, status) in open)
         {

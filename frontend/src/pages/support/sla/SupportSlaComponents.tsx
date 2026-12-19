@@ -15,6 +15,7 @@ import { Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { Badge, StatusBadge } from '@/components/ui/Badge';
 import { UserSelect } from '@/components/shared/pickers';
+import { BugStatusBadge } from '@/pages/support/bugs/BugBadges';
 import type { Ticket } from '@/types/delivery';
 import {
   ClosedTicketStatuses, SupportPackages, dateOnly, isAgreedOverdue, pendingProposal, proposalErrors, proposalTone,
@@ -269,6 +270,7 @@ function TargetLink({ c }: { c: TicketConversion }) {
   const { can } = useAuth();
   const label = `${c.targetCode ?? `#${c.targetId}`} — ${c.targetTitle ?? ''}`;
   if (c.targetType === 'OPPORTUNITY' && can(P.OpportunitiesView)) return <Link className="text-brand-700 hover:underline" to={`/opportunities/${c.targetId}`}>{label}</Link>;
+  if (c.targetType === 'BUG' && can(P.BugsView)) return <Link className="text-brand-700 hover:underline" to={`/bugs/${c.targetId}`}>{label}</Link>;
   if (c.targetType === 'CHANGE_REQUEST' && can(P.ChangeRequestsManage)) return <Link className="text-brand-700 hover:underline" to="/change-requests">{label}</Link>;
   return <span title={t('supportSla.noAccess')}>{label}</span>;
 }
@@ -285,10 +287,12 @@ export function TicketConversionsCard({ ticketId }: { ticketId: number }) {
           <li key={c.id}>
             <div className="flex flex-wrap items-center gap-2">
               <Link2 className="h-3.5 w-3.5 text-slate-400" />
-              <Badge tone={c.targetType === 'OPPORTUNITY' ? 'brand' : 'info'}>
-                {c.targetType === 'OPPORTUNITY' ? t('supportSla.targetOpportunity') : t(`supportSla.kinds.${c.targetKind === 'UPGRADE_PROJECT' ? 'UPGRADE_PROJECT' : 'CHANGE'}`)}
-              </Badge>
-              {c.targetStatus && <StatusBadge group={c.targetType === 'OPPORTUNITY' ? 'stage' : 'crStatus'} code={c.targetStatus} />}
+              {c.targetType === 'BUG' ? <BugStatusBadge status={c.targetStatus} label={t('supportX.bug')} /> : (
+                <Badge tone={c.targetType === 'OPPORTUNITY' ? 'brand' : 'info'}>
+                  {c.targetType === 'OPPORTUNITY' ? t('supportSla.targetOpportunity') : t(`supportSla.kinds.${c.targetKind === 'UPGRADE_PROJECT' ? 'UPGRADE_PROJECT' : 'CHANGE'}`)}
+                </Badge>
+              )}
+              {c.targetStatus && c.targetType !== 'BUG' && <StatusBadge group={c.targetType === 'OPPORTUNITY' ? 'stage' : 'crStatus'} code={c.targetStatus} />}
             </div>
             <div className="mt-0.5"><TargetLink c={c} /></div>
             <div className="text-xs text-slate-500">{c.createdByName ?? '—'} · {formatDateTime(c.createdAt)}</div>

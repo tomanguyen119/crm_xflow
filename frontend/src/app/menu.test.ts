@@ -52,9 +52,10 @@ describe('menu (spec PHẦN XIV)', () => {
   it('gates the new entries by permission', () => {
     const keys = (perms: string[]) => visibleMenuGroups(menu, (p) => typeof p === 'string' && perms.includes(p)).flatMap((g) => g.items.map((i) => `${g.key}:${i.key}`));
     const ticketsOnly = keys(['tickets.view']);
-    expect(ticketsOnly).toEqual(expect.arrayContaining(['support:tickets', 'support:bugs', 'support:supportHistory', 'reports:ticketReport']));
+    expect(ticketsOnly).toEqual(expect.arrayContaining(['support:tickets', 'support:supportHistory', 'reports:ticketReport']));
     expect(ticketsOnly).not.toContain('support:portalUsers');
     expect(ticketsOnly).not.toContain('reports:receivablesReport');
+    expect(keys(['bugs.view'])).toContain('support:bugs');
     expect(keys(['integration.manage'])).toContain('automation:webhookMgmt');
     expect(keys(['contracts.view'])).toEqual(expect.arrayContaining(['productsSales:appendices', 'reports:renewalReport']));
   });
@@ -65,7 +66,8 @@ describe('activeMenuKey', () => {
     expect(activeMenuKey(menu, '/', '')).toBe('overview:exec');
     expect(activeMenuKey(menu, '/tickets', '')).toBe('support:tickets');
     expect(activeMenuKey(menu, '/tickets', '?status=CLOSED&page=2')).toBe('support:supportHistory');
-    expect(activeMenuKey(menu, '/tickets', '?ticketType=BUG')).toBe('support:bugs');
+    expect(activeMenuKey(menu, '/bugs', '')).toBe('support:bugs');
+    expect(activeMenuKey(menu, '/bugs/7', '')).toBe('support:bugs');
     expect(activeMenuKey(menu, '/tickets/12', '')).toBe('support:tickets');
     expect(activeMenuKey(menu, '/opportunities', '?view=kanban')).toBe('sales:pipeline');
     expect(activeMenuKey(menu, '/reports', '?tab=tables&report=receivables')).toBe('reports:receivablesReport');

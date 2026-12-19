@@ -17,13 +17,15 @@ public static class RenewalPermissions
 public static class ServiceTermTypes
 {
     public const string LicenseMaintenance = "LICENSE_MAINTENANCE", Hosting = "HOSTING", Support = "SUPPORT", Warranty = "WARRANTY";
-    public static readonly string[] All = { LicenseMaintenance, Hosting, Support, Warranty };
+    /// <summary>Any other recurring service of the contract (domain, SSL, SMS package...), named freely in the term's Name (migration 1131).</summary>
+    public const string Other = "OTHER";
+    public static readonly string[] All = { LicenseMaintenance, Hosting, Support, Warranty, Other };
 
     /// <summary>Quotation line item type used for the renewal of a term.</summary>
     public static string ItemType(string termType) => termType switch
     {
         Hosting => SalesItemTypes.Hosting,
-        Support => SalesItemTypes.Other,
+        Support or Other => SalesItemTypes.Other,
         _ => SalesItemTypes.Maintenance, // licence maintenance, and the maintenance package offered when the warranty ends
     };
 
@@ -33,6 +35,7 @@ public static class ServiceTermTypes
         Hosting => "Hosting",
         Support => "Dịch vụ hỗ trợ",
         Warranty => "Bảo hành",
+        Other => "Dịch vụ định kỳ khác",
         _ => termType
     };
 }
@@ -72,8 +75,12 @@ public static class BillingCycles
 public static class RenewalStatuses
 {
     public const string Open = "OPEN", Contacted = "CONTACTED", Quoted = "QUOTED", Won = "WON", Lost = "LOST";
-    public static readonly string[] All = { Open, Contacted, Quoted, Won, Lost };
-    public static readonly string[] Active = { Open, Contacted, Quoted };
+    /// <summary>Quotation accepted / renewal contract signed, the term is extended once the renewal contract is paid (ExtendOn = PAYMENT).</summary>
+    public const string AwaitingPayment = "AWAITING_PAYMENT";
+    public static readonly string[] All = { Open, Contacted, Quoted, AwaitingPayment, Won, Lost };
+    public static readonly string[] Active = { Open, Contacted, Quoted, AwaitingPayment };
+    /// <summary>SQL list of <see cref="Active"/>.</summary>
+    public const string ActiveSql = "('OPEN','CONTACTED','QUOTED','AWAITING_PAYMENT')";
     /// <summary>Statuses a user may set through POST renewals/{id}/status (QUOTED comes with the renewal quotation). WON is only reached through an accepted renewal
     /// quotation or a signed renewal contract (the term end date is extended at that moment).</summary>
     public static readonly string[] ManualTargets = { Open, Contacted, Lost };
@@ -82,7 +89,11 @@ public static class RenewalStatuses
 public static class RenewalLogTypes
 {
     public const string Created = "CREATED", Contact = "CONTACT", Response = "RESPONSE", Status = "STATUS", Quotation = "QUOTATION",
-        Won = "WON", Lost = "LOST", Reopened = "REOPENED", Expired = "EXPIRED", Owner = "OWNER", System = "SYSTEM";
+        Won = "WON", Lost = "LOST", Reopened = "REOPENED", Expired = "EXPIRED", Owner = "OWNER", System = "SYSTEM",
+        /// <summary>Quotation accepted / contract signed while the term waits for the payment (migration 1131).</summary>
+        Accepted = "ACCEPTED",
+        /// <summary>A payment of the renewal contract was confirmed (progress towards the full payment).</summary>
+        Payment = "PAYMENT";
 }
 
 public static class RenewalChannels
@@ -109,6 +120,19 @@ public static class RenewalEvents
     public static readonly string[] All = { Succeeded, Expired, ServiceExpiring };
 }
 
+/// <summary>
+/// When the renewed term is extended (sales.RenewalCases.ExtendOn, migration 1131): on acceptance of the renewal quotation / signature of the
+/// renewal contract, or only once the renewal contract is fully paid. New cases take the core.Settings value <see cref="SettingsKey"/>.
+/// </summary>
+public static class RenewalExtendOn
+{
+    public const string Acceptance = "ACCEPTANCE", Payment = "PAYMENT";
+    public static readonly string[] All = { Acceptance, Payment };
+    public const string SettingsKey = "renewals.extension";
+    /// <summary>Used when the setting is missing or unreadable (the spec: track the payment, then set the new term date).</summary>
+    public const string Default = Payment;
+}
+
 public static class RenewalWorkflow
 {
     private static readonly Dictionary<string, string[]> Allowed = new()
@@ -116,6 +140,7 @@ public static class RenewalWorkflow
         [RenewalStatuses.Open] = new[] { RenewalStatuses.Contacted, RenewalStatuses.Quoted, RenewalStatuses.Lost },
         [RenewalStatuses.Contacted] = new[] { RenewalStatuses.Quoted, RenewalStatuses.Lost },
         [RenewalStatuses.Quoted] = new[] { RenewalStatuses.Contacted, RenewalStatuses.Lost },
+        [RenewalStatuses.AwaitingPayment] = new[] { RenewalStatuses.Lost },
         [RenewalStatuses.Lost] = new[] { RenewalStatuses.Open },
         [RenewalStatuses.Won] = Array.Empty<string>(),
     };

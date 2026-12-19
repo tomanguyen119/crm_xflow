@@ -111,6 +111,13 @@ public class RenewalApiTests : IClassFixture<AutomationApiFactory>
         return await GetAsync(client, $"/api/v1/renewals/{terms.GetProperty("caseId").GetInt64()}");
     }
 
+    /// <summary>New cases extend on PAYMENT by default (migration 1131); these tests cover the ACCEPTANCE mode (see RenewalPaymentTests).</summary>
+    private async Task ExtendOnAcceptanceAsync(long caseId)
+    {
+        await using var c = await _f.OpenAsync();
+        await c.ExecuteAsync("UPDATE sales.RenewalCases SET ExtendOn='ACCEPTANCE' WHERE Id=@caseId", new { caseId });
+    }
+
     private async Task AcceptQuotationAsync(HttpClient staff, HttpClient manager, long quotationId)
     {
         await PostAsync(staff, $"/api/v1/quotations/{quotationId}/submit");
@@ -145,6 +152,7 @@ public class RenewalApiTests : IClassFixture<AutomationApiFactory>
         rc.GetProperty("status").GetString().Should().Be("OPEN");
         rc.GetProperty("caseType").GetString().Should().Be("HOSTING");
         rc.GetProperty("ownerUserId").GetInt64().Should().Be(staffId, "owner = contract owner");
+        await ExtendOnAcceptanceAsync(caseId);
 
         // listed in the pipeline (window 30) and in the expiring list
         var list = await GetAsync(staff, "/api/v1/renewals?windowDays=30&caseType=HOSTING&activeOnly=true");
@@ -209,6 +217,7 @@ public class RenewalApiTests : IClassFixture<AutomationApiFactory>
         var rc = await PostAsync(staff, $"/api/v1/service-terms/{termId}/renewal-case");
         var caseId = rc.GetProperty("id").GetInt64();
         (await PostAsync(staff, $"/api/v1/service-terms/{termId}/renewal-case")).GetProperty("id").GetInt64().Should().Be(caseId, "one case per term and end date");
+        await ExtendOnAcceptanceAsync(caseId);
 
         var quotationId = (await PostAsync(staff, $"/api/v1/renewals/{caseId}/quotation", new { periods = 1 })).GetProperty("quotationId").GetInt64();
         await PostAsync(staff, $"/api/v1/quotations/{quotationId}/submit");
@@ -284,6 +293,7 @@ public class RenewalApiTests : IClassFixture<AutomationApiFactory>
         var rc = await CaseOfTermAsync(staff, termId);
         rc.GetProperty("caseType").GetString().Should().Be("WARRANTY");
         var caseId = rc.GetProperty("id").GetInt64();
+        await ExtendOnAcceptanceAsync(caseId);
         var quoted = await PostAsync(staff, $"/api/v1/renewals/{caseId}/quotation", new { periods = 1, note = "Đề xuất gói bảo trì năm đầu" });
         var quotationId = quoted.GetProperty("quotationId").GetInt64();
         var q = await GetAsync(staff, $"/api/v1/quotations/{quotationId}");

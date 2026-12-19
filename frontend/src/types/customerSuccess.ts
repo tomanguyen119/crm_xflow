@@ -1,7 +1,7 @@
 /** Customer 360 / installed base / customer success (backend CustomerSuccessController). */
 
 export type HealthBand = 'HEALTHY' | 'AT_RISK' | 'CRITICAL';
-export type HealthFactorCode = 'OVERDUE_DEBT' | 'SLA_BREACHES' | 'OPEN_TICKETS' | 'LOW_CSAT' | 'LATE_PROJECTS' | 'INACTIVITY' | 'EXPIRING_SERVICES';
+export type HealthFactorCode = 'OVERDUE_DEBT' | 'SLA_BREACHES' | 'OPEN_TICKETS' | 'LOW_CSAT' | 'LATE_PROJECTS' | 'INACTIVITY' | 'EXPIRING_SERVICES' | 'LOW_USAGE';
 export type UpsellKind = 'MISSING_PRODUCT' | 'MISSING_MODULE' | 'NEAR_LICENCE_LIMIT';
 
 export interface HealthFactor { code: HealthFactorCode; weight: number; penalty: number; severity: number; value: number | null }
@@ -47,6 +47,8 @@ export interface InstalledProduct {
   unit: string;
   activeUsers: number | null;
   activeUsersUpdatedAt: string | null;
+  /** Where the active-user count came from: the customer's system (integration API) or a staff entry. */
+  activeUsersSource?: 'API' | 'MANUAL' | null;
   contractId: number;
   contractCode: string;
   contractStatus: string;
@@ -110,6 +112,7 @@ export interface HealthSettings {
   weightLateProjects: number;
   weightInactivity: number;
   weightExpiringServices: number;
+  weightLowUsage: number;
   overdueDaysForFullPenalty: number;
   openTicketsForFullPenalty: number;
   slaBreachesForFullPenalty: number;
@@ -122,16 +125,19 @@ export interface HealthSettings {
   healthyMinScore: number;
   atRiskMinScore: number;
   licenceUsageThresholdPercent: number;
+  lowUsageThresholdPercent: number;
+  usageLookbackDays: number;
 }
 
 export const HEALTH_WEIGHT_KEYS = [
-  'weightOverdueDebt', 'weightSlaBreaches', 'weightOpenTickets', 'weightLowCsat', 'weightLateProjects', 'weightInactivity', 'weightExpiringServices',
+  'weightOverdueDebt', 'weightSlaBreaches', 'weightOpenTickets', 'weightLowCsat', 'weightLateProjects', 'weightInactivity', 'weightExpiringServices', 'weightLowUsage',
 ] as const satisfies readonly (keyof HealthSettings)[];
 
 export const HEALTH_THRESHOLD_KEYS = [
   'overdueDaysForFullPenalty', 'openTicketsForFullPenalty', 'slaBreachesForFullPenalty', 'slaLookbackDays', 'csatTarget', 'csatLookbackDays',
   'inactivityWarnDays', 'inactivityFullDays', 'expiringWithinDays', 'healthyMinScore', 'atRiskMinScore', 'licenceUsageThresholdPercent',
+  'lowUsageThresholdPercent', 'usageLookbackDays',
 ] as const satisfies readonly (keyof HealthSettings)[];
 
-/** Sum of the seven weights (must be 100 for the backend to accept the settings). */
+/** Sum of the weights (must be 100 for the backend to accept the settings). */
 export const totalWeight = (s: HealthSettings): number => HEALTH_WEIGHT_KEYS.reduce((a, k) => a + (Number(s[k]) || 0), 0);

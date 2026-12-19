@@ -16,7 +16,7 @@ export interface DueDateProposal {
 }
 
 export interface TicketConversion {
-  id: number; ticketId: number; ticketCode: string; ticketTitle: string; ticketStatus: string; targetType: 'OPPORTUNITY' | 'CHANGE_REQUEST'; targetId: number;
+  id: number; ticketId: number; ticketCode: string; ticketTitle: string; ticketStatus: string; targetType: 'OPPORTUNITY' | 'CHANGE_REQUEST' | 'BUG'; targetId: number;
   targetCode?: string | null; targetTitle?: string | null; targetStatus?: string | null; targetKind?: string | null; note?: string | null; createdByName?: string | null; createdAt: string;
 }
 

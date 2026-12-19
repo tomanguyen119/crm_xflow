@@ -373,14 +373,16 @@ WHERE x.TicketId=@ticketId AND x.TargetType='OPPORTUNITY' AND o.IsDeleted=0 AND 
 
     private const string ConversionSelect = @"
 SELECT x.Id, x.TicketId, t.Code AS TicketCode, t.Title AS TicketTitle, t.Status AS TicketStatus, x.TargetType, x.TargetId,
-  COALESCE(o.Code, cr.Code) AS TargetCode, COALESCE(o.Name, cr.Title) AS TargetTitle, COALESCE(o.Stage, cr.Status) AS TargetStatus, cr.Kind AS TargetKind,
+  COALESCE(o.Code, cr.Code, bg.Code) AS TargetCode, COALESCE(o.Name, cr.Title, bg.Title) AS TargetTitle, COALESCE(o.Stage, cr.Status, bg.Status) AS TargetStatus,
+  cr.Kind AS TargetKind,
   x.Note, u.FullName AS CreatedByName, x.CreatedAt
 FROM sup.TicketConversions x JOIN sup.Tickets t ON t.Id=x.TicketId
 LEFT JOIN crm.Opportunities o ON x.TargetType='OPPORTUNITY' AND o.Id=x.TargetId
 LEFT JOIN sup.ChangeRequests cr ON x.TargetType='CHANGE_REQUEST' AND cr.Id=x.TargetId
+LEFT JOIN sup.Bugs bg ON x.TargetType='BUG' AND bg.Id=x.TargetId
 LEFT JOIN sec.Users u ON u.Id=x.CreatedBy";
 
-    /// <summary>Opportunities and change requests / upgrade projects created from the ticket (staff only).</summary>
+    /// <summary>Opportunities, change requests / upgrade projects and bugs created from the ticket (staff only).</summary>
     public async Task<IReadOnlyList<TicketConversionDto>> ListConversionsAsync(long ticketId, CancellationToken ct = default)
     {
         RequireStaff(SupportPermissions.TicketsView);

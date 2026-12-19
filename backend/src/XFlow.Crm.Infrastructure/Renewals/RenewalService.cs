@@ -29,7 +29,9 @@ t.RenewalPrice, t.BillingCycle, t.Currency, rc.ContractId, c.Code AS ContractCod
 t.ProductId, pr.Name AS ProductName, pr.ProductLine, rc.Status, rc.OwnerUserId, u.FullName AS OwnerName,
 COALESCE(ql.Id, rc.QuotationId) AS QuotationId, COALESCE(ql.Code, q.Code) AS QuotationCode, ql.Status AS QuotationStatus, ql.TotalAmount AS QuotationTotal,
 rc.RenewalContractId, rcc.Code AS RenewalContractCode, rc.ProposedPeriods, rc.ProposedMonths, rc.ProposedUnitPrice, rc.NewEndDate, rc.LastContactAt,
-rc.LastResponse, rc.NextFollowUpDate, rc.LostReason, rc.ClosedAt, rc.ExpiredAt, rc.CreatedAt, rc.UpdatedAt, rc.RowVersion AS RowVersionRaw";
+rc.LastResponse, rc.NextFollowUpDate, rc.LostReason, rc.ClosedAt, rc.ExpiredAt, rc.CreatedAt, rc.UpdatedAt, rc.RowVersion AS RowVersionRaw,
+rc.ExtendOn, rc.AcceptedAt, rcc.Status AS RenewalContractStatus, rcc.TotalAmount AS RenewalContractTotal, pay.PaidAmount, pay.InstallmentCount,
+pay.PaidInstallmentCount, pay.NextDueDate";
 
     private const string From = @"sales.RenewalCases rc
 JOIN sales.ServiceTerms t ON t.Id = rc.ServiceTermId
@@ -40,7 +42,13 @@ LEFT JOIN sec.Users u ON u.Id = rc.OwnerUserId
 LEFT JOIN sales.Quotations q ON q.Id = rc.QuotationId
 OUTER APPLY (SELECT TOP 1 q2.Id, q2.Code, q2.Status, q2.TotalAmount FROM sales.Quotations q2
              WHERE q.Id IS NOT NULL AND q2.QuotationGroupId = q.QuotationGroupId AND q2.IsDeleted = 0 ORDER BY q2.VersionNo DESC) ql
-LEFT JOIN sales.Contracts rcc ON rcc.Id = rc.RenewalContractId";
+LEFT JOIN sales.Contracts rcc ON rcc.Id = rc.RenewalContractId
+OUTER APPLY (SELECT
+    (SELECT COALESCE(SUM(p.Amount), 0) FROM sales.Payments p WHERE p.ContractId = rcc.Id AND p.Status = 'CONFIRMED' AND p.IsDeleted = 0) AS PaidAmount,
+    (SELECT COUNT(*) FROM sales.PaymentSchedules s WHERE s.ContractId = rcc.Id AND s.Status <> 'CANCELLED') AS InstallmentCount,
+    (SELECT COUNT(*) FROM sales.PaymentSchedules s WHERE s.ContractId = rcc.Id AND s.Status = 'PAID') AS PaidInstallmentCount,
+    (SELECT MIN(s.DueDate) FROM sales.PaymentSchedules s WHERE s.ContractId = rcc.Id AND s.Status IN ('PENDING','PARTIAL')) AS NextDueDate
+  WHERE rcc.Id IS NOT NULL) pay";
 
     private static readonly Dictionary<string, string> Sort = new()
     {
@@ -73,7 +81,7 @@ LEFT JOIN sales.Contracts rcc ON rcc.Id = rc.RenewalContractId";
         var (scope, p) = RenewalScope.For(_user);
         var where = $"c.IsDeleted = 0 AND {scope}";
         if (!string.IsNullOrWhiteSpace(q.Status)) { where += " AND rc.Status = @status"; p.Add("status", q.Status); }
-        if (q.ActiveOnly) where += " AND rc.Status IN ('OPEN','CONTACTED','QUOTED')";
+        if (q.ActiveOnly) where += " AND rc.Status IN " + RenewalStatuses.ActiveSql;
         if (!string.IsNullOrWhiteSpace(q.CaseType)) { where += " AND rc.CaseType = @caseType"; p.Add("caseType", q.CaseType); }
         if (q.OwnerUserId is not null) { where += " AND rc.OwnerUserId = @owner"; p.Add("owner", q.OwnerUserId); }
         if (!string.IsNullOrWhiteSpace(q.ProductLine)) { where += " AND pr.ProductLine = @line"; p.Add("line", q.ProductLine); }
@@ -95,7 +103,11 @@ LEFT JOIN sales.Contracts rcc ON rcc.Id = rc.RenewalContractId";
     private void FillDays(IEnumerable<RenewalCaseDto> rows)
     {
         var today = Today;
-        foreach (var r in rows) r.DaysRemaining = ((r.TermEndDate ?? today) - today).Days;
+        foreach (var r in rows)
+        {
+            r.DaysRemaining = ((r.TermEndDate ?? today) - today).Days;
+            r.PaymentStatus = RenewalPaymentStatuses.Of(r, today);
+        }
     }
 
     public async Task<PagedResult<ServiceTermDto>> ExpiringAsync(ExpiringTermQuery q, PageRequest page, CancellationToken ct = default)

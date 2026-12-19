@@ -3,7 +3,7 @@ import { formatMoney, formatNumber } from '@/lib/format';
 
 export const AGENT_TYPES = ['SALES', 'MARKETING', 'PROJECT', 'SUPPORT', 'MANAGEMENT'] as const;
 export const AI_ACTION_TYPES = ['CREATE_TASK', 'CREATE_ACTIVITY', 'UPDATE_LEAD_STATUS', 'ASSIGN_OWNER', 'QUOTATION_NOTES', 'SEND_MESSAGE',
-  'QUOTATION_DRAFT', 'CAMPAIGN_DRAFT', 'TEMPLATE_DRAFT', 'TICKET_REPLY', 'TICKET_ASSIGN'] as const;
+  'QUOTATION_DRAFT', 'CAMPAIGN_DRAFT', 'TEMPLATE_DRAFT', 'TICKET_REPLY', 'TICKET_ASSIGN', 'TICKET_CLASSIFY', 'MEETING_MINUTES'] as const;
 export const AI_ACTION_STATUSES = ['PROPOSED', 'CONFIRMED', 'EXECUTED', 'FAILED', 'REJECTED'] as const;
 export const AI_OUTCOMES = ['COMPLETED', 'REFUSED', 'MAX_ITERATIONS', 'BUDGET_EXCEEDED', 'MAX_TOKENS', 'ERROR'] as const;
 /** Business error codes of the AI endpoints that get a dedicated message. */
@@ -175,6 +175,16 @@ export function actionPreview(a: Pick<AgentAction, 'actionType' | 'payload'>): P
       return [{ label: 'visibility', to: p.isInternal ? 'INTERNAL' : 'PUBLIC' }, { label: 'body', to: p.body, multiline: true }];
     case 'TICKET_ASSIGN':
       return [{ label: 'assignee', from: str(p.fromAssigneeName), to: p.assigneeName ?? p.assigneeUserId }];
+    case 'TICKET_CLASSIFY':
+      return [
+        { label: 'ticket', to: p.ticketCode }, { label: 'ticketType', from: p.fromTicketType, to: p.ticketType },
+        { label: 'ticketPriority', from: p.fromPriority, to: p.priority }, { label: 'ticketImpact', from: p.fromImpact, to: p.impact },
+      ];
+    case 'MEETING_MINUTES':
+      return [
+        { label: 'project', to: p.projectCode }, { label: 'meeting', to: p.meetingTitle },
+        { label: 'minutes', from: str(p.currentMinutes), to: p.minutes, multiline: true },
+      ];
     default:
       return Object.entries(p).map(([k, v]) => ({ label: k, to: typeof v === 'object' ? JSON.stringify(v) : v }));
   }

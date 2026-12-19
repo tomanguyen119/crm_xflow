@@ -92,7 +92,36 @@ public sealed class RenewalCaseDto : VersionedDto
     public DateTime? ExpiredAt { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    /// <summary>When the term is extended: ACCEPTANCE (quotation accepted / contract signed) or PAYMENT (renewal contract fully paid).</summary>
+    public string ExtendOn { get; set; } = "";
+    public DateTime? AcceptedAt { get; set; }
+    public string? RenewalContractStatus { get; set; }
+    public decimal? RenewalContractTotal { get; set; }
+    public decimal? PaidAmount { get; set; }
+    public int? InstallmentCount { get; set; }
+    public int? PaidInstallmentCount { get; set; }
+    public DateTime? NextDueDate { get; set; }
+    /// <summary>NONE (no renewal contract) / UNPAID / PARTIAL / OVERDUE / PAID.</summary>
+    public string PaymentStatus { get; set; } = RenewalPaymentStatuses.None;
     public List<RenewalLogDto>? Logs { get; set; }
+}
+
+public static class RenewalPaymentStatuses
+{
+    public const string None = "NONE", Unpaid = "UNPAID", Partial = "PARTIAL", Overdue = "OVERDUE", Paid = "PAID";
+
+    public static string Of(RenewalCaseDto c, DateTime today)
+    {
+        if (c.RenewalContractId is null) return None;
+        var state = new RenewalPaymentState
+        {
+            TotalAmount = c.RenewalContractTotal ?? 0, PaidAmount = c.PaidAmount ?? 0, InstallmentCount = c.InstallmentCount ?? 0,
+            PaidInstallmentCount = c.PaidInstallmentCount ?? 0, NextDueDate = c.NextDueDate
+        };
+        if (state.FullyPaid) return Paid;
+        if (state.NextDueDate is { } due && due.Date < today) return Overdue;
+        return state.PaidAmount > 0 ? Partial : Unpaid;
+    }
 }
 
 public sealed class RenewalLogDto
@@ -113,6 +142,9 @@ public sealed class RenewalLogDto
 public sealed record RenewalSettingsDto(IReadOnlyList<int> DaysBefore, IReadOnlyList<int> DaysAfter, int WindowDays, int LookbackDays,
     DateTime? UpdatedAt, long? UpdatedBy);
 
+/// <summary>When new renewal cases extend the term (core.Settings renewals.extension): ACCEPTANCE or PAYMENT. Own ETag (settings concurrency).</summary>
+public sealed record RenewalExtensionDto(string ExtendOn, DateTime? UpdatedAt, long? UpdatedBy);
+
 // ------------------------------ requests ------------------------------
 public sealed record ServiceTermRequest(long? ContractId, string? TermType, string? Name, long? ProductId, DateTime? StartDate, DateTime? EndDate,
     decimal? RenewalPrice, decimal? VatPercent, string? BillingCycle, string? Notes, string? RowVersion);
@@ -128,6 +160,8 @@ public sealed record RenewalOwnerRequest(long? OwnerUserId);
 public sealed record RenewalQuotationCreateRequest(int? Periods, DateTime? ValidUntil, string? Note);
 
 public sealed record RenewalSettingsRequest(List<int>? DaysBefore, List<int>? DaysAfter);
+
+public sealed record RenewalExtensionRequest(string? ExtendOn);
 
 public sealed record RenewalCaseQuery(string? Status, string? CaseType, long? OwnerUserId, string? ProductLine, int? WindowDays, long? CustomerId,
     long? ContractId, bool ActiveOnly = false);

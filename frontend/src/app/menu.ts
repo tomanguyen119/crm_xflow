@@ -98,7 +98,7 @@ export const menu: MenuGroup[] = [
     key: 'support', label: 'support', items: [
       { key: 'portalUsers', label: 'customerPortal', to: '/system/users?userType=CUSTOMER', icon: MonitorSmartphone, perm: P.UsersView },
       { key: 'tickets', label: 'tickets', to: '/tickets', icon: LifeBuoy, perm: P.TicketsView },
-      { key: 'bugs', label: 'bugs', to: '/tickets?ticketType=BUG', icon: Bug, perm: P.TicketsView },
+      { key: 'bugs', label: 'bugs', to: '/bugs', icon: Bug, perm: P.BugsView },
       { key: 'changeRequests', label: 'changeRequests', to: '/change-requests', icon: CalendarRange, perm: P.TicketsView },
       { key: 'sla', label: 'slaPolicies', to: '/sla-policies', icon: Globe, perm: P.TicketsView },
       { key: 'kb', label: 'knowledgeBase', to: '/kb', icon: BookOpen, perm: P.TicketsView },

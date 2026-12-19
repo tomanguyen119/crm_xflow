@@ -46,6 +46,7 @@ XFLOW_CRM_CALLBACK_SECRET=xcs_...   # chỉ khi nhận callback (mục 9)
 | `customer.read` | `GET customers/status` (mục 14) |
 | `license.activate` | `licenses/activate` (mục 13) |
 | `license.read` | `licenses/verify` (mục 13) |
+| `usage.write` | `usage` (mục 14b) |
 
 `GET ping` không cần scope. 4 website có sẵn được cấp `lead.write, trial.write, events.write`; admin bật thêm scope trong tab *Chi tiết*.
 
@@ -75,6 +76,7 @@ Base URL: `https://<crm-host>` – chỉ chấp nhận **HTTPS**. Body tối đa
 | GET | `/api/integration/v1/customers/status?externalRef=…` hoặc `?email=…` | – | Trạng thái đăng ký / dùng thử / bản quyền (mục 14) |
 | POST | `/api/integration/v1/licenses/activate` | – | Kích hoạt mã bản quyền (mục 13) |
 | POST | `/api/integration/v1/licenses/verify` | – | Kiểm tra mã bản quyền (mục 13) |
+| POST | `/api/integration/v1/usage` | – | Số người dùng thực tế của sản phẩm khách đang dùng (mục 14b, scope `usage.write`) |
 
 Tài liệu tương tác cho đội website: trong CRM **Hệ thống → Tài liệu API tích hợp** (`/integration/docs`, sinh từ `GET /api/v1/integration/catalog`),
 và nhóm thẻ **Integration Hub** trong OpenAPI/Swagger.
@@ -550,6 +552,40 @@ trả về trạng thái của các đăng ký **do chính ứng dụng gửi**,
 ```
 
 404 khi không có đăng ký nào khớp.
+
+## 14b. Gửi dữ liệu sử dụng sản phẩm (`POST /api/integration/v1/usage`, scope `usage.write`)
+
+Sản phẩm (bản cloud / máy chủ của khách) hoặc website quản trị gửi định kỳ **số người dùng đang hoạt động** cho từng sản phẩm / phân hệ khách đang dùng.
+CRM dùng số liệu này cho điểm sức khỏe khách hàng (yếu tố "Ít người dùng thực tế") và gợi ý bán thêm khi khách sắp vượt số lượng bản quyền.
+Ký như các endpoint khác; cấp scope `usage.write` cho ứng dụng tại **Hệ thống → Ứng dụng tích hợp**. Không cần `Idempotency-Key`: gửi lại đúng
+`measuredAt` của cùng sản phẩm được nhận ra là trùng và không ghi hai lần.
+
+```json
+{ "taxCode": "0312345678", "externalRef": "tenant-abc", "measuredAt": "2026-12-18T17:00:00Z",
+  "items": [ { "productCode": "HRO-CLOUD", "activeUsers": 182 }, { "productCode": "HRO-CLOUD", "moduleCode": "PAYROLL", "activeUsers": 95 } ] }
+```
+
+| Trường | Bắt buộc | Quy tắc |
+|---|---|---|
+| `taxCode` / `externalRef` | ít nhất một | `taxCode` (≤ 20) là mã số thuế khách hàng trong CRM; `externalRef` (≤ 200) là mã mà **chính ứng dụng này** đã gửi khi đăng ký lead / dùng thử (đã chuyển thành khách hàng). Gửi cả hai mà trỏ tới hai khách khác nhau → 422 `customer_mismatch`. |
+| `measuredAt` | không | ISO 8601, mặc định thời điểm nhận; không ở tương lai (cho phép lệch 5 phút), không cũ hơn 1 năm. |
+| `items[]` | có | 1–100 mục; mỗi cặp `productCode` + `moduleCode` chỉ xuất hiện một lần. |
+| `items[].productCode` | có | Mã sản phẩm trong CRM (≤ 50, không phân biệt hoa thường). |
+| `items[].moduleCode` | không | Mã phân hệ (≤ 50); bỏ trống = toàn bộ sản phẩm. |
+| `items[].activeUsers` | có | Số nguyên 0..1.000.000. |
+
+**200 OK**:
+
+```json
+{ "accepted": true, "measuredAt": "2026-12-18T17:00:00Z", "applied": 1, "historyOnly": 0,
+  "items": [ { "productCode": "HRO-CLOUD", "moduleCode": null, "activeUsers": 182, "status": "applied" },
+             { "productCode": "HRO-CLOUD", "moduleCode": "PAYROLL", "status": "not_installed", "message": "…" } ] }
+```
+
+`status` của từng mục: `applied` (số liệu mới nhất, đã cập nhật), `history_only` (cũ hơn số liệu hiện có, chỉ lưu lịch sử), `duplicate` (đã nhận
+đúng lần đo này), `not_installed` (khách không có sản phẩm / phân hệ đang hiệu lực). Lỗi: 400 `validation_failed` (xem `errors`, ví dụ
+`items[0].activeUsers`), 404 không tìm thấy khách hàng, 422 `customer_mismatch`, 403 `insufficient_scope` khi ứng dụng không có scope `usage.write`. CRM không trả về
+dữ liệu nội bộ (điểm sức khỏe, người phụ trách).
 
 ## 15. Checklist trước khi go-live
 

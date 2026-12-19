@@ -56,6 +56,13 @@ public sealed class RenewalsController : ControllerBase
 
     [HttpPut("settings"), HasPermission(Permissions.SettingsManage)]
     public Task<RenewalSettingsDto> PutSettings([FromBody] RenewalSettingsRequest body, CancellationToken ct) => _settings.UpdateAsync(body, ct);
+
+    /// <summary>When new renewal cases extend the term: on acceptance or once the renewal contract is fully paid (migration 1131).</summary>
+    [HttpGet("settings/extension"), HasPermission(RenewalPermissions.View)]
+    public Task<RenewalExtensionDto> GetExtension(CancellationToken ct) => _settings.GetExtensionAsync(ct);
+
+    [HttpPut("settings/extension"), HasPermission(Permissions.SettingsManage)]
+    public Task<RenewalExtensionDto> PutExtension([FromBody] RenewalExtensionRequest body, CancellationToken ct) => _settings.UpdateExtensionAsync(body, ct);
 }
 
 /// <summary>Renewable service terms of contracts (licence maintenance, hosting, support, warranty).</summary>
