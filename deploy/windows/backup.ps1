@@ -74,13 +74,13 @@ try {
     switch ($Type) {
         'full' { Invoke-Backup 'full' }
         'diff' {
-            if ((Get-BackupFiles 'full').Count -eq 0) { Write-Log 'INFO' 'no full backup yet: taking a full backup instead'; Invoke-Backup 'full' }
+            if (@(Get-BackupFiles 'full').Count -eq 0) { Write-Log 'INFO' 'no full backup yet: taking a full backup instead'; Invoke-Backup 'full' }
             else { Invoke-Backup 'diff' }
         }
         'log' {
             $model = Invoke-Sql "SELECT recovery_model_desc FROM sys.databases WHERE name = N'$($db.Replace("'", "''"))'" -Scalar
             if ($model -ne 'FULL') { Write-Log 'WARN' "recovery model is '$model': log backups need FULL (ALTER DATABASE [$db] SET RECOVERY FULL, then a full backup)"; exit 0 }
-            if ((Get-BackupFiles 'full').Count -eq 0) { Write-Log 'INFO' 'no full backup yet: taking a full backup first'; Invoke-Backup 'full' }
+            if (@(Get-BackupFiles 'full').Count -eq 0) { Write-Log 'INFO' 'no full backup yet: taking a full backup first'; Invoke-Backup 'full' }
             Invoke-Backup 'log'
         }
         'storage' {
@@ -97,7 +97,7 @@ try {
             $ret = $cfg.RetentionDays
             $removed = 0
             foreach ($kind in @('full', 'diff', 'log')) {
-                $files = Get-BackupFiles $kind
+                $files = @(Get-BackupFiles $kind)
                 $limit = (Get-Date).AddDays(-[int]$ret.$kind)
                 $newest = $null
                 if ($files.Count -gt 0) { $newest = $files[$files.Count - 1].FullName }
