@@ -76,10 +76,12 @@ public sealed class AnthropicChatClient : IAiChatClient
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            Foundation.CrmTelemetry.RecordAiError("chat");
             throw new AiProviderException("The AI provider did not answer in time.", null, ex);
         }
         catch (HttpRequestException ex)
         {
+            Foundation.CrmTelemetry.RecordAiError("chat");
             throw new AiProviderException("The AI provider could not be reached: " + ex.Message, null, ex);
         }
         using (res)
@@ -88,10 +90,14 @@ public sealed class AnthropicChatClient : IAiChatClient
             {
                 var msg = TryError(json) ?? json[..Math.Min(json.Length, 300)];
                 _log.LogWarning("Anthropic API returned {Status}: {Message}", (int)res.StatusCode, msg);
+                Foundation.CrmTelemetry.RecordAiError("chat");
                 throw new AiProviderException($"Anthropic API {(int)res.StatusCode}: {msg}", (int)res.StatusCode);
             }
         }
-        return Parse(json, model);
+        var parsed = Parse(json, model);
+        Foundation.CrmTelemetry.RecordAiUsage("chat", parsed.Model, parsed.Usage.InputTokens, parsed.Usage.OutputTokens,
+            parsed.Usage.CacheReadTokens, parsed.Usage.CacheWriteTokens);
+        return parsed;
     }
 
     /// <summary>Parses a Messages API response body.</summary>

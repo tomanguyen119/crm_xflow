@@ -5,6 +5,7 @@ using XFlow.Crm.Core.Automation;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Automation;
 
@@ -51,6 +52,9 @@ OUTPUT INSERTED.Id, INSERTED.EventType, INSERTED.EntityType, INSERTED.EntityId, 
 
     private async Task DispatchOneAsync(DomainEventEnvelope evt, CancellationToken ct)
     {
+        using var activity = CrmTelemetry.ActivitySource.StartActivity("outbox.dispatch " + evt.EventType);
+        activity?.SetTag("crm.event.id", evt.Id);
+        activity?.SetTag("crm.event.type", evt.EventType);
         string? error = null;
         HashSet<string> done;
         await using (var conn = await _db.OpenAsync(ct))
@@ -87,10 +91,13 @@ INSERT INTO wf.DomainEventHandlerRuns (DomainEventId, HandlerName) VALUES (@Id, 
         {
             await c.ExecuteAsync(new CommandDefinition(@"UPDATE wf.DomainEvents SET Status='PROCESSED', ProcessedAt=@now, LockedUntil=NULL, LastError=NULL
 WHERE Id=@Id", new { evt.Id, now = _clock.UtcNow }));
+            CrmTelemetry.OutboxEvents.Add(1, new KeyValuePair<string, object?>("result", "processed"), new KeyValuePair<string, object?>("event_type", evt.EventType));
             return;
         }
         var attempts = await c.ExecuteScalarAsync<int>("SELECT Attempts FROM wf.DomainEvents WHERE Id=@Id", new { evt.Id });
         var failed = attempts >= MaxAttempts;
+        CrmTelemetry.OutboxEvents.Add(1, new KeyValuePair<string, object?>("result", failed ? "failed" : "retry"), new KeyValuePair<string, object?>("event_type", evt.EventType));
+        activity?.SetStatus(System.Diagnostics.ActivityStatusCode.Error, error.Length > 200 ? error[..200] : error);
         await c.ExecuteAsync(new CommandDefinition(@"UPDATE wf.DomainEvents SET Status=@status, LockedUntil=@until, LastError=@error WHERE Id=@Id",
             new
             {

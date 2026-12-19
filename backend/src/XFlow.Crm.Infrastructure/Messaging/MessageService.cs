@@ -11,6 +11,8 @@ using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Messaging;
 using XFlow.Crm.Infrastructure.Data;
 
+using XFlow.Crm.Infrastructure.Foundation;
+
 namespace XFlow.Crm.Infrastructure.Messaging;
 
 public sealed class MessagingOptions
@@ -108,6 +110,13 @@ public sealed class MessageService : IMessageDispatcher
     public Task<SendResult> SendAsync(OutboundMessage message, CancellationToken ct = default) => SendAsync(message, new SendOptions(), ct);
 
     public async Task<SendResult> SendAsync(OutboundMessage m, SendOptions options, CancellationToken ct = default)
+    {
+        var result = await SendCoreAsync(m, options, ct);
+        CrmTelemetry.RecordMessage(m.Channel, result.Status, m.Purpose);
+        return result;
+    }
+
+    private async Task<SendResult> SendCoreAsync(OutboundMessage m, SendOptions options, CancellationToken ct)
     {
         if (!Channels.Sendable.Contains(m.Channel)) throw ValidationException.For("channel", $"Unknown channel '{m.Channel}'");
         if (!MessagePurposes.All.Contains(m.Purpose)) throw ValidationException.For("purpose", $"Unknown purpose '{m.Purpose}'");
