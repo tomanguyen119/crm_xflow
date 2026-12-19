@@ -153,13 +153,13 @@ function Set-JsonValue($obj, [string[]]$path, $value) {
     $node = $obj
     for ($i = 0; $i -lt $path.Length - 1; $i++) {
         $name = $path[$i]
-        if (-not ($node.PSObject.Properties.Name -contains $name)) {
+        if ($null -eq $node.PSObject.Properties[$name]) {
             $node | Add-Member -NotePropertyName $name -NotePropertyValue (New-Object PSObject)
         }
         $node = $node.$name
     }
     $leaf = $path[$path.Length - 1]
-    if ($node.PSObject.Properties.Name -contains $leaf) { $node.$leaf = $value }
+    if ($null -ne $node.PSObject.Properties[$leaf]) { $node.$leaf = $value }
     else { $node | Add-Member -NotePropertyName $leaf -NotePropertyValue $value }
 }
 
