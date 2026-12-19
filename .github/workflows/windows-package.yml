@@ -82,6 +82,9 @@ jobs:
         run: |
           $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq "CN=$env:DOMAIN" } | Select-Object -First 1
           $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($cert); $store.Close()
+          # Node.js (Playwright's API client in global-setup) does not read the Windows store: give it the certificate as PEM
+          $pem = "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks') + "`n-----END CERTIFICATE-----`n"
+          [IO.File]::WriteAllText('C:\test-ca.pem', $pem)
       - name: Smoke checks through IIS
         run: |
           function Check($cond, $msg) { if (-not $cond) { throw "FAILED: $msg" } else { Write-Host "ok  $msg" } }
@@ -114,6 +117,7 @@ jobs:
           E2E_BASE_URL: https://crm.xflow.test
           E2E_EMAIL: admin@xflow.test
           E2E_PASSWORD: "E2e-Admin-Passw0rd!2026"
+          NODE_EXTRA_CA_CERTS: C:\test-ca.pem
         run: |
           npm ci --no-audit --no-fund
           npx playwright install chromium
