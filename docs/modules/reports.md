@@ -86,5 +86,41 @@ description required ≤ 500. `PUT` needs `rowVersion` (409 on conflict); `DELET
 (entity `PROJECT_COST`). Response (`ProjectCostSummary`): `projectId, budget, actualCost, variance, usedPercent, canManage,
 byCategory, entries`.
 
+## Dashboards: filters, drill-down and export
+Code: `Infrastructure/Reporting/ReportingService.Drill.cs`, `ReportingService.Export.cs`, `Api/Controllers/Reporting/DashboardExportController.cs`;
+UI `pages/dashboard/DashboardPage.tsx` (filters, export buttons), `DashboardRenderer.tsx` (clickable KPI tiles and chart bars),
+`lib/dashboardDrill.ts` (tile / bar → drill), `ReportDrillDialog` (`path="dashboard/drill"`). i18n namespace `reportsMenuX`.
+
+* Filters on all three dashboards (executive included): period, owner (`users.view`), product line.
+* `GET /api/v1/dashboard/drill?kind=…&<params>&<dashboard filters>&format=json|xlsx|pdf` (`dashboard.view`) returns the records behind a
+  figure as a report table (max 5,000 rows, `totals.count` = full count, money totals), recomputed with the same filters and data scope.
+  Kinds: `leads` (`segment` all/qualified/hot/converted, `inPeriod`, `sourceChannel`, `sourceWebsite`, `requestType`, `lineKey`, `utmSource/Medium/Campaign`),
+  `customers` (`segment` active), `opportunities` (`segment` open/won/lost/created, `stage`, `rowOwner`), `contracts` (`segment` signed/pendingSignature,
+  `rowOwner`, `month` yyyy-MM, `productId`), `payments` (`rowOwner`, `month`), `quotations` (`segment` awaiting/issued, `status`), `receivables`
+  (`receivables.view`), `tasks`, `renewal-terms`, `projects` (`projects.view`), `tickets` (`tickets.view`), `messages` (ALL scope). `_NONE` = attribute
+  not set. Unknown kind or parameter value → 400; missing module permission → 403.
+* `GET /api/v1/dashboard/{executive|sales|marketing}/export?format=xlsx|pdf` exports the dashboard as a `ReportBook` (KPI sheet/grid + one
+  section per chart) with the filter notes; `json` → 400.
+* Tabular reports (`reports/{name}`) also export `format=pdf`.
+
+## Delivery dashboard KPIs
+* Project dashboard `costs` (only with `projects.costs.view`): projects not COMPLETED/CANCELLED visible to the user → `projects, budgetedProjects,
+  budget, actualCost, budgetedActualCost, variance, budgetUsedPercent, overBudgetProjects` (variance and % over the budgeted projects only).
+* Support dashboard: `onTimeResolutionRateLast30Days` = tickets resolved in the last 30 days without a resolution SLA breach ÷ tickets
+  resolved (`resolvedOnTimeLast30Days`, `resolvedLast30Days`; null rate when nothing was resolved).
+
+## Menu list pages (read models, `MenuPagesService`)
+| Endpoint | Permission | Page |
+|---|---|---|
+| `GET /api/v1/product-modules?productId&productLine&isActive&search&sortBy=name|code|contracts` | `products.view` | `/products/modules` |
+| `GET /api/v1/contract-appendices?status&contractId&customerId&from&to&search` (contract-owner data scope) | `contracts.view` | `/contracts/appendices` |
+| `GET /api/v1/integration/webhook-subscriptions?applicationId&isActive&search` (pending / failed / sent in 7 days, last delivery) | `integration.manage` | `/integration/webhooks` |
+| `GET /api/v1/settings/payments` (configured flags and endpoints, never secrets; bank/proof/payment queues; reminders) | `settings.manage` | `/system/payment-settings` |
+| `GET /api/v1/automation/settings` (engine limits, workers, retention, per-workflow runs / skips in 24 h) | `automation.view` | `/automation/settings` |
+
+Customer accounts get 403. Invalid filters (unknown status, from > to) → 400. Changes stay on the owning module's endpoints (audited
+there); the payment settings page reuses the reminder form (`PUT settings/reminders`).
+
 ## Tests
-Backend `Reporting/AnalyticsReportsTests.cs`; frontend `src/pages/reports/AnalyticsReports.test.tsx`.
+Backend `Reporting/AnalyticsReportsTests.cs`, `Reporting/ReportingTests*.cs`, `Reporting/MenuPagesTests.cs`; frontend
+`src/pages/reports/AnalyticsReports.test.tsx`, `src/pages/menu/ReportsMenu.test.tsx`, `src/app/menu.test.ts`.

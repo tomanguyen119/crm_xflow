@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { FileSpreadsheet } from 'lucide-react';
+import { FileSpreadsheet, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
-import { ReportNames } from '@/lib/codes';
+import { ProductLines, ReportNames } from '@/lib/codes';
 import { errorMessage } from '@/lib/errors';
 import { formatDate, formatMoney, humanize } from '@/lib/format';
 import { useToast } from '@/lib/toast';
@@ -19,6 +19,7 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { DataTable } from '@/components/ui/DataTable';
 import { FilterBar, FilterItem } from '@/components/ui/FilterBar';
 import { EnumSelect, Input } from '@/components/ui/form';
+import { UserSelect } from '@/components/shared/pickers';
 import { DashboardRenderer } from '@/pages/dashboard/DashboardRenderer';
 import { formatMetric, metricLabel } from '@/lib/dashboard';
 
@@ -45,19 +46,29 @@ export default function ReportsPage() {
     <div>
       <PageHeader title={t('reports.title')} />
       <Tabs tabs={tabs} active={active} onChange={(k) => setParams({ tab: k }, { replace: true })} />
-      {active === 'tables' ? <TableReports /> : <AnalyticsReportTab key={active} report={active as AnalyticsReportName} />}
+      {active === 'tables' ? <TableReports requested={params.get('report')} onSelect={(report) => setParams({ tab: 'tables', report }, { replace: true })} /> : <AnalyticsReportTab key={active} report={active as AnalyticsReportName} />}
     </div>
   );
 }
 
-function TableReports() {
+/** Tabular reports; the selected one lives in ?report= (menu deep links such as "Revenue report"). Exports to Excel and PDF with the same filters. */
+function TableReports({ requested, onSelect }: { requested: string | null; onSelect: (report: string) => void }) {
   const { t } = useTranslation();
   const toast = useToast();
-  const [name, setName] = useState<string>(ReportNames[0]);
+  const { can } = useAuth();
+  const allowed = ReportNames.filter((n) => (n === 'receivables' ? can(P.ReceivablesView) : can(P.DashboardView)));
+  const name: string = requested && (allowed as readonly string[]).includes(requested) ? requested : allowed[0] ?? ReportNames[0];
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const query = { from: from || undefined, to: to || undefined, format: 'json' };
-  const q = useQuery({ queryKey: ['reports', name, from, to], queryFn: () => api.get<Row[] | ReportResult>(`reports/${name}`, query) });
+  const [owner, setOwner] = useState<number | null>(null);
+  const [productLine, setProductLine] = useState('');
+  const [busy, setBusy] = useState<'xlsx' | 'pdf' | null>(null);
+  const query = { from: from || undefined, to: to || undefined, ownerUserId: owner ?? undefined, productLine: productLine || undefined, format: 'json' };
+  const q = useQuery({ queryKey: ['reports', name, from, to, owner, productLine], queryFn: () => api.get<Row[] | ReportResult>(`reports/${name}`, query) });
+  const exportAs = (format: 'xlsx' | 'pdf') => {
+    setBusy(format);
+    api.download(`reports/${name}`, `${name}.${format}`, { ...query, format }).catch((e) => toast.error(errorMessage(e))).finally(() => setBusy(null));
+  };
   const rows: Row[] = Array.isArray(q.data) ? q.data : q.data?.rows ?? q.data?.items ?? [];
   const meta = Array.isArray(q.data) ? undefined : q.data;
   const cols = meta?.columns?.length ? meta.columns : (rows.length ? Object.keys(rows[0]).filter((k) => !/json$/i.test(k)) : []).map((key) => ({ key, title: undefined, type: undefined }));
@@ -67,11 +78,14 @@ function TableReports() {
     <div>
       <Card bodyClassName="p-0" className="mb-4">
         <FilterBar>
-          <FilterItem label={t('reports.report')} className="w-60"><EnumSelect group="report" codes={ReportNames} placeholder={false} value={name} onChange={(e) => setName(e.target.value)} /></FilterItem>
+          <FilterItem label={t('reports.report')} className="w-60"><EnumSelect group="report" codes={allowed} placeholder={false} value={name} onChange={(e) => onSelect(e.target.value)} /></FilterItem>
           <FilterItem label={t('common.from')} className="w-36"><Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></FilterItem>
           <FilterItem label={t('common.to')} className="w-36"><Input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></FilterItem>
-          <div className="ml-auto">
-            <Button variant="secondary" icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => api.download(`reports/${name}`, `${name}.xlsx`, { ...query, format: 'xlsx' }).catch((e) => toast.error(errorMessage(e)))}>{t('reports.downloadXlsx')}</Button>
+          {can(P.UsersView) && <FilterItem label={t('dashboard.owner')} className="w-48"><UserSelect value={owner} onChange={setOwner} placeholder={t('common.all')} /></FilterItem>}
+          <FilterItem label={t('reportsMenuX.productLine')} className="w-40"><EnumSelect group="productLine" codes={ProductLines} placeholder={t('common.all')} value={productLine} onChange={(e) => setProductLine(e.target.value)} /></FilterItem>
+          <div className="ml-auto flex gap-2">
+            <Button variant="secondary" loading={busy === 'xlsx'} icon={<FileSpreadsheet className="h-4 w-4" />} onClick={() => exportAs('xlsx')}>{t('reports.downloadXlsx')}</Button>
+            <Button variant="secondary" loading={busy === 'pdf'} icon={<FileText className="h-4 w-4" />} onClick={() => exportAs('pdf')}>{t('reportsMenuX.downloadPdf')}</Button>
           </div>
         </FilterBar>
         <DataTable<Row> rows={rows} loading={q.isLoading} error={q.error} onRetry={() => void q.refetch()} rowKey={(_, i) => i}

@@ -107,6 +107,12 @@ scripts/          screenshot-login.mjs
   - the wildcards `*` and `module.*`.
 - Menu items, routes and action buttons are gated. A route that is denied renders the Permission Denied page.
 - `visibleMenuGroups` (`app/menu.ts`) drops sidebar groups whose items are all hidden by permissions.
+- The sidebar follows spec PHẦN XIV (10 groups: Tổng quan, Tìm kiếm KH, Marketing, Kinh doanh, Sản phẩm & Bán hàng, Triển khai dự án,
+  KH & Hỗ trợ, Automation & AI, Báo cáo, Hệ thống). Every entry has a route and a permission (notifications excepted); entries for a
+  filtered view carry it in the query string (`/discovery/results?status=NEW`, `/activities?type=CONSULT|DEMO`, `/opportunities?view=kanban`,
+  `/tickets?status=CLOSED`, `/tickets?ticketType=BUG`, `/system/users?userType=CUSTOMER`, `/reports?tab=…&report=…`). `activeMenuKey`
+  highlights exactly one entry (longest path, then the entry whose query parameters all match). List pages seeded from the URL are wrapped in
+  `keyedBySearch` (remount when only the query changes). There are no "coming soon" placeholders.
 
 ### Enums and labels
 
@@ -324,7 +330,8 @@ The tickets list has filters, including SLA-risk-only and open-only.
 - `aiStream.test.ts`: progress reducer; `streamTurn` against a fake fetch (endpoint, auth and Accept headers, answer, `error` event → ApiError, problem+json before the stream, 401 refresh + retry, interrupted stream, abort).
 - `AiParts.test.tsx`: withheld answer (original only for admins), live progress labels and steps, organisation usage meter.
 - `AiChatPage.test.tsx`: new conversation + streamed progress across the route change + answer, organisation budget error event, Stop, withheld history and send disabled by the organisation budget.
-- `menu.test.ts`: empty sidebar groups are hidden.
+- `menu.test.ts`: empty sidebar groups are hidden, spec group order, keys/labels/permissions of every entry, deep links, `activeMenuKey`.
+- `ReportsMenu.test.tsx` (pages/menu): dashboard drill mapping, executive drill and export, `?report=` deep link, discovery `?status=`, the menu list pages, delivery cost / on-time tiles.
 - `dashboard.test.ts`: metric kinds, compact VND, labels, month formatting, chart specs and the generic fallback.
 - `errors.test.ts`: code → message, bilingual titles, 403 handling, existing-record links, field-error mapping.
 - `refunds.test.ts`: refundable amount (confirmed and pending refunds, fallback without `refundedAmount`), refund action visibility, separation of duties, money input parsing/formatting, form validation and body, refunds-page URL filters.

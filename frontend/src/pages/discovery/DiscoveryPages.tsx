@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Check, Pause, Pencil, Play, Plus, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
@@ -162,8 +162,11 @@ const canReject = (r: Result) => r.status === 'NEW' || r.status === 'DUPLICATE';
 export function ResultsPage() {
   const { t } = useTranslation();
   const { can } = useAuth();
-  const sp = new URLSearchParams(window.location.search);
-  const lp = useListParams({ filters: { status: 'NEW', ...(sp.get('campaignId') ? { campaignId: sp.get('campaignId')! } : {}) } });
+  const sp = new URLSearchParams(useLocation().search);
+  // ?status=all (menu "Discovered companies") lists every status; ?status=<code> or, by default, NEW = leads pending verification
+  const statusParam = sp.get('status');
+  const status = statusParam === 'all' ? '' : statusParam && RESULT_STATUSES.includes(statusParam) ? statusParam : 'NEW';
+  const lp = useListParams({ filters: { ...(status ? { status } : {}), ...(sp.get('campaignId') ? { campaignId: sp.get('campaignId')! } : {}) } });
   const q = usePaged<Result>('discovery/results', lp.query);
   const camps = useQuery({ queryKey: ['discovery/campaigns', 'all'], queryFn: () => api.get<unknown>('discovery/campaigns', { pageSize: 200 }).then((d) => normalizePaged(d as CampaignDto[]).items) });
   const [approving, setApproving] = useState<Result | null>(null);

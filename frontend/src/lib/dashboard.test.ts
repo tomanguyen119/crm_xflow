@@ -12,7 +12,8 @@ const executive = {
   quotationsAwaitingResponse: { count: 2, amount: 90_000_000 },
   contractsAwaitingSignature: { count: 0, amount: 0 },
   tasks: { open: 7, overdue: 0 },
-  maintenanceExpiringIn90Days: 3,
+  contractsUpForRenewal: 2,
+  renewalTermsExpiringIn90Days: 3,
 };
 
 describe('dashboard model', () => {

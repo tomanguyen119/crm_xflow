@@ -12,7 +12,7 @@ const vi = {
     email: 'Email', phone: 'Điện thoại', address: 'Địa chỉ', type: 'Loại', total: 'Tổng', amount: 'Số tiền', date: 'Ngày',
     page: 'Trang {{page}} / {{pages}}', totalRows: '{{total}} bản ghi', pageSize: 'Số dòng', prev: 'Trước', next: 'Sau',
     none: '—', select: '— Chọn —', unassigned: 'Chưa phân công', me: 'Tôi', view: 'Xem', open: 'Mở', more: 'Thêm',
-    comingSoon: 'Sắp ra mắt', notConfigured: 'Chưa cấu hình', configured: 'Đã cấu hình', enabled: 'Bật', disabled: 'Tắt',
+    notConfigured: 'Chưa cấu hình', configured: 'Đã cấu hình', enabled: 'Bật', disabled: 'Tắt',
     language: 'Ngôn ngữ', version: 'Phiên bản', unknown: 'Không xác định', id: 'ID', json: 'Dữ liệu JSON', invalidJson: 'JSON không hợp lệ',
     rowsSelected: '{{count}} đã chọn', keepSecret: 'Để trống để giữ nguyên giá trị đã lưu', test: 'Kiểm tra', preview: 'Xem trước',
     entity: 'Đối tượng', user: 'Người dùng', percent: 'Phần trăm', months: 'tháng', export: 'Xuất Excel', notFound: 'Không tìm thấy dữ liệu',
@@ -229,6 +229,8 @@ const vi = {
     notFoundTitle: 'Không tìm thấy trang', notFoundText: 'Trang bạn tìm không tồn tại hoặc đã bị di chuyển.', goHome: 'Về trang chủ',
   },
   nav: { emailPlatform: 'Nền tảng email', leadAssignment: 'Phân công lead', nurtureSequences: 'Chuỗi chăm sóc lead', renewals: 'Gia hạn hợp đồng', notifications: 'Thông báo', activities: 'Lịch hoạt động', leadScoring: 'Chấm điểm lead', workspaceSettings: 'Nhắc việc & lưu trữ', checklistTemplates: 'Checklist triển khai', aiChat: "Trò chuyện với AI", aiActions: "Đề xuất hành động", aiInsights: "Báo cáo tóm tắt", aiSettings: "Cấu hình AI", campaigns: "Chiến dịch marketing", segments: "Phân khúc khách hàng", tags: "Quản lý thẻ", changeRequests: 'Yêu cầu thay đổi', slaPolicies: 'Chính sách SLA', knowledgeBase: 'Cơ sở tri thức',
+    // menu restructure (PHẦN XIV)
+    aiManagementCenter: 'Trung tâm quản trị AI', discoveredCompanies: 'Doanh nghiệp tìm thấy', leadsPendingVerification: 'Lead chờ xác minh', consultations: 'Lịch tư vấn', demos: 'Demo', modules: 'Danh mục module', contractAppendices: 'Phụ lục hợp đồng', customerPortal: 'Cổng khách hàng', bugs: 'Quản lý lỗi (Bug)', supportHistory: 'Lịch sử hỗ trợ', webhookManagement: 'Quản lý webhook', salesReport: 'Báo cáo kinh doanh', marketingReport: 'Báo cáo marketing', revenueReport: 'Báo cáo doanh thu', receivablesReport: 'Báo cáo công nợ', projectReport: 'Báo cáo triển khai', ticketReport: 'Báo cáo ticket', renewalReport: 'Báo cáo gia hạn', paymentSettings: 'Cấu hình thanh toán', automationSettings: 'Cấu hình automation',
     groups: { ai: "AI Agent",
       overview: 'Tổng quan', discovery: 'Tìm kiếm khách hàng', marketing: 'Marketing', sales: 'Kinh doanh', productsSales: 'Sản phẩm & Bán hàng',
       projects: 'Triển khai dự án', support: 'Khách hàng & Hỗ trợ', automation: 'Automation & AI', reports: 'Báo cáo', system: 'Hệ thống',
@@ -265,7 +267,7 @@ const vi = {
     },
     kpi: {
       delivery: { projectsInProgress: 'Dự án đang triển khai', lateProjects: 'Dự án trễ hạn', openTickets: 'Ticket đang mở' },
-      overview: { maintenanceExpiringIn90Days: 'Bảo trì hết hạn trong 90 ngày', totalLeads: 'Tổng lead trong kỳ' },
+      overview: { contractsUpForRenewal: 'Hợp đồng sắp gia hạn (90 ngày)', renewalTermsExpiringIn90Days: 'Kỳ dịch vụ hết hạn trong 90 ngày', totalLeads: 'Tổng lead trong kỳ' },
       leads: { total: 'Tổng lead', newInPeriod: 'Lead mới trong kỳ', qualified: 'Đủ điều kiện', hot: 'Lead nóng' },
       customers: { total: 'Tổng khách hàng', active: 'Đang hoạt động' },
       opportunities: { openCount: 'Cơ hội đang mở', pipelineValue: 'Giá trị pipeline', weightedValue: 'Pipeline có trọng số' },
@@ -2182,7 +2184,44 @@ const vi = {
       revoked: 'Đã thu hồi {{count}} token',
     },
   },
-  comingSoon: { title: 'Sắp ra mắt', text: 'Chức năng này sẽ có trong phiên bản tiếp theo.' },
+  // Reports & menu work package: dashboard filters / drill-down / export, delivery KPIs, menu list pages
+  reportsMenuX: {
+    exportXlsx: 'Xuất Excel', exportPdf: 'Xuất PDF', downloadPdf: 'Tải PDF', product: 'Sản phẩm', productLine: 'Dòng sản phẩm',
+    drillHint: 'Bấm vào một chỉ số hoặc cột biểu đồ để xem danh sách bản ghi tương ứng.', chartClickHint: 'Bấm cột để xem chi tiết',
+    costs: {
+      title: 'Chi phí triển khai (dự án đang chạy)', budget: 'Ngân sách', notConfigured: 'Chưa lập ngân sách', budgetedOf: '{{budgeted}}/{{total}} dự án có ngân sách',
+      actual: 'Chi phí thực tế', variance: 'Chênh lệch so với ngân sách', used: 'Đã dùng {{value}}% ngân sách', overBudget: 'Dự án vượt ngân sách',
+    },
+    onTimeResolution: 'Tỷ lệ xử lý đúng hạn (30 ngày)', onTimeResolutionHint: '{{onTime}}/{{total}} ticket xử lý xong đúng hạn SLA',
+    modules: { title: 'Danh mục module', subtitle: 'Module của tất cả sản phẩm và số hợp đồng đã ký có module đó.', contracts: 'Số hợp đồng' },
+    appendices: {
+      title: 'Phụ lục hợp đồng', subtitle: 'Phụ lục của các hợp đồng trong phạm vi dữ liệu của bạn. Bấm một dòng để mở hợp đồng.',
+      contract: 'Hợp đồng', customer: 'Khách hàng', effectiveFrom: 'Hiệu lực từ ngày', effectiveTo: 'Hiệu lực đến ngày',
+    },
+    webhooks: {
+      title: 'Quản lý webhook', subtitle: 'Webhook gửi đi của các ứng dụng tích hợp và tình trạng gửi. Thêm, sửa webhook trong trang ứng dụng tích hợp.',
+      events: 'Sự kiện', lastDelivery: 'Lần gửi gần nhất', sent7d: 'Đã gửi (7 ngày)', pending: 'Chờ gửi', failed: 'Lỗi',
+      deliveriesOf: 'Lịch sử gửi: {{name}}', noDeliveries: 'Chưa có lần gửi nào.',
+    },
+    payments: {
+      title: 'Cấu hình thanh toán', subtitle: 'Kết nối ngân hàng, ký điện tử và nhắc hạn thanh toán. Khóa bí mật không bao giờ hiển thị.',
+      bank: 'Ngân hàng & đối soát', bankWebhook: 'Webhook ngân hàng', endpoint: 'Địa chỉ nhận', headers: 'Header ký',
+      unmatched: 'Giao dịch ngân hàng chưa khớp', pendingConfirmation: 'Thanh toán chờ xác nhận', proofsPending: 'Chứng từ khách gửi chờ xử lý',
+      configHint: 'Khóa ký webhook ngân hàng và nhà cung cấp ký điện tử được cấu hình trên máy chủ (biến môi trường), không lưu trong cơ sở dữ liệu.',
+      documents: 'Chứng từ & ký điện tử', eSign: 'Ký điện tử', eSignCallback: 'Callback ký điện tử', autoApprove: 'Tự duyệt báo giá dưới',
+      autoApproveOff: 'Tắt (mọi báo giá cần duyệt)', seller: 'Thông tin bên bán trên chứng từ', sellerMissing: 'Thiếu: {{fields}}',
+    },
+    automation: {
+      title: 'Cấu hình automation', subtitle: 'Giới hạn của bộ máy automation, tiến trình nền và giới hạn số lần chạy của từng quy trình.',
+      limits: 'Giới hạn an toàn', maxDepth: 'Độ sâu chuỗi kích hoạt tối đa', maxSteps: 'Số bước tối đa mỗi lần chạy', maxDelay: 'Thời gian chờ tối đa',
+      defaultRuns: 'Số lần chạy mặc định / đối tượng / ngày', staleOpportunity: 'Cơ hội coi là lâu không chăm sóc sau',
+      workers: 'Tiến trình nền & lưu trữ nhật ký', workersEnabled: 'Tiến trình nền', dispatchInterval: 'Chu kỳ xử lý hàng đợi', scanInterval: 'Chu kỳ quét sự kiện theo lịch',
+      integrationRetention: 'Lưu nhật ký tích hợp', messageRetention: 'Lưu nhật ký tin nhắn', autoPurge: 'Tự động xóa nhật ký quá hạn',
+      configHint: 'Giới hạn bộ máy được cấu hình trên máy chủ. Thời gian lưu trữ nhật ký chỉnh tại', workflows: 'Quy trình và giới hạn chạy (24 giờ qua)',
+      maxRuns: 'Tối đa / đối tượng / ngày', runs24h: 'Lần chạy', skippedLimit: 'Bỏ qua do giới hạn', skippedDepth: 'Bỏ qua do vòng lặp', noWorkflows: 'Chưa có quy trình nào.',
+      days: '{{count}} ngày', minutes: '{{count}} phút', seconds: '{{count}} giây',
+    },
+  },
 };
 
 export default vi;

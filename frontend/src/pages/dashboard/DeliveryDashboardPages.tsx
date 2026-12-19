@@ -14,6 +14,7 @@ import { DataTable } from '@/components/ui/DataTable';
 import { StatusBadge } from '@/components/ui/Badge';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { ProgressBar } from '@/pages/projects/ProjectsPage';
+import { OnTimeResolutionTile, ProjectCostTiles } from './DeliveryKpiExtras';
 
 /** Single-series bar colour (first categorical slot of the dashboard palette). */
 const BAR = '#4338ca';
@@ -105,6 +106,7 @@ export function ProjectDashboardPage() {
               <KpiTile testId="kpi-pendingAcceptance" label={t('deliveryDash.pendingAcceptance')} value={fmt(k.pendingAcceptance)}
                 hint={t('deliveryDash.pendingApprovalsAll', { count: d.pendingCustomerApprovals })} />
             </div>
+            {k.costs && <ProjectCostTiles costs={k.costs} />}
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
               <CountBars title={t('deliveryDash.byStatus')} rows={k.byStatus} enumGroup="projectStatus" linkFor={(s) => (s ? drillLink('/projects', { status: s }) : undefined)} />
               <CountBars title={t('deliveryDash.byProductLine')} rows={k.byProductLine} enumGroup="productLine" linkFor={(s) => (s ? drillLink('/projects', { productLine: s }) : undefined)} />
@@ -156,6 +158,7 @@ export function SupportDashboardPage() {
               <KpiTile testId="kpi-firstResponse" label={t('deliveryDash.avgFirstResponse')} value={fmt(k.averageFirstResponseHoursLast30Days, ' h')} hint={t('deliveryDash.last30Days')} />
               <KpiTile testId="kpi-resolution" label={t('deliveryDash.avgResolution')} value={fmt(k.averageResolutionHoursLast30Days, ' h')} hint={t('deliveryDash.resolvedLast30', { count: d.ticketsResolvedLast30Days })} />
               <KpiTile testId="kpi-compliance" label={t('deliveryDash.slaCompliance')} value={fmt(d.slaComplianceLast30Days, '%')} hint={t('deliveryDash.last30Days')} />
+              <OnTimeResolutionTile kpis={k} />
               <KpiTile testId="kpi-csat" label={t('deliveryDash.csat')} value={k.averageCsatLast90Days === null ? '—' : `${formatNumber(k.averageCsatLast90Days)}/5`} hint={t('deliveryDash.csatHint', { count: k.csatResponsesLast90Days })} />
             </div>
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">

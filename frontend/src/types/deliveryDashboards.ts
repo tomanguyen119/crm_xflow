@@ -9,12 +9,19 @@ export interface ProjectDashboardKpis {
   inProgress: number; late: number; averageProgress: number | null; completed: number; completedOnTime: number; onTimeRate: number | null;
   acceptanceApproved: number; acceptanceDecided: number; acceptanceRate: number | null; pendingAcceptance: number;
   byStatus: CountByKey[]; byProductLine: CountByKey[]; workload: WorkloadRow[];
+  /** Budget vs actual cost of the open projects; null without projects.costs.view. */
+  costs?: ProjectCostKpis | null;
+}
+export interface ProjectCostKpis {
+  projects: number; budgetedProjects: number; budget: number | null; actualCost: number; budgetedActualCost: number; variance: number | null;
+  budgetUsedPercent: number | null; overBudgetProjects: number;
 }
 export interface SupportDashboardKpis {
   new: number; processing: number; slaOverdue: number; open: number;
   averageFirstResponseHoursLast30Days: number | null; averageResolutionHoursLast30Days: number | null;
   averageCsatLast90Days: number | null; csatResponsesLast90Days: number;
   openByProductLine: CountByKey[]; openByType: CountByKey[]; openByPriority: CountByKey[]; scopeAssigneeUserId: number | null;
+  onTimeResolutionRateLast30Days?: number | null; resolvedOnTimeLast30Days?: number; resolvedLast30Days?: number;
 }
 export interface DeliveryDashboard {
   delayedProjects: DelayedProject[]; pendingCustomerApprovals: number; pendingDataReviews: number;

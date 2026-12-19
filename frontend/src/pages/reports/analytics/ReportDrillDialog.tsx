@@ -16,23 +16,25 @@ import { Modal } from '@/components/ui/Modal';
 /**
  * Drill-down: the records behind a figure, recomputed by the API with the report filters and the caller's data scope.
  * Each record opens its detail page; the list can be exported to Excel / PDF.
+ * `report` = analytics report (reports/analytics/{report}/drill); `path` overrides the endpoint (dashboards: dashboard/drill).
  */
-export function ReportDrillDialog({ report, drill, label, filters, onClose }: {
-  report: AnalyticsReportName; drill: ReportDrill | null; label: string; filters: ReportFilters; onClose: () => void;
+export function ReportDrillDialog({ report, path: endpoint, drill, label, filters, onClose }: {
+  report?: AnalyticsReportName; path?: string; drill: ReportDrill | null; label: string; filters: ReportFilters; onClose: () => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
   const [busy, setBusy] = useState<'xlsx' | 'pdf' | null>(null);
-  const path = `reports/analytics/${report}/drill`;
+  const path = endpoint ?? `reports/analytics/${report}/drill`;
+  const prefix = report ?? 'dashboard';
   const q = useQuery({
-    queryKey: ['reports', 'analytics', report, 'drill', drill, filters],
+    queryKey: ['reports', 'drill', path, drill, filters],
     queryFn: () => api.get<ReportTableResult>(path, drillQuery(drill!, filters)),
     enabled: !!drill,
   });
   const exportAs = (format: 'xlsx' | 'pdf') => {
     if (!drill) return;
     setBusy(format);
-    api.download(path, `${report}-${drill.kind}.${format}`, { ...drillQuery(drill, filters), format })
+    api.download(path, `${prefix}-${drill.kind}.${format}`, { ...drillQuery(drill, filters), format })
       .catch((e) => toast.error(errorMessage(e))).finally(() => setBusy(null));
   };
   const data = q.data;

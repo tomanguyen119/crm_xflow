@@ -17,6 +17,10 @@ public interface IReportingService
     Task<SalesDashboard> GetSalesAsync(ReportFilter filter, CancellationToken ct = default);
     Task<MarketingDashboard> GetMarketingAsync(ReportFilter filter, CancellationToken ct = default);
     Task<ReportTable> GetReportAsync(string name, ReportFilter filter, CancellationToken ct = default);
+    /// <summary>Records behind a dashboard figure (<see cref="DashboardDrillKinds"/>), same filters and data scope as the dashboard.</summary>
+    Task<ReportTable> DrillAsync(string kind, IReadOnlyDictionary<string, string?> args, ReportFilter filter, CancellationToken ct = default);
+    /// <summary>A dashboard (executive / sales / marketing) as KPI tiles + sections, for the Excel / PDF export.</summary>
+    Task<ReportBook> GetDashboardBookAsync(string dashboard, ReportFilter filter, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -26,7 +30,7 @@ public interface IReportingService
 /// Definitions: signed revenue = contracts SIGNED/IN_PROGRESS/COMPLETED by SignedAt; collected = CONFIRMED (or REFUNDED) payments net of their confirmed refunds, by PaidAt;
 /// a productLine filter keeps contracts/quotations that contain at least one item of that line.
 /// </summary>
-public sealed class ReportingService : IReportingService
+public sealed partial class ReportingService : IReportingService
 {
     private const string SignedStatuses = "('SIGNED','IN_PROGRESS','COMPLETED')";
     private readonly IDbConnectionFactory _db;
@@ -61,6 +65,17 @@ public sealed class ReportingService : IReportingService
         public string Contracts(string a = "c", bool productLine = true) =>
             $"{a}.IsDeleted = 0 AND {Scope($"{a}.OwnerUserId")} AND (@owner IS NULL OR {a}.OwnerUserId = @owner)" +
             (productLine ? $" AND (@pl IS NULL OR EXISTS (SELECT 1 FROM sales.ContractItems cix JOIN crm.Products px ON px.Id = cix.ProductId WHERE cix.ContractId = {a}.Id AND px.ProductLine = @pl))" : "");
+        /// <summary>Customers of the product line: an opportunity on a product of the line or a contract with an item of the line.</summary>
+        public string CustomerLine(string a = "cu") =>
+            $"(@pl IS NULL OR EXISTS (SELECT 1 FROM crm.Opportunities ox JOIN crm.Products px ON px.Id = ox.ProductId WHERE ox.CustomerId = {a}.Id AND ox.IsDeleted = 0 AND px.ProductLine = @pl) " +
+            $"OR EXISTS (SELECT 1 FROM sales.Contracts cx JOIN sales.ContractItems cix ON cix.ContractId = cx.Id JOIN crm.Products px ON px.Id = cix.ProductId WHERE cx.CustomerId = {a}.Id AND cx.IsDeleted = 0 AND px.ProductLine = @pl))";
+        /// <summary>Receivable rows (alias r of sales.vReceivables) of contracts with an item of the product line.</summary>
+        public string ReceivableLine(string a = "r") =>
+            $"(@pl IS NULL OR EXISTS (SELECT 1 FROM sales.ContractItems cix JOIN crm.Products px ON px.Id = cix.ProductId WHERE cix.ContractId = {a}.ContractId AND px.ProductLine = @pl))";
+        /// <summary>Renewable service terms (alias st) of the product line: the term's product, else an item of its contract.</summary>
+        public string TermLine(string a = "st") =>
+            $"(@pl IS NULL OR EXISTS (SELECT 1 FROM crm.Products px WHERE px.Id = {a}.ProductId AND px.ProductLine = @pl) " +
+            $"OR ({a}.ProductId IS NULL AND EXISTS (SELECT 1 FROM sales.ContractItems cix JOIN crm.Products px ON px.Id = cix.ProductId WHERE cix.ContractId = {a}.ContractId AND px.ProductLine = @pl)))";
         public string Quotations(string a = "q") =>
             $"{a}.IsDeleted = 0 AND {Scope($"{a}.OwnerUserId")} AND (@owner IS NULL OR {a}.OwnerUserId = @owner) " +
             $"AND (@pl IS NULL OR EXISTS (SELECT 1 FROM sales.QuotationItems qix JOIN crm.Products px ON px.Id = qix.ProductId WHERE qix.QuotationId = {a}.Id AND px.ProductLine = @pl))";
@@ -75,12 +90,19 @@ public sealed class ReportingService : IReportingService
         return (new Sql(_user, f, from, to, VietnamTime.Today(now)), new PeriodDto(from, to));
     }
 
+    /// <summary>ACTIVE renewable service term (alias st) ending within 90 days from today (Vietnam calendar day).</summary>
+    private const string RenewalTermWindow = "st.Status = 'ACTIVE' AND st.EndDate >= @today AND st.EndDate <= DATEADD(DAY, 90, @today)";
+    /// <summary>Project filters of the dashboards (alias p): owner = project manager, product line of the project.</summary>
+    private const string ProjectFilter = "(@owner IS NULL OR p.ProjectManagerId = @owner) AND (@pl IS NULL OR p.ProductLine = @pl)";
+    /// <summary>Ticket filters of the dashboards (alias t): owner = assignee, product line of the ticket.</summary>
+    private const string TicketFilter = "(@owner IS NULL OR t.AssigneeUserId = @owner) AND (@pl IS NULL OR t.ProductLine = @pl)";
+
     private const string LeadConverted = "(l.ConvertedOpportunityId IS NOT NULL OR l.Status = 'CONVERTED')";
 
     // ------------------------------------------------------------------ executive
     public async Task<ExecutiveDashboard> GetExecutiveAsync(ReportFilter f, CancellationToken ct = default)
     {
-        var (q, period) = Prepare(f with { ProductLine = null });
+        var (q, period) = Prepare(f);
         var withReceivables = _user.Has(Permissions.ReceivablesView);
         var sql = $@"
 SELECT COUNT(*) AS Total,
@@ -90,7 +112,7 @@ SELECT COUNT(*) AS Total,
 FROM crm.Leads l WHERE {q.Leads()};
 
 SELECT COUNT(*) AS Total, ISNULL(SUM(CASE WHEN cu.Status = 'ACTIVE' THEN 1 ELSE 0 END), 0) AS Active
-FROM crm.Customers cu WHERE cu.IsDeleted = 0 AND {q.Scope("cu.OwnerUserId")} AND (@owner IS NULL OR cu.OwnerUserId = @owner);
+FROM crm.Customers cu WHERE cu.IsDeleted = 0 AND {q.Scope("cu.OwnerUserId")} AND (@owner IS NULL OR cu.OwnerUserId = @owner) AND {q.CustomerLine()};
 
 SELECT COUNT(*) AS OpenCount, ISNULL(SUM(o.EstimatedValue), 0) AS PipelineValue,
        ISNULL(CAST(SUM(o.EstimatedValue * o.Probability) / 100 AS DECIMAL(18,2)), 0) AS WeightedValue
@@ -109,13 +131,14 @@ SELECT ISNULL(SUM(CASE WHEN t.Status IN ('OPEN','IN_PROGRESS') THEN 1 ELSE 0 END
        ISNULL(SUM(CASE WHEN t.Status IN ('OPEN','IN_PROGRESS') AND t.DueAt < SYSUTCDATETIME() THEN 1 ELSE 0 END), 0) AS Overdue
 FROM crm.Tasks t WHERE t.IsDeleted = 0 AND {q.Scope("t.AssigneeUserId")} AND (@owner IS NULL OR t.AssigneeUserId = @owner);
 
-SELECT COUNT(*) FROM sales.Contracts c
-WHERE {q.Contracts()} AND c.Status IN {SignedStatuses} AND c.MaintenanceEndDate >= @today AND c.MaintenanceEndDate <= DATEADD(DAY, 90, @today);
+SELECT COUNT(DISTINCT st.ContractId) AS Contracts, COUNT(*) AS Terms
+FROM sales.ServiceTerms st JOIN sales.Contracts c ON c.Id = st.ContractId
+WHERE {q.Contracts(productLine: false)} AND c.Status IN {SignedStatuses} AND {RenewalTermWindow} AND {q.TermLine()};
 " + (withReceivables ? $@"
 SELECT ISNULL(SUM(r.RemainingAmount), 0) AS Outstanding,
        ISNULL(SUM(CASE WHEN r.IsOverdue = 1 THEN r.RemainingAmount ELSE 0 END), 0) AS Overdue,
        ISNULL(SUM(CASE WHEN r.IsOverdue = 1 THEN 1 ELSE 0 END), 0) AS OverdueInstallments
-FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("r.OwnerUserId")} AND (@owner IS NULL OR r.OwnerUserId = @owner);" : "");
+FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("r.OwnerUserId")} AND (@owner IS NULL OR r.OwnerUserId = @owner) AND {q.ReceivableLine()};" : "");
 
         await using var conn = await _db.OpenAsync(ct);
         using var grid = await conn.QueryMultipleAsync(new CommandDefinition(sql, q.P, cancellationToken: ct));
@@ -126,19 +149,19 @@ FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("
         var quotes = await grid.ReadSingleAsync<CountAmount>();
         var awaitingSign = await grid.ReadSingleAsync<CountAmount>();
         var tasks = await grid.ReadSingleAsync<TaskKpis>();
-        var maintenance = await grid.ReadSingleAsync<int>();
+        var renewals = await grid.ReadSingleAsync<(int Contracts, int Terms)>();
         var receivables = withReceivables ? await grid.ReadSingleAsync<ReceivableKpis>() : null;
         grid.Dispose();   // free the connection's reader before the delivery queries
-        var delivery = await DeliveryKpisAsync(conn, ct);
+        var delivery = await DeliveryKpisAsync(conn, f, ct);
         _log.LogDebug("Executive dashboard computed for user {UserId}", _user.UserId);
-        return new ExecutiveDashboard(period, leads, customers, opps, revenue, receivables, quotes, awaitingSign, tasks, maintenance, delivery);
+        return new ExecutiveDashboard(period, leads, customers, opps, revenue, receivables, quotes, awaitingSign, tasks, renewals.Contracts, renewals.Terms, delivery);
     }
 
     /// <summary>
     /// Projects in progress / late and open tickets, with the same definitions and visibility as the project and support dashboards
     /// (<see cref="DeliveryFilters"/>; projects: ALL scope or PM/member; tickets: ALL scope or own assignments). Null without the module permission.
     /// </summary>
-    private async Task<DeliveryKpis?> DeliveryKpisAsync(Microsoft.Data.SqlClient.SqlConnection conn, CancellationToken ct)
+    private async Task<DeliveryKpis?> DeliveryKpisAsync(Microsoft.Data.SqlClient.SqlConnection conn, ReportFilter f, CancellationToken ct)
     {
         var seeProjects = _user.Has(ProjectPermissions.View);
         var seeTickets = _user.Has(SupportPermissions.TicketsView);
@@ -147,15 +170,16 @@ FROM sales.vReceivables r WHERE r.Status IN ('PENDING','PARTIAL') AND {q.Scope("
         if (seeProjects)
         {
             var (scope, p) = ProjectService.StaffAccessFilter(_user, "p");
+            p.AddDynamicParams(new { owner = f.OwnerUserId, pl = f.ProductLine });
             var r = await conn.QuerySingleAsync<(int InProgress, int Late)>(new CommandDefinition($@"
 SELECT ISNULL(SUM(CASE WHEN {DeliveryFilters.ProjectActive} THEN 1 ELSE 0 END),0), ISNULL(SUM(p.IsLate),0)
-FROM (SELECT p.Status, CASE WHEN {DeliveryFilters.ProjectLate} THEN 1 ELSE 0 END AS IsLate FROM prj.Projects p WHERE p.IsDeleted=0 AND {scope}) p", p, cancellationToken: ct));
+FROM (SELECT p.Status, CASE WHEN {DeliveryFilters.ProjectLate} THEN 1 ELSE 0 END AS IsLate FROM prj.Projects p WHERE p.IsDeleted=0 AND {scope} AND {ProjectFilter}) p", p, cancellationToken: ct));
             k.ProjectsInProgress = r.InProgress; k.LateProjects = r.Late;
         }
         if (seeTickets)
             k.OpenTickets = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
-                "SELECT COUNT(*) FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND (@all=1 OR t.AssigneeUserId=@uid)",
-                new { all = _user.DataScope == DataScope.All ? 1 : 0, uid = _user.UserId ?? -1 }, cancellationToken: ct));
+                $"SELECT COUNT(*) FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND (@all=1 OR t.AssigneeUserId=@uid) AND {TicketFilter}",
+                new { all = _user.DataScope == DataScope.All ? 1 : 0, uid = _user.UserId ?? -1, owner = f.OwnerUserId, pl = f.ProductLine }, cancellationToken: ct));
         return k;
     }
 

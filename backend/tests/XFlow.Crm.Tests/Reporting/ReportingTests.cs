@@ -15,7 +15,7 @@ namespace XFlow.Crm.Tests.Reporting;
 /// Dashboard / report numbers are asserted against data inserted directly into the database
 /// (period 2026-03-01 .. 2026-03-31 unless stated otherwise).
 /// </summary>
-public class ReportingTests : IClassFixture<CrmApiFactory>
+public partial class ReportingTests : IClassFixture<CrmApiFactory>
 {
     private const string March = "from=2026-03-01&to=2026-03-31";
     private static readonly ConcurrentDictionary<string, Lazy<Task<Seed>>> Seeds = new();
@@ -61,6 +61,14 @@ OUTPUT INSERTED.Id VALUES (@cu, @t, @s, @total, @signed, @o, @mEnd)";
         var k2 = await Id(contract, new { cu = c2, t = "K2", s = "IN_PROGRESS", total = 40_000_000m, signed = (DateTime?)new DateTime(2026, 3, 5), o = b, mEnd = (DateTime?)today.AddDays(120) });
         await Id(contract, new { cu = c2, t = "K3", s = "PENDING_SIGNATURE", total = 15_000_000m, signed = (DateTime?)null, o = b, mEnd = (DateTime?)null });
         await Id(contract, new { cu = c1, t = "K4", s = "SIGNED", total = 7_000_000m, signed = (DateTime?)new DateTime(2026, 1, 10), o = a, mEnd = (DateTime?)null });
+
+        // renewable service terms: maintenance of K1 (30 days) and hosting of K2 (60 days) are up for renewal; K2 support (120 days) and a cancelled term are not
+        const string term = @"INSERT INTO sales.ServiceTerms (ContractId, TermType, Name, StartDate, EndDate, BillingCycle, Status, CancelReason, RenewalPrice)
+VALUES (@k, @type, N'term', @start, @end, @cycle, @st, @reason, @price)";
+        await c.ExecuteAsync(term, new { k = k1, type = "LICENSE_MAINTENANCE", start = today.AddYears(-1), end = today.AddDays(30), cycle = "ANNUAL", st = "ACTIVE", reason = (string?)null, price = 12_000_000m });
+        await c.ExecuteAsync(term, new { k = k2, type = "HOSTING", start = today.AddYears(-1), end = today.AddDays(60), cycle = "ANNUAL", st = "ACTIVE", reason = (string?)null, price = 6_000_000m });
+        await c.ExecuteAsync(term, new { k = k2, type = "SUPPORT", start = today.AddYears(-1), end = today.AddDays(120), cycle = "ANNUAL", st = "ACTIVE", reason = (string?)null, price = 3_000_000m });
+        await c.ExecuteAsync(term, new { k = k1, type = "HOSTING", start = today.AddYears(-1), end = today.AddDays(10), cycle = "ANNUAL", st = "CANCELLED", reason = "stop", price = 1m });
 
         const string item = @"INSERT INTO sales.ContractItems (ContractId, LineNumber, ProductId, ItemType, Description, Quantity, Unit, UnitPrice, DiscountPercent, VatPercent,
 LineSubTotal, LineDiscount, LineVat, LineTotal) VALUES (@k, @no, @p, @type, N'item', 1, N'gói', @v, 0, 0, @v, 0, 0, @v)";
@@ -133,7 +141,8 @@ VALUES (@k, @no, @n, @amt, @paid, @s, @due)";
         d.GetProperty("contractsAwaitingSignature").GetProperty("amount").GetDecimal().Should().Be(15_000_000m);
         d.GetProperty("tasks").GetProperty("open").GetInt32().Should().Be(2);
         d.GetProperty("tasks").GetProperty("overdue").GetInt32().Should().Be(1);
-        d.GetProperty("maintenanceExpiringIn90Days").GetInt32().Should().Be(1);
+        d.GetProperty("contractsUpForRenewal").GetInt32().Should().Be(2);
+        d.GetProperty("renewalTermsExpiringIn90Days").GetInt32().Should().Be(2);
         // modules that are not built yet are not reported as zeros
         d.TryGetProperty("projects", out _).Should().BeFalse();
         d.TryGetProperty("tickets", out _).Should().BeFalse();
@@ -272,7 +281,11 @@ VALUES (@k, @no, @n, @amt, @paid, @s, @due)";
         ws.Cell(8, 6).GetValue<decimal>().Should().Be(150_000_000m); // totals row
 
         (await s.ManagerClient.GetAsync("/api/v1/reports/unknown-report")).StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await s.ManagerClient.GetAsync($"/api/v1/reports/pipeline?format=pdf")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await s.ManagerClient.GetAsync($"/api/v1/reports/pipeline?format=csv")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var pdf = await s.ManagerClient.GetAsync($"/api/v1/reports/pipeline?format=pdf");
+        pdf.StatusCode.Should().Be(HttpStatusCode.OK);
+        pdf.Content.Headers.ContentType!.MediaType.Should().Be("application/pdf");
+        (await pdf.Content.ReadAsByteArrayAsync()).Take(4).Should().Equal((byte)'%', (byte)'P', (byte)'D', (byte)'F');
         (await s.ManagerClient.GetAsync($"/api/v1/dashboard/sales?productLine=NOPE")).StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 

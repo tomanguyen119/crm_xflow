@@ -16,7 +16,7 @@ const en: Dict<typeof vi> = {
     email: 'Email', phone: 'Phone', address: 'Address', type: 'Type', total: 'Total', amount: 'Amount', date: 'Date',
     page: 'Page {{page}} of {{pages}}', totalRows: '{{total}} records', pageSize: 'Rows', prev: 'Previous', next: 'Next',
     none: '—', select: '— Select —', unassigned: 'Unassigned', me: 'Me', view: 'View', open: 'Open', more: 'More',
-    comingSoon: 'Coming soon', notConfigured: 'Not configured', configured: 'Configured', enabled: 'On', disabled: 'Off',
+    notConfigured: 'Not configured', configured: 'Configured', enabled: 'On', disabled: 'Off',
     language: 'Language', version: 'Version', unknown: 'Unknown', id: 'ID', json: 'JSON data', invalidJson: 'Invalid JSON',
     rowsSelected: '{{count}} selected', keepSecret: 'Leave blank to keep the stored value', test: 'Test', preview: 'Preview',
     entity: 'Entity', user: 'User', percent: 'Percent', months: 'months', export: 'Export Excel', notFound: 'No data found',
@@ -233,6 +233,8 @@ const en: Dict<typeof vi> = {
     notFoundTitle: 'Page not found', notFoundText: 'The page you are looking for does not exist or has moved.', goHome: 'Go to home',
   },
   nav: { emailPlatform: 'Email platform', leadAssignment: 'Lead assignment', nurtureSequences: 'Nurture sequences', renewals: 'Renewals', notifications: 'Notifications', activities: 'Activity calendar', leadScoring: 'Lead scoring', workspaceSettings: 'Reminders & retention', checklistTemplates: 'Deployment checklists', aiChat: "AI chat", aiActions: "Proposed actions", aiInsights: "Insights", aiSettings: "AI settings", campaigns: "Marketing campaigns", segments: "Segments", tags: "Tags", changeRequests: 'Change requests', slaPolicies: 'SLA policies', knowledgeBase: 'Knowledge base',
+    // menu restructure (PHẦN XIV)
+    aiManagementCenter: 'AI management center', discoveredCompanies: 'Discovered companies', leadsPendingVerification: 'Leads pending verification', consultations: 'Consultation calendar', demos: 'Demos', modules: 'Module catalogue', contractAppendices: 'Contract appendices', customerPortal: 'Customer portal', bugs: 'Bug management', supportHistory: 'Support history', webhookManagement: 'Webhook management', salesReport: 'Sales report', marketingReport: 'Marketing report', revenueReport: 'Revenue report', receivablesReport: 'Receivables report', projectReport: 'Delivery report', ticketReport: 'Ticket report', renewalReport: 'Renewal report', paymentSettings: 'Payment settings', automationSettings: 'Automation settings',
     groups: { ai: "AI Agent",
       overview: 'Overview', discovery: 'Customer discovery', marketing: 'Marketing', sales: 'Sales', productsSales: 'Products & Selling',
       projects: 'Project delivery', support: 'Customers & Support', automation: 'Automation & AI', reports: 'Reports', system: 'System',
@@ -269,7 +271,7 @@ const en: Dict<typeof vi> = {
     },
     kpi: {
       delivery: { projectsInProgress: 'Projects in progress', lateProjects: 'Late projects', openTickets: 'Open tickets' },
-      overview: { maintenanceExpiringIn90Days: 'Maintenance expiring in 90 days', totalLeads: 'Leads in period' },
+      overview: { contractsUpForRenewal: 'Contracts up for renewal (90 days)', renewalTermsExpiringIn90Days: 'Service terms expiring in 90 days', totalLeads: 'Leads in period' },
       leads: { total: 'Total leads', newInPeriod: 'New in period', qualified: 'Qualified', hot: 'Hot leads' },
       customers: { total: 'Total customers', active: 'Active' },
       opportunities: { openCount: 'Open opportunities', pipelineValue: 'Pipeline value', weightedValue: 'Weighted pipeline' },
@@ -2186,7 +2188,44 @@ const en: Dict<typeof vi> = {
       revoked: '{{count}} tokens revoked',
     },
   },
-  comingSoon: { title: 'Coming soon', text: 'This feature will be available in an upcoming release.' },
+  // Reports & menu work package: dashboard filters / drill-down / export, delivery KPIs, menu list pages
+  reportsMenuX: {
+    exportXlsx: 'Export Excel', exportPdf: 'Export PDF', downloadPdf: 'Download PDF', product: 'Product', productLine: 'Product line',
+    drillHint: 'Click a figure or a chart bar to see the records behind it.', chartClickHint: 'Click a bar for details',
+    costs: {
+      title: 'Implementation cost (running projects)', budget: 'Budget', notConfigured: 'No budget set', budgetedOf: '{{budgeted}}/{{total}} projects have a budget',
+      actual: 'Actual cost', variance: 'Variance vs budget', used: '{{value}}% of budget used', overBudget: 'Projects over budget',
+    },
+    onTimeResolution: 'On-time resolution rate (30 days)', onTimeResolutionHint: '{{onTime}}/{{total}} tickets resolved within SLA',
+    modules: { title: 'Module catalogue', subtitle: 'Modules of every product and the number of signed contracts that include them.', contracts: 'Contracts' },
+    appendices: {
+      title: 'Contract appendices', subtitle: 'Appendices of the contracts in your data scope. Click a row to open the contract.',
+      contract: 'Contract', customer: 'Customer', effectiveFrom: 'Effective from', effectiveTo: 'Effective to',
+    },
+    webhooks: {
+      title: 'Webhook management', subtitle: 'Outbound webhooks of the integration applications and their delivery health. Add or edit webhooks on the application page.',
+      events: 'Events', lastDelivery: 'Last delivery', sent7d: 'Sent (7 days)', pending: 'Pending', failed: 'Failed',
+      deliveriesOf: 'Deliveries: {{name}}', noDeliveries: 'No deliveries yet.',
+    },
+    payments: {
+      title: 'Payment settings', subtitle: 'Bank connection, e-signature and payment due reminders. Secrets are never shown.',
+      bank: 'Bank & reconciliation', bankWebhook: 'Bank webhook', endpoint: 'Endpoint', headers: 'Signature headers',
+      unmatched: 'Unmatched bank transactions', pendingConfirmation: 'Payments awaiting confirmation', proofsPending: 'Customer payment proofs to process',
+      configHint: 'The bank webhook signing key and the e-signature provider are configured on the server (environment variables), not in the database.',
+      documents: 'Documents & e-signature', eSign: 'E-signature', eSignCallback: 'E-signature callback', autoApprove: 'Auto-approve quotations below',
+      autoApproveOff: 'Off (every quotation needs approval)', seller: 'Seller details on documents', sellerMissing: 'Missing: {{fields}}',
+    },
+    automation: {
+      title: 'Automation settings', subtitle: 'Limits of the automation engine, background workers and the run limit of each workflow.',
+      limits: 'Safety limits', maxDepth: 'Maximum trigger chain depth', maxSteps: 'Maximum steps per run', maxDelay: 'Maximum wait',
+      defaultRuns: 'Default runs / record / day', staleOpportunity: 'Opportunity counts as stale after',
+      workers: 'Background workers & log retention', workersEnabled: 'Background workers', dispatchInterval: 'Queue dispatch interval', scanInterval: 'Scheduled event scan interval',
+      integrationRetention: 'Integration log retention', messageRetention: 'Message log retention', autoPurge: 'Purge expired logs automatically',
+      configHint: 'Engine limits are configured on the server. Log retention is set in', workflows: 'Workflows and run limits (last 24 hours)',
+      maxRuns: 'Max / record / day', runs24h: 'Runs', skippedLimit: 'Skipped by limit', skippedDepth: 'Skipped by loop guard', noWorkflows: 'No workflows yet.',
+      days: '{{count}} days', minutes: '{{count}} minutes', seconds: '{{count}} seconds',
+    },
+  },
 };
 
 export default en;
