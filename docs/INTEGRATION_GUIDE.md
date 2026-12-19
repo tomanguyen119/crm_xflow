@@ -102,6 +102,37 @@ X-Signature  = hex( HMAC-SHA256( key = UTF-8(hmacSecret), message = UTF-8(string
 - `path`: phần path của URL, không gồm host và query, ví dụ `/api/integration/v1/leads`.
 - Ký lại (timestamp mới) ở mỗi lần retry; giữ nguyên `Idempotency-Key`.
 
+### 3.1. OAuth2 client credentials (tùy chọn, thay cho gửi API key mỗi request)
+
+Thay vì gửi `X-Api-Key` ở mọi request, server của website có thể đổi API key lấy **access token ngắn hạn** (RFC 6749 §4.4):
+
+```
+POST /api/integration/v1/oauth/token
+Content-Type: application/x-www-form-urlencoded        (hoặc application/json)
+
+grant_type=client_credentials&client_id=xfk_ab12cd34&client_secret=<API key đầy đủ>&scope=lead.write trial.write
+```
+
+- `client_id` = **tiền tố key** (`apiKeyPrefix`, ví dụ `xfk_ab12cd34`), `client_secret` = **API key đầy đủ**. Có thể gửi qua
+  `Authorization: Basic base64(client_id:client_secret)` thay cho body.
+- `scope` (tùy chọn, cách nhau bằng dấu cách) phải là tập con của scope đã cấp cho ứng dụng; bỏ trống = mọi scope đã cấp.
+- Chỉ qua HTTPS. Phản hồi `Cache-Control: no-store`:
+  `{"access_token":"eyJ…","token_type":"Bearer","expires_in":900,"scope":"lead.write trial.write"}` (mặc định 15 phút, `Integration:OAuth:TokenMinutes`).
+- Lỗi theo RFC 6749: `{"error":"invalid_client","error_description":"…","traceId":"…"}` – `invalid_request` / `unsupported_grant_type` /
+  `invalid_scope` (400), `invalid_client` (401: sai key, key/ứng dụng bị thu hồi/hết hạn, IP ngoài allowlist), `slow_down` (429 + `Retry-After`:
+  quá nhiều lần thất bại từ một IP – mặc định 20/phút – hoặc vượt giới hạn request của ứng dụng). Mỗi lần lấy token tính vào giới hạn request/phút của ứng dụng.
+
+Gọi API bằng `Authorization: Bearer <access_token>` **thay cho** `X-Api-Key`. Mọi quy tắc khác giữ nguyên: `X-Timestamp`,
+`Idempotency-Key`, IP allowlist, giới hạn request, và **chữ ký HMAC** khi ứng dụng bật `RequireSignature` – ký bằng `hmacSecret`
+của **chính API key đã dùng để lấy token**. Token chỉ dùng được cho các scope đã ghi trong token (403 khi thiếu scope) và chỉ cho
+API tích hợp (audience `xflow-integration`, không dùng được cho `/api/v1`). Lấy token mới khi nhận 401 hoặc trước `expires_in`; không
+cần lấy token cho mỗi request.
+
+Token bị từ chối ngay khi: API key cấp nó bị thu hồi/hết hạn, ứng dụng bị tắt, hoặc admin bấm *Thu hồi mọi token* ở tab **OAuth2** của
+ứng dụng (`POST /api/v1/integration/applications/{id}/oauth/revoke-tokens`, ghi audit `REVOKE_OAUTH_TOKENS`). Tab OAuth2
+(`GET /api/v1/integration/applications/{id}/oauth`, quyền `integration.manage`) hiển thị endpoint, client theo từng key, số token còn hiệu
+lực và 20 token cấp gần nhất (IP, lần dùng cuối, thu hồi). Secret không bao giờ được lưu hay hiển thị lại.
+
 ### Ví dụ đã tính sẵn (test vector – dùng để kiểm thử code ký của bạn)
 
 | Thành phần | Giá trị |
@@ -454,6 +485,8 @@ danh sách sự kiện, bật/tắt và **secret ký riêng** (`xws_…`, trả 
 | `project.status_changed` | `project_pending`, `project_kickoff`, `project_survey`, …, `project_uat`, `project_acceptance`, `project_go_live`, `project_warranty`, `project_completed`, `project_on_hold`, `project_cancelled` |
 | `trial.status_changed` | `trial_requested`, `trial_active`, `trial_extended`, `trial_expired`, `trial_converted`, `trial_cancelled` |
 | `license.status_changed` | `license_issued`, `license_active`, `license_suspended`, `license_revoked`, `license_expired` |
+| `customer.account_provisioned` | `account_provisioned` – CRM cấp tài khoản cổng khách hàng |
+| `customer.account_status_changed` | `account_active`, `account_disabled`, `account_deleted` |
 | `integration.ping` | gửi khi admin bấm *Gửi thử* (không cần chọn) |
 
 Danh sách đầy đủ kèm nhãn tiếng Việt: `GET /api/v1/integration/catalog` hoặc trang *Tài liệu API tích hợp*.
@@ -470,7 +503,9 @@ Header giống mục 9, thêm `X-XFlow-Subscription: <id>`; chữ ký dùng **se
 }
 ```
 
-`data` theo loại: hợp đồng/thanh toán (`contractCode`), dự án (`projectCode`), dùng thử (`trialCode`, `productCode`, `plan`, `instanceRef`, `startDate`, `endDate`), bản quyền (`licenseCode`, `productCode`, `keyLast4`, `activatedDomain`, `instanceId`, `activatedAt`, `expiresAt`); lead/cơ hội: `null`.
+`data` theo loại: hợp đồng/thanh toán (`contractCode`), dự án (`projectCode`), dùng thử (`trialCode`, `productCode`, `plan`, `instanceRef`, `startDate`, `endDate`), bản quyền (`licenseCode`, `productCode`, `keyLast4`, `activatedDomain`, `instanceId`, `activatedAt`, `expiresAt`); lead/cơ hội: `null`; tài khoản khách hàng (`accountRef` = `PA-{id}`, `accountStatus` = `ACTIVE` / `DISABLED` / `DELETED`) – **không** gửi
+email, tên hay số điện thoại của tài khoản; website dùng `customerCode` / `externalRef` để ánh xạ và tự khóa/mở tài khoản phía mình.
+Sự kiện tài khoản chỉ phát cho tài khoản cổng khách hàng (`UserType = CUSTOMER`) khi được tạo, bật/tắt (chỉ khi trạng thái thực sự đổi) hoặc xóa.
 Retry, `DEAD`, chống trùng, chống vòng lặp như mục 9. Tab *Lịch sử gửi* (`GET /api/v1/integration/sync-logs?applicationId=&subscriptionId=`) cho phép
 **gửi lại** (`POST /api/v1/integration/sync-logs/{id}/redeliver`): bản ghi đã `SENT` được nhân bản thành lần gửi mới (`redeliveryOfId`), bản ghi lỗi được đưa lại hàng đợi.
 
@@ -526,6 +561,7 @@ trả về trạng thái của các đăng ký **do chính ứng dụng gửi**,
 - [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
 - [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.
 - [ ] Website chỉ được cấp đúng scope cần dùng; quy trình xoay key dùng `overlapHours` để không gián đoạn.
+- [ ] (Nếu dùng OAuth2) token được cache tới gần `expires_in`, lấy lại khi 401; vẫn ký HMAC bằng secret của key đã lấy token; xử lý `slow_down` (429, `Retry-After`).
 - [ ] (Nếu dùng webhook đăng ký) đã bấm *Gửi thử* thành công và xử lý được `status` lạ (bỏ qua an toàn).
 
 ## 16. Kết nối nguồn dữ liệu AI Lead Discovery (Discovery > Sources)
