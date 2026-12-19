@@ -80,3 +80,4 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 | 3 | Gộp Automation, Reporting/Discovery/Deploy; Delivery (dự án, cổng KH, hỗ trợ) |
 | 4 | Gộp Frontend, Marketing, AI Agent Center; sửa CPM, Swagger; chạy hệ thống thật + E2E |
 | 5 | Tài liệu sinh tự động, báo cáo kiểm thử |
+| 6 | Vận hành: OpenTelemetry/Prometheus, backup tự động + restore test + off-site, E2E Playwright trong CI, kiểm thử tải k6, UAT plan, ánh xạ đặc tả → bảng + ERD, nguồn tri thức AI |

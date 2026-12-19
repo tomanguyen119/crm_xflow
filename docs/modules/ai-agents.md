@@ -117,7 +117,7 @@ All tools call the existing module services (`LeadService`, `OpportunityService`
 | project_health, delayed_tasks, critical_path | PROJECT, MANAGEMENT | projects.view |
 | suggest_staff | PROJECT | projects.view |
 | tickets_at_sla_risk | SUPPORT, PROJECT, MANAGEMENT | tickets.view |
-| get_ticket, search_kb | SUPPORT, PROJECT | tickets.view |
+| get_ticket, search_kb | SUPPORT, PROJECT | tickets.view (search_kb reads only the enabled knowledge sources, see below) |
 | similar_resolved_tickets | SUPPORT | tickets.view |
 | propose_create_task, propose_follow_up_activity | all | ai.use (+ visibility of the linked record) |
 | propose_update_lead_status | SALES, MARKETING | ai.use |
@@ -247,6 +247,27 @@ and sends an `AI_DAILY_DIGEST` notification. No model is involved, so every numb
 no digest. The background worker runs only when `Workers:Enabled` is true and the digest is enabled; admins can run it with
 `POST /api/v1/ai/insights/digest/run`.
 
+## Knowledge sources (`ai.KnowledgeSources`, migration `1170_AI_Knowledge_Sources.sql`)
+
+Registry of what `search_kb` may search (spec entity *AIKnowledgeSources*). Managed under **AI → Settings → Knowledge sources**
+(`components/ai/KnowledgeSourcesCard.tsx`, permission `ai.settings.manage`).
+
+| Type | Searches | Settings |
+|---|---|---|
+| `KB_ARTICLES` | `sup.KnowledgeArticles` (title, tags, body) | product line, tag, published only |
+| `PROJECT_DOCUMENTS` | latest version of `prj.ProjectDocuments` (title, file name, project name) of projects the user can access (`ProjectService.StaffAccessFilter`, needs `projects.view`, never for customer accounts; infected files skipped) | document type (USER_GUIDE, BRD, DESIGN, TRAINING_MINUTES, …) |
+| `URL` | an approved external page (http/https, no local/private host): matched on name, description and keywords, returned as a link — the page itself is not fetched | URL, keywords (keywords or description required) |
+
+Every source has name, description, enabled flag and the agents it serves (`AgentTypes`, empty = all agents). The migration seeds
+an enabled "published KB articles" source (previous behaviour of `search_kb`) and a disabled user-guide documents source.
+`search_kb` returns `{count, articles, documents, links}`; with no enabled source for the agent it returns `count: 0` and a message
+telling the user to enable one, so the agent does not invent knowledge.
+
+API (`AiKnowledgeSourcesController`, all `ai.settings.manage`): `GET /api/v1/ai/knowledge-sources`, `GET /{id}`, `POST` (201),
+`PUT /{id}` (with `rowVersion`; stale → 409; the type cannot change), `DELETE /{id}` (soft delete, 204),
+`GET /search?query=&agentType=&productLine=` (test the search as the current user, same code path as the tool). Validation errors →
+400 per field. Audit: `ai.knowledge_source.created|updated|enabled|disabled|deleted` on entity `AI_KNOWLEDGE_SOURCE`.
+
 ## Permissions and roles
 
 | Permission | Roles |
@@ -269,7 +290,7 @@ a lead assignment unless the role also has leads.assign).
 `Conversations` (owner, agent, title, status, totals) · `Messages` (turn id, role, kind PROMPT/TOOL_USE/TOOL_RESULT/ANSWER/CORRECTION, raw
 content JSON, display text, in-context flag, stop reason, outcome COMPLETED/REFUSED/MAX_ITERATIONS/BUDGET_EXCEEDED/MAX_TOKENS/ERROR/WITHHELD/CANCELLED,
 refusal category, tokens, cost, citations, unverified numbers, unverified citations, withheld text) ·
-`ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`. Migration `1070_AI_Agent_Draft_Actions.sql` extends
+`ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights` · `UsageLedger` · `KnowledgeSources` (above). Migration `1070_AI_Agent_Draft_Actions.sql` extends
 `CK_AiAgentActions_Type` with QUOTATION_DRAFT, CAMPAIGN_DRAFT, TEMPLATE_DRAFT, TICKET_REPLY, TICKET_ASSIGN.
 
 ## Tests
@@ -287,7 +308,9 @@ fields; grounding gate (grounded answer passes, ungrounded then corrected, still
 403), `error` event for a provider failure and for an unexpected exception (no details), client disconnect → `CANCELLED` and a
 valid next turn. `AiToolGapTests`: deal risk + pipeline forecast within scope, quotation draft priced from the price list and created
 only by a user with quotations.create, ticket reply/assignment applied only after confirmation, marketing drafts never sent and
-created as DRAFT/inactive, new tools offered only with the module permission.
+created as DRAFT/inactive, new tools offered only with the module permission. `AiKnowledgeSourceTests`: CRUD, validation,
+403 without `ai.settings.manage`, stale row version 409, audit, search per source type / agent / product line, project documents only
+for projects the user can access (also through the agent tool loop), all sources disabled → explicit message.
 
 ## Known limitations
 
