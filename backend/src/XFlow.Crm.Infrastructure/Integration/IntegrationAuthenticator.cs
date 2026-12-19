@@ -1,5 +1,4 @@
 using System.Net;
-using System.Threading.RateLimiting;
 using Dapper;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Hosting;
@@ -10,30 +9,25 @@ using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Integration;
 using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Integration;
 
-/// <summary>Per-application fixed-window rate limiter (RateLimitPerMinute). Partition key = (application id, limit).</summary>
-public sealed class IntegrationRateLimiter : IDisposable
+/// <summary>
+/// Per-application fixed-window rate limiter (RateLimitPerMinute). Counters live in the shared <see cref="IRateLimitCounterStore"/>,
+/// so the limit holds across all API instances when DistributedState:Provider is SqlServer or Redis.
+/// </summary>
+public sealed class IntegrationRateLimiter
 {
-    private readonly PartitionedRateLimiter<(long AppId, int Limit)> _limiter = PartitionedRateLimiter.Create<(long AppId, int Limit), (long, int)>(
-        key => RateLimitPartition.GetFixedWindowLimiter(key, k => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = Math.Max(1, k.Item2),
-            Window = TimeSpan.FromMinutes(1),
-            QueueLimit = 0,
-            AutoReplenishment = true
-        }));
+    private readonly IRateLimitCounterStore _store;
+    public IntegrationRateLimiter(IRateLimitCounterStore store) => _store = store;
 
     /// <summary>Returns null when permitted, otherwise the Retry-After delay.</summary>
-    public TimeSpan? TryAcquire(long appId, int limitPerMinute)
+    public async Task<TimeSpan?> TryAcquireAsync(long appId, int limitPerMinute, CancellationToken ct = default)
     {
-        using var lease = _limiter.AttemptAcquire((appId, limitPerMinute));
-        if (lease.IsAcquired) return null;
-        return lease.TryGetMetadata(MetadataName.RetryAfter, out var retry) ? retry : TimeSpan.FromSeconds(60);
+        var d = await _store.TryAcquireAsync($"intg:app:{appId}", 1, Math.Max(1, limitPerMinute), TimeSpan.FromMinutes(1), ct);
+        return d.Acquired ? null : (d.RetryAfter > TimeSpan.Zero ? d.RetryAfter : TimeSpan.FromSeconds(1));
     }
-
-    public void Dispose() => _limiter.Dispose();
 }
 
 public sealed record AuthOutcome(bool Success, int StatusCode, string Code, string Message, IntegrationApplication? App = null,
@@ -43,8 +37,10 @@ public sealed record AuthOutcome(bool Success, int StatusCode, string Code, stri
 }
 
 /// <summary>
-/// Authenticates public integration API calls: HTTPS, X-Api-Key (prefix lookup + constant-time hash compare), active app,
-/// IP allowlist, per-app rate limit and HMAC request signature over the raw body (RequestSigning).
+/// Authenticates public integration API calls: HTTPS, X-Api-Key (prefix lookup + constant-time hash compare) or an OAuth2
+/// client-credentials bearer token (bound to the app, the key it was issued from and its scopes), active app, IP allowlist,
+/// per-app rate limit and HMAC request signature over the raw body (RequestSigning) — the signature requirement is the same for
+/// both credentials (signed with the HMAC secret of the key / of the key the token was issued from).
 /// </summary>
 public sealed class IntegrationAuthenticator
 {
@@ -57,11 +53,12 @@ public sealed class IntegrationAuthenticator
     private readonly IHostEnvironment _env;
     private readonly IntegrationOptions _opt;
     private readonly ILogger<IntegrationAuthenticator> _log;
+    private readonly IntegrationOAuthService _oauth;
 
     public IntegrationAuthenticator(IDbConnectionFactory db, ISecretProtector protector, IntegrationRateLimiter limiter, IClock clock,
-        IHostEnvironment env, IOptions<IntegrationOptions> opt, ILogger<IntegrationAuthenticator> log)
+        IHostEnvironment env, IOptions<IntegrationOptions> opt, ILogger<IntegrationAuthenticator> log, IntegrationOAuthService oauth)
     {
-        _db = db; _protector = protector; _limiter = limiter; _clock = clock; _env = env; _opt = opt.Value; _log = log;
+        _db = db; _protector = protector; _limiter = limiter; _clock = clock; _env = env; _opt = opt.Value; _log = log; _oauth = oauth;
     }
 
     public IPAddress? ResolveClientIp(HttpContext ctx)
@@ -80,6 +77,10 @@ public sealed class IntegrationAuthenticator
         ctx.Request.IsHttps ||
         (_opt.TrustForwardedHeaders && string.Equals(ctx.Request.Headers["X-Forwarded-Proto"].ToString().Split(',')[^1].Trim(), "https", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>False when HTTPS is required (production) and the request came over plain HTTP.</summary>
+    public bool HttpsSatisfied(HttpContext ctx) =>
+        _env.IsDevelopment() || _env.IsEnvironment("Testing") || !_opt.RequireHttps || IsHttps(ctx);
+
     public async Task<AuthOutcome> AuthenticateAsync(HttpContext ctx, byte[] body, CancellationToken ct)
     {
         var ip = ResolveClientIp(ctx);
@@ -88,26 +89,47 @@ public sealed class IntegrationAuthenticator
             return new AuthOutcome(false, 403, "https_required", "HTTPS is required.", ClientIp: ip);
 
         var apiKey = ctx.Request.Headers[ApiKeyHeader].ToString().Trim();
-        var prefix = RequestSigning.PrefixOf(apiKey);
-        if (prefix is null)
-            return new AuthOutcome(false, 401, "invalid_api_key", "Missing or malformed X-Api-Key.", ClientIp: ip);
-
-        // Keys live in intg.IntegrationApiKeys: several can be valid during a rotation overlap.
+        var authorization = ctx.Request.Headers.Authorization.ToString();
         IntegrationApplication? app = null;
         IntegrationApiKeyRow? key;
-        await using (var conn = await _db.OpenAsync(ct))
+        IntegrationTokenPrincipal? bearer = null;
+        if (apiKey.Length == 0 && authorization.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
         {
+            // OAuth2 client credentials: short-lived token from POST /api/integration/v1/oauth/token
+            bearer = await _oauth.ValidateAsync(authorization[7..].Trim(), ct);
+            if (bearer is null)
+                return new AuthOutcome(false, 401, "invalid_token", "The access token is invalid, expired or revoked.", ClientIp: ip);
+            await using var conn = await _db.OpenAsync(ct);
             key = await conn.QuerySingleOrDefaultAsync<IntegrationApiKeyRow>(new CommandDefinition(
-                "SELECT Id, ApplicationId, KeyHash, HmacSecretEnc, Status, ExpiresAt, LastUsedAt FROM intg.IntegrationApiKeys WHERE KeyPrefix = @prefix",
-                new { prefix }, cancellationToken: ct));
+                "SELECT Id, ApplicationId, KeyHash, HmacSecretEnc, Status, ExpiresAt, LastUsedAt FROM intg.IntegrationApiKeys WHERE Id = @id",
+                new { id = bearer.ApiKeyId }, cancellationToken: ct));
             if (key is not null)
                 app = await conn.QuerySingleOrDefaultAsync<IntegrationApplication>(new CommandDefinition(
                     "SELECT * FROM intg.IntegrationApplications WHERE Id = @id", new { id = key.ApplicationId }, cancellationToken: ct));
+            if (key is null || app is null || app.Id != bearer.ApplicationId)
+                return new AuthOutcome(false, 401, "invalid_token", "The access token is invalid, expired or revoked.", app, ClientIp: ip);
         }
+        else
+        {
+            var prefix = RequestSigning.PrefixOf(apiKey);
+            if (prefix is null)
+                return new AuthOutcome(false, 401, "invalid_api_key", "Missing or malformed X-Api-Key (or Authorization: Bearer access token).", ClientIp: ip);
 
-        var providedHash = RequestSigning.Sha256Hex(apiKey);
-        if (key is null || app is null || !RequestSigning.FixedTimeEquals(key.KeyHash.Trim(), providedHash))
-            return new AuthOutcome(false, 401, "invalid_api_key", "Invalid API key.", app, ClientIp: ip);
+            // Keys live in intg.IntegrationApiKeys: several can be valid during a rotation overlap.
+            await using (var conn = await _db.OpenAsync(ct))
+            {
+                key = await conn.QuerySingleOrDefaultAsync<IntegrationApiKeyRow>(new CommandDefinition(
+                    "SELECT Id, ApplicationId, KeyHash, HmacSecretEnc, Status, ExpiresAt, LastUsedAt FROM intg.IntegrationApiKeys WHERE KeyPrefix = @prefix",
+                    new { prefix }, cancellationToken: ct));
+                if (key is not null)
+                    app = await conn.QuerySingleOrDefaultAsync<IntegrationApplication>(new CommandDefinition(
+                        "SELECT * FROM intg.IntegrationApplications WHERE Id = @id", new { id = key.ApplicationId }, cancellationToken: ct));
+            }
+
+            var providedHash = RequestSigning.Sha256Hex(apiKey);
+            if (key is null || app is null || !RequestSigning.FixedTimeEquals(key.KeyHash.Trim(), providedHash))
+                return new AuthOutcome(false, 401, "invalid_api_key", "Invalid API key.", app, ClientIp: ip);
+        }
         var now = _clock.UtcNow;
         if (key.Status != IntegrationApiKeyStatuses.Active)
             return new AuthOutcome(false, 401, "api_key_revoked", "This API key has been revoked.", app, ClientIp: ip);
@@ -123,13 +145,14 @@ public sealed class IntegrationAuthenticator
         }
 
         var endpoint = EndpointOf(ctx);
-        if (IntegrationScopes.RequiredFor(endpoint) is { } scope && !IntegrationScopes.Parse(app.ScopesCsv).Contains(scope))
+        if (IntegrationScopes.RequiredFor(endpoint) is { } scope
+            && (!IntegrationScopes.Parse(app.ScopesCsv).Contains(scope) || (bearer is not null && !bearer.Scopes.Contains(scope))))
         {
             _log.LogWarning("Integration {App}: {Endpoint} rejected, scope {Scope} not granted", app.Code, endpoint, scope);
             return new AuthOutcome(false, 403, "insufficient_scope", $"The application is not granted the '{scope}' scope.", app, ClientIp: ip);
         }
 
-        var retryAfter = _limiter.TryAcquire(app.Id, app.RateLimitPerMinute);
+        var retryAfter = await _limiter.TryAcquireAsync(app.Id, app.RateLimitPerMinute, ct);
         if (retryAfter is not null)
             return new AuthOutcome(false, 429, "rate_limited", "Rate limit exceeded.", app, retryAfter, ip);
 

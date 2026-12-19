@@ -43,7 +43,11 @@ public sealed record TwoFactorSetupResponse(string Secret, string OtpauthUri);
 public sealed record AuthUserDto(long Id, string Email, string FullName, string UserType, long? CustomerId,
     IReadOnlyList<string> Roles, IReadOnlyList<string> Permissions, string DataScope, string PreferredLanguage, bool TwoFactorEnabled);
 
-public sealed record LoginResponse(string AccessToken, DateTime ExpiresAt, string RefreshToken, AuthUserDto User);
+/// <summary>
+/// Token pair. Browsers receive the refresh token as an HttpOnly cookie (xflow_rt) plus a CSRF token; RefreshToken in the body is
+/// deprecated (null when Auth:RefreshCookie:ReturnTokenInBody=false).
+/// </summary>
+public sealed record LoginResponse(string AccessToken, DateTime ExpiresAt, string? RefreshToken, AuthUserDto User, string? CsrfToken = null);
 public sealed record TwoFactorRequiredResponse(bool RequiresTwoFactor = true);
 
 public enum LoginOutcome { Success, RequiresTwoFactor, Failed }
@@ -108,12 +112,14 @@ public sealed class RoleDto
     public int PermissionCount { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
+    /// <summary>Optimistic concurrency token (base64); required by update and set-permissions.</summary>
+    public byte[]? RowVersion { get; set; }
     public IReadOnlyList<string>? PermissionCodes { get; set; }
 }
 
 public sealed record CreateRoleRequest(string? Code, string? Name, string? Description, string? DataScope, string[]? PermissionCodes);
-public sealed record UpdateRoleRequest(string? Name, string? Description, string? DataScope);
-public sealed record RolePermissionsRequest(string[]? PermissionCodes);
+public sealed record UpdateRoleRequest(string? Name, string? Description, string? DataScope, string? RowVersion = null);
+public sealed record RolePermissionsRequest(string[]? PermissionCodes, string? RowVersion = null);
 public sealed record PermissionDto(long Id, string Code, string Module, string Name);
 
 // ---------------- Departments ----------------

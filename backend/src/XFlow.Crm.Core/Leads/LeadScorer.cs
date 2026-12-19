@@ -24,6 +24,19 @@ public sealed record LeadScoringInput
     public string? JobTitle { get; init; }
     public int InteractionCount { get; init; }
     public bool MarketingConsent { get; init; }
+    /// <summary>Engagement after registration (e-mail opens / clicks, campaign link clicks, replies, logged activities); null = none known.</summary>
+    public LeadEngagementFacts? Engagement { get; init; }
+}
+
+/// <summary>
+/// Engagement of a lead counted from CRM records: e-mails opened (campaign / nurture messages with at least one open), links clicked
+/// (campaign and nurture links), replies received (e-mail / Zalo / SMS) and interactions logged by staff (calls, meetings, demos,
+/// consultations, appointments marked DONE).
+/// </summary>
+public sealed record LeadEngagementFacts(int EmailOpens, int LinkClicks, int Replies, int Activities)
+{
+    public static readonly LeadEngagementFacts None = new(0, 0, 0, 0);
+    public bool Any => EmailOpens + LinkClicks + Replies + Activities > 0;
 }
 
 public sealed record ScoreReason(string Criterion, int Points, int MaxPoints, string Explanation);
@@ -190,9 +203,17 @@ public static class LeadScorer
         var needPts = Math.Min(15, needHits * 4 + (text.Length > 30 ? 3 : 0));
         reasons.Add(new("software_need", needPts, 15, needHits > 0 ? $"Nội dung yêu cầu nêu {needHits} nhu cầu phần mềm cụ thể" : text.Length > 0 ? "Có nội dung yêu cầu nhưng chưa nêu rõ nhu cầu" : "Chưa có mô tả nhu cầu"));
 
-        // 4. Engagement (10)
-        var engPts = Math.Min(10, i.InteractionCount * 3 + (i.MarketingConsent ? 1 : 0));
-        reasons.Add(new("engagement", engPts, 10, i.InteractionCount > 0 ? $"{i.InteractionCount} lần tương tác/đăng ký" : "Chưa có tương tác trước đó"));
+        // 4. Engagement (10): earlier registrations, consent, e-mail opens / clicks, replies and logged interactions
+        var eng = i.Engagement ?? LeadEngagementFacts.None;
+        var engPts = Math.Min(10, i.InteractionCount * 3 + (i.MarketingConsent ? 1 : 0) + Math.Min(2, eng.EmailOpens) + Math.Min(4, eng.LinkClicks * 2)
+                                  + Math.Min(6, eng.Replies * 3) + Math.Min(6, eng.Activities * 2));
+        var engParts = new List<string>();
+        if (i.InteractionCount > 0) engParts.Add($"{i.InteractionCount} lần đăng ký trước");
+        if (eng.EmailOpens > 0) engParts.Add($"mở {eng.EmailOpens} email");
+        if (eng.LinkClicks > 0) engParts.Add($"nhấp {eng.LinkClicks} liên kết email/chiến dịch");
+        if (eng.Replies > 0) engParts.Add($"{eng.Replies} lần phản hồi tin nhắn");
+        if (eng.Activities > 0) engParts.Add($"{eng.Activities} cuộc gọi/gặp/demo đã ghi nhận");
+        reasons.Add(new("engagement", engPts, 10, engParts.Count > 0 ? "Tương tác: " + string.Join(", ", engParts) : "Chưa có tương tác trước đó"));
 
         // 5. Request intent (15): demo / pricing are strong buying signals
         var (intentPts, intentWhy) = i.RequestType switch

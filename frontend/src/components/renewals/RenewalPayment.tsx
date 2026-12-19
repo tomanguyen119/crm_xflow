@@ -7,7 +7,7 @@ import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
 import { useApiMutation, useApiQuery } from '@/lib/hooks';
 import { tx } from '@/lib/i18n-helpers';
 import { P } from '@/lib/permissions';
-import { ExtendOnModes, paymentTone, type ExtendOn, type RenewalCase, type RenewalSettings } from '@/lib/renewals';
+import { ExtendOnModes, paymentTone, type ExtendOn, type RenewalCase, type RenewalExtension } from '@/lib/renewals';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid } from '@/components/ui/Card';
@@ -46,13 +46,13 @@ export function RenewalPaymentCard({ c }: { c: RenewalCase }) {
 export function RenewalExtensionSetting() {
   const { t } = useTranslation();
   const { can } = useAuth();
-  const q = useApiQuery<RenewalSettings>(['renewals', 'settings'], 'renewals/settings');
+  const q = useApiQuery<RenewalExtension>(['renewals', 'settings', 'extension'], 'renewals/settings/extension');
   const [mode, setMode] = useState<ExtendOn>('PAYMENT');
   useEffect(() => { if (q.data?.extendOn) setMode(q.data.extendOn); }, [q.data]);
   const editable = can(P.SettingsManage);
   const save = useApiMutation({
-    fn: () => api.put<RenewalSettings>('renewals/settings', { extendOn: mode }),
-    invalidate: [['renewals', 'settings']], success: t('renewals.done.settingsSaved'),
+    fn: () => api.put<RenewalExtension>('renewals/settings/extension', { extendOn: mode }),
+    invalidate: [['renewals', 'settings', 'extension']], success: t('renewals.done.settingsSaved'),
   });
   return (
     <Card title={t('supportX.renewalPayment.settingTitle')} className="mt-4">

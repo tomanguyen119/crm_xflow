@@ -30,7 +30,7 @@ public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEff
 public sealed record ConvertToProjectTaskRequest(long ProjectId, long? PhaseId, long? AssigneeUserId, DateTime? DueDate);
 public sealed record SlaPolicyRequest(string Name, long? ContractId, string? ProductLine, string? TicketType, string Priority,
     int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive, string? SupportPackage = null,
-    long? ProductId = null);
+    string? RowVersion = null, long? ProductId = null);
 /// <summary>Full update of a change request. <paramref name="Reason"/> is mandatory for REJECTED/CANCELLED and for turning billable work into free work.</summary>
 public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status,
     long? QuotationId, string? Reason = null);
@@ -679,6 +679,7 @@ OUTPUT INSERTED.Id VALUES (@Name, @ContractId, @ProductLine, @TicketType, @Prior
                 new { r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId, r.SupportPackage, r.ProductId }, tx);
         else
         {
+            await Concurrency.CheckAsync(c, tx, "sup.SlaPolicies", id.Value, r.RowVersion, "SLA policy", ct);
             var n = await c.ExecuteAsync(@"UPDATE sup.SlaPolicies SET Name=@Name, ContractId=@ContractId, ProductLine=@ProductLine, TicketType=@TicketType, Priority=@Priority,
 FirstResponseMinutes=@FirstResponseMinutes, ResolutionMinutes=@ResolutionMinutes, BusinessHoursOnly=@BusinessHoursOnly, WarningPercent=@WarningPercent, IsActive=@IsActive,
 SupportPackage=@SupportPackage, ProductId=@ProductId, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, r.SupportPackage, r.ProductId, uid = _user.UserId }, tx);

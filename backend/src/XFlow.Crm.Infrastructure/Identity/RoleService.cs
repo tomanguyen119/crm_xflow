@@ -31,7 +31,7 @@ public sealed partial class RoleService
     private static partial Regex CodeRegex();
 
     private const string SelectRole = @"
-SELECT r.Id, r.Code, r.Name, r.Description, r.IsSystem, r.DataScope, r.CreatedAt, r.UpdatedAt,
+SELECT r.Id, r.Code, r.Name, r.Description, r.IsSystem, r.DataScope, r.CreatedAt, r.UpdatedAt, r.RowVersion,
        (SELECT COUNT(*) FROM sec.UserRoles ur JOIN sec.Users u ON u.Id=ur.UserId WHERE ur.RoleId=r.Id AND u.IsDeleted=0) AS UserCount,
        (SELECT COUNT(*) FROM sec.RolePermissions rp WHERE rp.RoleId=r.Id) AS PermissionCount
 FROM sec.Roles r";
@@ -101,6 +101,7 @@ INSERT INTO sec.Roles (Code, Name, Description, IsSystem, DataScope) OUTPUT INSE
         if (req.Description is { Length: > 500 }) throw ValidationException.For("description", "Mô tả tối đa 500 ký tự.");
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await Concurrency.CheckAsync(conn, tx, "sec.Roles", id, req.RowVersion, "role", ct);
         var old = await GetAsync(conn, tx, id, ct);
         var scope = string.IsNullOrWhiteSpace(req.DataScope) ? old.DataScope : req.DataScope.Trim().ToUpperInvariant();
         if (!Scopes.Contains(scope)) throw ValidationException.For("dataScope", "dataScope phải là ALL, DEPARTMENT, OWN hoặc CUSTOMER.");
@@ -136,10 +137,11 @@ INSERT INTO sec.Roles (Code, Name, Description, IsSystem, DataScope) OUTPUT INSE
         await tx.CommitAsync(ct);
     }
 
-    public async Task<RoleDto> SetPermissionsAsync(long id, string[]? permissionCodes, CancellationToken ct = default)
+    public async Task<RoleDto> SetPermissionsAsync(long id, string[]? permissionCodes, string? rowVersion, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await Concurrency.CheckAsync(conn, tx, "sec.Roles", id, rowVersion, "role", ct);
         var old = await GetAsync(conn, tx, id, ct);
         var perms = await ResolvePermissionsAsync(conn, tx, permissionCodes, old.PermissionCodes ?? Array.Empty<string>(), ct);
         if (old.Code == "ADMIN")

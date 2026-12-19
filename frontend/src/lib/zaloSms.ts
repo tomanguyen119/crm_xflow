@@ -34,7 +34,9 @@ export interface SettingsEnvelope<T> { value: T; updatedAt?: string | null; upda
 
 export const REMINDER_CHANNELS = ['ZALO_THEN_SMS', 'ZALO', 'SMS'] as const;
 export interface ReminderPreference {
-  contactId: number; appointmentReminders: boolean; paymentReminders: boolean; channel: string; phone?: string | null; source?: string | null;
+  contactId: number; appointmentReminders: boolean; paymentReminders: boolean; channel: string;
+  /** Contract, deployment, support, renewal and care notices (Zalo ZNS / SMS through the automation workflows). */
+  serviceNotices?: boolean; phone?: string | null; source?: string | null;
   optInAt?: string | null; updatedAt?: string | null; contactPhone?: string | null;
 }
 export interface PortalPhoneState { verifiedPhone?: string | null; verifiedAt?: string | null; contactLinked: boolean; contactName?: string | null; preferences?: ReminderPreference | null }

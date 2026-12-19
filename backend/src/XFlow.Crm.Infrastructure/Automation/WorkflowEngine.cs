@@ -354,8 +354,10 @@ VALUES (@execId, @nodeId, @nodeType, @status, @message)",
                 var resolved = TemplateRenderer.Resolve(ctx, toPath);
                 var recipient = resolved is null && (toPath.Contains('@') || toPath.StartsWith('+') || char.IsDigit(toPath[0]))
                     ? toPath : TemplateRenderer.Format(resolved);
+                // language: vi / en, or a {{path}} placeholder (e.g. the reminder language chosen in the settings); anything else → vi
+                var language = Render(n.Str("language"), ctx)?.Trim().ToLowerInvariant() is "en" ? "en" : "vi";
                 var result = await _messages.SendAsync(new OutboundMessage(channel, n.Str("purpose") ?? MessagePurposes.Transactional, recipient,
-                    n.Str("template")!, n.Str("language") ?? "vi", ctx, exec.EntityType, exec.EntityId, exec.Id, $"wf:{exec.Id}:{n.Id}"),
+                    n.Str("template")!, language, ctx, exec.EntityType, exec.EntityId, exec.Id, $"wf:{exec.Id}:{n.Id}"),
                     new SendOptions(DryRun: test), ct);
                 state.Vars[$"{n.Id}_status"] = result.Status;
                 var msg = $"{channel} → {recipient}: {result.Status}{(result.BlockReason is null ? "" : " " + result.BlockReason)}{(result.Error is null ? "" : " – " + result.Error)} (log #{result.DeliveryLogId})";

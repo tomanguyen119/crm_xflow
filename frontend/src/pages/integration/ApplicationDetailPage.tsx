@@ -17,6 +17,7 @@ import { UserSelect } from '@/components/shared/pickers';
 import { SecretRevealDialog } from '@/components/shared/SecretReveal';
 import { ApiKeysPanel } from '@/components/integrationX/ApiKeysPanel';
 import { CodeChecklist } from '@/components/integrationX/CodeChecklist';
+import { OAuthPanel } from '@/components/securityX/OAuthPanel';
 import { DeliveriesTable, SubscriptionsPanel } from '@/components/integrationX/SubscriptionsPanel';
 import { RequestLogTable } from './LogPages';
 import type { IntegrationApp } from './ApplicationsPage';
@@ -62,6 +63,7 @@ export default function ApplicationDetailPage() {
           <Tabs active={tab} onChange={setTab} tabs={[
             { key: 'settings', label: t('common.details') },
             { key: 'keys', label: t('integrationX.keys.title') },
+            { key: 'oauth', label: t('securityX.oauth.title') },
             { key: 'subscriptions', label: t('integrationX.subscriptions.title') },
             { key: 'deliveries', label: t('integrationX.deliveries.title') },
             { key: 'requests', label: t('integration.requests') },
@@ -108,6 +110,7 @@ export default function ApplicationDetailPage() {
             </div>
           )}
           {tab === 'keys' && <ApiKeysPanel applicationId={appId} />}
+          {tab === 'oauth' && <OAuthPanel applicationId={appId} />}
           {tab === 'subscriptions' && <SubscriptionsPanel applicationId={appId} />}
           {tab === 'deliveries' && <Card bodyClassName="p-0"><DeliveriesTable applicationId={appId} /></Card>}
           {tab === 'requests' && <Card bodyClassName="p-0"><RequestLogTable applicationId={appId} /></Card>}

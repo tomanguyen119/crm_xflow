@@ -140,11 +140,10 @@ public sealed class RenewalLogDto
 }
 
 public sealed record RenewalSettingsDto(IReadOnlyList<int> DaysBefore, IReadOnlyList<int> DaysAfter, int WindowDays, int LookbackDays,
-    DateTime? UpdatedAt, long? UpdatedBy)
-{
-    /// <summary>When new renewal cases extend the term (core.Settings renewals.extension): ACCEPTANCE or PAYMENT.</summary>
-    public string ExtendOn { get; init; } = Core.Sales.RenewalExtendOn.Default;
-}
+    DateTime? UpdatedAt, long? UpdatedBy);
+
+/// <summary>When new renewal cases extend the term (core.Settings renewals.extension): ACCEPTANCE or PAYMENT. Own ETag (settings concurrency).</summary>
+public sealed record RenewalExtensionDto(string ExtendOn, DateTime? UpdatedAt, long? UpdatedBy);
 
 // ------------------------------ requests ------------------------------
 public sealed record ServiceTermRequest(long? ContractId, string? TermType, string? Name, long? ProductId, DateTime? StartDate, DateTime? EndDate,
@@ -160,7 +159,9 @@ public sealed record RenewalOwnerRequest(long? OwnerUserId);
 
 public sealed record RenewalQuotationCreateRequest(int? Periods, DateTime? ValidUntil, string? Note);
 
-public sealed record RenewalSettingsRequest(List<int>? DaysBefore, List<int>? DaysAfter, string? ExtendOn = null);
+public sealed record RenewalSettingsRequest(List<int>? DaysBefore, List<int>? DaysAfter);
+
+public sealed record RenewalExtensionRequest(string? ExtendOn);
 
 public sealed record RenewalCaseQuery(string? Status, string? CaseType, long? OwnerUserId, string? ProductLine, int? WindowDays, long? CustomerId,
     long? ContractId, bool ActiveOnly = false);

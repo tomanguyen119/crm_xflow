@@ -6,12 +6,17 @@
  */
 
 export const SCHEDULE_TYPES = ['MANUAL', 'INTERVAL', 'CRON'] as const;
+/** DiscoveryRegions (LeadEngineCriteria.cs) with the number of current provincial units each region expands to. */
+export const REGIONS = ['NORTH', 'CENTRAL', 'SOUTH'] as const;
+export const REGION_PROVINCE_COUNT: Record<string, number> = { NORTH: 15, CENTRAL: 11, SOUTH: 8 };
+/** BusinessTypes (legal forms) of LeadEngineCriteria.cs. */
+export const BUSINESS_TYPES = ['TNHH', 'CO_PHAN', 'TU_NHAN', 'HOP_DANH', 'HTX', 'HO_KINH_DOANH'] as const;
 export type ScheduleType = (typeof SCHEDULE_TYPES)[number];
 
 /** Limits of DiscoveryCampaignService.ValidateAsync. */
 export const LIMITS = {
   nameMax: 200, listMax: 50, entryMax: 100, combinationsMax: 2500, targetMin: 1, targetMax: 100_000, dailyMin: 1, dailyMax: 10_000,
-  intervalMin: 15, scoreMin: 0, scoreMax: 100, defaultMinScore: 45,
+  intervalMin: 15, scoreMin: 0, scoreMax: 100, defaultMinScore: 45, websitesMax: 200, websiteMax: 300,
 } as const;
 
 /** CampaignDto (GET discovery/campaigns, item of the list and `campaign` of the detail). */
@@ -23,6 +28,7 @@ export interface CampaignDto {
   status: string; statusReason: string | null; requireReview: boolean; autoImportMinScore: number; defaultOwnerUserId: number | null;
   totalFound: number; totalDuplicates: number; totalImported: number; totalRequests: number; costSpent: number;
   lastRunAt: string | null; createdAt: string; rowVersion: string;
+  regions?: string[]; businessTypes?: string[]; targetWebsites?: string[]; softwareNeeds?: string[]; aiResearch?: boolean;
 }
 
 export interface CampaignForm {
@@ -32,6 +38,7 @@ export interface CampaignForm {
   targetCount: string; dailyLimit: string; budget: string; costPerRequest: string;
   scheduleType: ScheduleType; scheduleCron: string; scheduleIntervalMinutes: string;
   requireReview: boolean; autoImportMinScore: string; defaultOwnerUserId: number | null;
+  regions: string[]; businessTypes: string[]; targetWebsites: string; softwareNeeds: string; aiResearch: boolean;
 }
 
 export type CampaignField = keyof CampaignForm;
@@ -56,6 +63,7 @@ export function emptyCampaignForm(defaultSources: string[] = []): CampaignForm {
     companySizeMin: '', companySizeMax: '', targetCount: '100', dailyLimit: '50', budget: '', costPerRequest: '',
     scheduleType: 'MANUAL', scheduleCron: '', scheduleIntervalMinutes: '1440', requireReview: true,
     autoImportMinScore: String(LIMITS.defaultMinScore), defaultOwnerUserId: null,
+    regions: [], businessTypes: [], targetWebsites: '', softwareNeeds: '', aiResearch: false,
   };
 }
 
@@ -67,6 +75,8 @@ export function campaignToForm(c: CampaignDto): CampaignForm {
     budget: str(c.budget), costPerRequest: str(c.costPerRequest), scheduleType: c.scheduleType, scheduleCron: c.scheduleCron ?? '',
     scheduleIntervalMinutes: str(c.scheduleIntervalMinutes ?? 1440), requireReview: c.requireReview, autoImportMinScore: str(c.autoImportMinScore),
     defaultOwnerUserId: c.defaultOwnerUserId,
+    regions: [...(c.regions ?? [])], businessTypes: [...(c.businessTypes ?? [])], targetWebsites: (c.targetWebsites ?? []).join('\n'),
+    softwareNeeds: (c.softwareNeeds ?? []).join(', '), aiResearch: !!c.aiResearch,
   };
 }
 
@@ -92,6 +102,11 @@ export function buildCampaignBody(v: CampaignForm, rowVersion?: string | null) {
     requireReview: v.requireReview,
     autoImportMinScore: Number(v.autoImportMinScore),
     defaultOwnerUserId: v.defaultOwnerUserId,
+    regions: v.regions,
+    businessTypes: v.businessTypes,
+    targetWebsites: [...new Set(splitList(v.targetWebsites).map((w) => websiteDomain(w) ?? w.trim()))],
+    softwareNeeds: splitList(v.softwareNeeds),
+    aiResearch: v.aiResearch,
     rowVersion: rowVersion ?? null,
   };
 }
@@ -100,6 +115,18 @@ export function buildCampaignBody(v: CampaignForm, rowVersion?: string | null) {
 export type CampaignError = [key: string, values?: Record<string, unknown>];
 
 const isInt = (s: string) => /^-?\d+$/.test(s.trim());
+/** Host of a website entry ("https://www.acme.vn/x" -> "acme.vn"), or null when it is not a domain. */
+export function websiteDomain(s: string): string | null {
+  const host = s.trim().toLowerCase().replace(/^[a-z][a-z0-9+.-]*:\/\//, '').split(/[/?#:]/)[0].replace(/^www\./, '');
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(host) ? host : null;
+}
+/** Social networks / marketplaces / free hosting the website analyser does not treat as company websites (WebsiteAnalyzerConnector). */
+const NON_COMPANY = ['facebook.com', 'fb.com', 'linkedin.com', 'zalo.me', 'instagram.com', 'tiktok.com', 'youtube.com', 'shopee.vn', 'lazada.vn', 'tiki.vn',
+  'google.com', 'blogspot.com', 'wordpress.com', 'x.com', 'twitter.com'];
+const isCompanyWebsite = (s: string) => {
+  const d = websiteDomain(s);
+  return !!d && !NON_COMPANY.some((h) => d === h || d.endsWith(`.${h}`));
+};
 const isNum = (s: string) => s.trim() !== '' && Number.isFinite(Number(s));
 
 /** Same rules as DiscoveryCampaignService.ValidateAsync (source existence and owner activity are checked by the server only). */
@@ -110,19 +137,24 @@ export function validateCampaign(v: CampaignForm): Partial<Record<CampaignField,
   else if (name.length > LIMITS.nameMax) e.name = ['maxLength', { max: LIMITS.nameMax }];
   if (!v.productLine) e.productLine = ['required'];
 
-  const lists: Record<'industries' | 'provinces' | 'keywords', string[]> = {
-    industries: splitList(v.industries), provinces: splitList(v.provinces), keywords: splitList(v.keywords),
+  const lists: Record<'industries' | 'provinces' | 'keywords' | 'softwareNeeds', string[]> = {
+    industries: splitList(v.industries), provinces: splitList(v.provinces), keywords: splitList(v.keywords), softwareNeeds: splitList(v.softwareNeeds),
   };
-  for (const f of ['industries', 'provinces', 'keywords'] as const) {
+  const websites = splitList(v.targetWebsites);
+  if (websites.some((w) => w.length > LIMITS.websiteMax || !isCompanyWebsite(w))) e.targetWebsites = ['websiteInvalid'];
+  else if (websites.length > LIMITS.websitesMax) e.targetWebsites = ['listMax', { max: LIMITS.websitesMax }];
+  const provinceCount = lists.provinces.length || v.regions.reduce((n, r) => n + (REGION_PROVINCE_COUNT[r] ?? 0), 0);
+  for (const f of ['industries', 'provinces', 'keywords', 'softwareNeeds'] as const) {
     if (lists[f].length > LIMITS.listMax) e[f] = ['listMax', { max: LIMITS.listMax }];
     else if (lists[f].some((x) => x.length > LIMITS.entryMax)) e[f] = ['entryMax', { max: LIMITS.entryMax }];
   }
   if (!e.keywords) {
-    if (lists.keywords.length === 0 && lists.industries.length === 0) e.keywords = ['keywordOrIndustry'];
-    else if (Math.max(1, lists.keywords.length || lists.industries.length) * Math.max(1, lists.provinces.length) > LIMITS.combinationsMax)
+    if (lists.keywords.length === 0 && lists.industries.length === 0 && websites.length === 0) e.keywords = ['keywordOrIndustry'];
+    else if (Math.max(1, lists.keywords.length || lists.industries.length) * Math.max(1, provinceCount) > LIMITS.combinationsMax)
       e.keywords = ['combinations', { max: LIMITS.combinationsMax }];
   }
-  if (v.sourceCodes.length === 0) e.sourceCodes = ['sourceRequired'];
+  // a campaign of target websites only needs no search source (DiscoveryCampaignService)
+  if (v.sourceCodes.length === 0 && (websites.length === 0 || lists.keywords.length + lists.industries.length > 0)) e.sourceCodes = ['sourceRequired'];
 
   const range = (f: CampaignField, s: string, min: number, max: number, required: boolean) => {
     if (s.trim() === '') { if (required) e[f] = ['required']; return; }

@@ -34,10 +34,12 @@ public static class AgentActionTypes
     /// message template, a reply on a support ticket and a ticket assignment. Each is executed only after a human confirms.</summary>
     public const string QuotationDraft = "QUOTATION_DRAFT", CampaignDraft = "CAMPAIGN_DRAFT", TemplateDraft = "TEMPLATE_DRAFT",
         TicketReply = "TICKET_REPLY", TicketAssign = "TICKET_ASSIGN";
+    /// <summary>Added by migration 1110: a DRAFT AI Lead Discovery campaign (created, not started, after confirmation).</summary>
+    public const string DiscoveryCampaignDraft = "DISCOVERY_CAMPAIGN_DRAFT";
     /// <summary>Migration 1133: a ticket's type / priority / impact (Support agent) and meeting minutes drafted for a project meeting (Project agent).</summary>
     public const string TicketClassify = "TICKET_CLASSIFY", MeetingMinutes = "MEETING_MINUTES";
     public static readonly string[] All = { CreateTask, SendMessage, UpdateLeadStatus, AssignOwner, CreateActivity, QuotationNotes,
-        QuotationDraft, CampaignDraft, TemplateDraft, TicketReply, TicketAssign, TicketClassify, MeetingMinutes };
+        QuotationDraft, CampaignDraft, TemplateDraft, TicketReply, TicketAssign, DiscoveryCampaignDraft, TicketClassify, MeetingMinutes };
 }
 
 public static class AgentActionStatuses

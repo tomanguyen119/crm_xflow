@@ -6,6 +6,7 @@ import { tx } from '@/lib/i18n-helpers';
 import { Badge, BoolBadge, GradeBadge, StatusBadge } from '@/components/ui/Badge';
 import { InfoGrid } from '@/components/ui/Card';
 import { JsonView } from '@/components/shared/JsonView';
+import { ResultResearchPanel, type LeadEngineResultFields } from '@/pages/leadengine/ResultResearchPanel';
 import { discoverySourceName } from './SourceConnectorPanel';
 
 export interface FitReason { criterion: string; points: number; maxPoints: number; explanation: string }
@@ -20,6 +21,8 @@ export interface DiscoveryResult {
   status: string; collectedAt?: string; duplicateEntityType?: string | null; duplicateEntityId?: number | null; duplicateReason?: string | null;
   leadId?: number | null; leadCode?: string | null; reviewedAt?: string | null; rejectReason?: string | null; importError?: string | null; raw?: unknown;
   registryVerified?: boolean | null; registryName?: string | null; registryNote?: string | null;
+  businessType?: LeadEngineResultFields['businessType']; matchedNeeds?: LeadEngineResultFields['matchedNeeds']; aiResearchStatus?: string | null;
+  aiResearch?: LeadEngineResultFields['aiResearch']; aiResearchNote?: string | null; aiResearchModel?: string | null; aiResearchedAt?: string | null;
 }
 
 const sourceName = (code: string | null | undefined) => discoverySourceName(code);
@@ -52,6 +55,8 @@ export function ResultDetail({ r, campaignName }: { r: DiscoveryResult; campaign
           ? <blockquote className="whitespace-pre-wrap rounded-md border-l-4 border-brand-400 bg-brand-50/50 px-3 py-2 text-sm text-slate-800" data-testid="suggested-pitch">{r.suggestedPitch}</blockquote>
           : <p className="text-sm text-slate-500">—</p>}
       </section>
+
+      <ResultResearchPanel r={r} />
 
       <section>
         <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">{t('discoveryUi.whyApproach')}</h4>

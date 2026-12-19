@@ -40,8 +40,9 @@ Frontend: `pages/renewals/RenewalsPage.tsx` (`/renewals`, menu Sales), `componen
     `RENEWAL_AWAITING_PAYMENT`); each `payment.confirmed` on the renewal contract (linked directly or through the accepted quotation) logs a PAYMENT entry;
     once the contract is **fully paid** (all non-cancelled installments PAID, or, without installments, confirmed payments ≥ contract total > 0) the case
     is WON and the term extended. AWAITING_PAYMENT counts as an active status (reminders, expiring list); manually it can only be set LOST.
-  - `PUT renewals/settings {extendOn}` (`settings.manage`, audit `SETTINGS_UPDATED`); sending only `extendOn` leaves the reminder days unchanged;
-    invalid value → 400. Changing it affects cases opened afterwards only.
+  - `GET renewals/settings/extension` (`renewals.view`) / `PUT renewals/settings/extension {extendOn}` (`settings.manage`, audit `SETTINGS_UPDATED`);
+    invalid value → 400. A separate endpoint from the reminder cycle so each settings row has its own ETag (`If-Match` with an out-of-date ETag → 409).
+    Changing it affects cases opened afterwards only.
 - UI: case drawer card "Thanh toán gia hạn", settings tab "Thời điểm gia hạn" (`components/renewals/RenewalPayment.tsx`, i18n `supportX.renewalPayment`).
 - Tests: `tests/XFlow.Crm.Tests/Sales/RenewalPaymentTests.cs` (OTHER term → accept → AWAITING_PAYMENT → partial payment → full payment → WON;
   extendOn setting permissions / validation / snapshot), `components/renewals/RenewalPayment.test.tsx`.
@@ -56,7 +57,7 @@ Frontend: `pages/renewals/RenewalsPage.tsx` (`/renewals`, menu Sales), `componen
 | `POST renewals/{id}/status {status: OPEN\|CONTACTED\|LOST, reason?}` | `renewals.manage` |
 | `PUT renewals/{id}/owner {ownerUserId}` | `renewals.manage` (not for OWN data scope) |
 | `POST renewals/{id}/quotation {periods 1..10, validUntil?, note?}` | `renewals.manage` + `quotations.create` |
-| `GET renewals/settings` / `PUT renewals/settings {daysBefore[]?, daysAfter[]?, extendOn?}` | `renewals.view` / `settings.manage` |
+| `GET renewals/settings` / `PUT renewals/settings {daysBefore[], daysAfter[]}` · `GET/PUT renewals/settings/extension {extendOn}` | `renewals.view` / `settings.manage` |
 | `GET service-terms?contractId` · `GET service-terms/{id}` | `contracts.view` |
 | `POST service-terms` · `PUT service-terms/{id}` (rowVersion) · `POST service-terms/{id}/cancel {reason}` | `renewals.terms.manage` |
 | `POST service-terms/{id}/renewal-case` | `renewals.manage` |

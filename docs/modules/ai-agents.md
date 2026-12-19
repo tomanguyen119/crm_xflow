@@ -140,6 +140,8 @@ All tools call the existing module services (`LeadService`, `OpportunityService`
 | propose_quotation_draft | SALES | ai.use (customer/opportunity loaded within scope; prices from the price list) |
 | propose_campaign_draft | MARKETING | ai.use |
 | propose_template_draft (EMAIL/SMS) | MARKETING, SALES | ai.use |
+| discovery_lookup (AI Lead Discovery results by name, tax code, industry, province, region; registry-verified filter; stored facts, fit score, cited AI research summary) | SALES, MARKETING | ai.use + discovery.view |
+| propose_discovery_campaign (DRAFT discovery campaign: keywords / industries, provinces / regions, business types, software needs, target websites, sources, AI research) | SALES, MARKETING | ai.use + discovery.view |
 
 ### Spec capability coverage (master spec, PHẦN XI)
 
@@ -188,6 +190,7 @@ and stores a row with status `PROPOSED`, payload, reason and entity reference. *
 | TICKET_ASSIGN | ai.actions.confirm + tickets.assign | `SupportService.AssignAsync` |
 | TICKET_CLASSIFY | ai.actions.confirm + tickets.manage | `SupportService.UpdateAsync` with the ticket's other fields unchanged. The payload keeps the type / priority / impact seen at proposal time; if the ticket changed since (or was closed) the action FAILS instead of overwriting (409 / 422 `ticket_closed`). SLA deadlines are recomputed by the normal update rules. |
 | MEETING_MINUTES | ai.actions.confirm + projects.view | `ProjectMeetingService.SaveMinutesAsync` — the confirming user must be able to edit the project's meetings (PM / project member rules, 403/404 otherwise); only SCHEDULED or DONE meetings (422 `meeting_cancelled`); the meeting status is not changed; audit `MINUTES` (source `ai-action:{id}`). |
+| DISCOVERY_CAMPAIGN_DRAFT | ai.actions.confirm + discovery.manage | `DiscoveryCampaignService.CreateAsync` — a DRAFT discovery campaign (manual schedule, review required); the full campaign validation applies at confirmation, running it stays manual. The proposal is refused when keywords are given and no search source is active (only target websites need none). |
 | SEND_MESSAGE (email / Zalo draft) | ai.actions.confirm + activities.manage | On confirm the action becomes `CONFIRMED` and an `ai.action_confirmed` outbox event is written in the same transaction; the `ai-action-message` handler sends through `IMessageService` (template, consent, unsubscribe and frequency rules, dedupe key `ai-action:{id}` so it is sent at most once) and marks the action `EXECUTED` or `FAILED`. |
 
 * List: `GET /api/v1/ai/actions?status=&agentType=&conversationId=&actionType=&mineOnly=&page=&pageSize=` — all filters and paging run in

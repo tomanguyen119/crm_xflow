@@ -30,7 +30,7 @@ function client(handler: (url: string, init: RequestInit) => Response | Promise<
     return handler(String(input), init ?? {});
   });
   const api = createApiClient({ baseUrl: '/api/v1', fetchImpl: fetchImpl as unknown as typeof fetch, storage: memoryStorage({ [REFRESH_TOKEN_KEY]: 'r' }) });
-  api.setTokens({ accessToken: 'tok', refreshToken: 'r' });
+  api.setTokens({ accessToken: 'tok', csrfToken: 'c' });
   return { api, calls };
 }
 

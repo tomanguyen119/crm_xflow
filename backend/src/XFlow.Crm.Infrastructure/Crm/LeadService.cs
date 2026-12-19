@@ -224,7 +224,7 @@ LEFT JOIN crm.Leads d ON d.Id = l.DuplicateOfLeadId";
             ProductLine = productLine, Industry = n.Industry, CompanySize = n.CompanySize, EmployeeCount = n.EmployeeCount, RequestType = old.RequestType,
             CompanyName = n.CompanyName, TaxCode = n.TaxCode, Email = n.NormalizedEmail, Phone = n.NormalizedPhone ?? n.Phone, Website = n.Website,
             Needs = input.Needs, Message = input.Message, Budget = input.Budget, HasDecisionMaker = input.HasDecisionMaker, JobTitle = n.JobTitle,
-            InteractionCount = interactions, MarketingConsent = input.MarketingConsent
+            InteractionCount = interactions, MarketingConsent = input.MarketingConsent, Engagement = await LeadEngagement.LoadAsync(conn, tx, id, ct)
         }, scoring);
         var now = _clock.UtcNow;
         var rows = await conn.ExecuteAsync(new CommandDefinition(@"
@@ -277,7 +277,7 @@ SELECT COUNT(*) FROM crm.Leads WHERE IsDeleted = 0 AND Id < @id
             ProductLine = l.ProductLine, Industry = l.Industry, CompanySize = l.CompanySize, EmployeeCount = l.EmployeeCount, RequestType = l.RequestType,
             CompanyName = l.CompanyName, TaxCode = l.TaxCode, Email = l.Email, Phone = l.NormalizedPhone ?? l.Phone, Website = l.Website, Needs = l.Needs,
             Message = l.Message, Budget = l.Budget, HasDecisionMaker = l.HasDecisionMaker, JobTitle = l.JobTitle, InteractionCount = interactions,
-            MarketingConsent = l.MarketingConsent
+            MarketingConsent = l.MarketingConsent, Engagement = await LeadEngagement.LoadAsync(conn, tx, id, ct)
         }, scoring);
         var now = _clock.UtcNow;
         await conn.ExecuteAsync(new CommandDefinition(@"

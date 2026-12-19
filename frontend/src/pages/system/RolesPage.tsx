@@ -46,7 +46,7 @@ export default function RolesPage() {
   const [checked, setChecked] = useState<Set<string>>(new Set());
   useEffect(() => { if (role.data) setChecked(new Set(role.data.permissionCodes ?? [])); }, [role.data]);
   useEffect(() => { if (!roleId && roles.data?.length) setRoleId(roles.data[0].id); }, [roles.data, roleId]);
-  const save = useApiMutation({ fn: () => api.put(`roles/${roleId}/permissions`, { permissionCodes: [...checked] }), invalidate: [['roles']], success: t('roles.permissionsSaved') });
+  const save = useApiMutation({ fn: () => api.put(`roles/${roleId}/permissions`, { permissionCodes: [...checked], rowVersion: role.data?.rowVersion }), invalidate: [['roles']], success: t('roles.permissionsSaved') });
   const modules = useMemo(() => {
     const m = new Map<string, Permission[]>();
     for (const p of perms.data ?? []) m.set(p.module, [...(m.get(p.module) ?? []), p]);

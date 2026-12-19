@@ -151,6 +151,16 @@ public sealed class MessagingCallbacksController : ControllerBase
         return StatusCode(r.StatusCode, new { outcome = r.Outcome });
     }
 
+    /// <summary>SpeedSMS delivery reports (JSON) posted to the URL configured in the SpeedSMS dashboard (?t= token shown in the CRM).</summary>
+    [HttpPost("speedsms/callback")]
+    public async Task<IActionResult> SpeedSms([FromQuery(Name = "t")] string? token, CancellationToken ct)
+    {
+        var body = await ReadBodyAsync(ct);
+        if (body is null) return StatusCode(413);
+        var r = await _svc.SpeedSmsCallbackAsync(token, body, ct);
+        return StatusCode(r.StatusCode, new { outcome = r.Outcome });
+    }
+
     /// <summary>eSMS posts JSON (or form / query fields) to the CallbackUrl given at send time.</summary>
     [HttpGet("esms/callback"), HttpPost("esms/callback")]
     public async Task<IActionResult> Esms([FromQuery(Name = "t")] string? token, CancellationToken ct)

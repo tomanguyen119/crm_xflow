@@ -14,7 +14,10 @@ export interface CurrentUser {
 export interface LoginResponse {
   accessToken?: string;
   expiresAt?: string;
+  /** Deprecated (one release): the refresh token is an HttpOnly cookie. */
   refreshToken?: string;
+  /** Double-submit CSRF token for auth/refresh and auth/logout. */
+  csrfToken?: string;
   user?: CurrentUser;
   requiresTwoFactor?: boolean;
 }

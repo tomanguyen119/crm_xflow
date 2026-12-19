@@ -194,6 +194,20 @@ OUTPUT INSERTED.Id VALUES (@customer, N'Hỗ trợ HrOnline', 'SIGNED', SYSUTCDA
         (await Get(admin, "/api/v1/sla-policies")).EnumerateArray().Single(p => p.GetProperty("id").GetInt64() == productPolicy)
             .GetProperty("productId").GetInt64().Should().Be(productId);
 
+        // updates carry the policy's rowVersion (missing → 400, stale → 409) and keep / change the product
+        var listed = (await Get(admin, "/api/v1/sla-policies")).EnumerateArray().Single(p => p.GetProperty("id").GetInt64() == productPolicy);
+        var rv = listed.GetProperty("rowVersion").GetString();
+        object Update(string? rowVersion) => new
+        {
+            name = listed.GetProperty("name").GetString(), ticketType = "INTEGRATION", priority = "LOW", firstResponseMinutes = 45, resolutionMinutes = 450,
+            businessHoursOnly = false, warningPercent = 80, isActive = true, productId, productLine = "HRONLINE", rowVersion
+        };
+        await Json(await admin.PutAsJsonAsync($"/api/v1/sla-policies/{productPolicy}", Update(null)), HttpStatusCode.BadRequest);
+        await Json(await admin.PutAsJsonAsync($"/api/v1/sla-policies/{productPolicy}", Update(rv)), HttpStatusCode.OK);
+        await Json(await admin.PutAsJsonAsync($"/api/v1/sla-policies/{productPolicy}", Update(rv)), HttpStatusCode.Conflict);
+        (await Get(admin, "/api/v1/sla-policies")).EnumerateArray().Single(p => p.GetProperty("id").GetInt64() == productPolicy)
+            .GetProperty("productId").GetInt64().Should().Be(productId);
+
         var t1 = await TicketAsync(support, customer, "INTEGRATION", productId, "LOW");
         (await Get(support, $"/api/v1/tickets/{t1}")).GetProperty("ticket").GetProperty("slaPolicyId").GetInt64().Should().Be(productPolicy, "product beats product line");
         var t2 = await TicketAsync(support, customer, "INTEGRATION", null, "LOW");

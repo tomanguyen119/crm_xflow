@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Net;
 using System.Text.Json;
 using Dapper;
@@ -149,9 +150,9 @@ public class RenewalPaymentTests : IClassFixture<AutomationApiFactory>
         var (staffId, staff) = await _f.LoginAsAsync("SALES_STAFF");
         var (_, salesManager) = await _f.LoginAsAsync("SALES_MANAGER");
         var (_, admin) = await _f.LoginAsAsync("ADMIN");
-        (await GetAsync(staff, "/api/v1/renewals/settings")).GetProperty("extendOn").GetString().Should().Be("PAYMENT");
-        await PutAsync(salesManager, "/api/v1/renewals/settings", new { extendOn = "ACCEPTANCE" }, HttpStatusCode.Forbidden);
-        await PutAsync(admin, "/api/v1/renewals/settings", new { extendOn = "SIGNATURE" }, HttpStatusCode.BadRequest);
+        (await GetAsync(staff, "/api/v1/renewals/settings/extension")).GetProperty("extendOn").GetString().Should().Be("PAYMENT");
+        await PutAsync(salesManager, "/api/v1/renewals/settings/extension", new { extendOn = "ACCEPTANCE" }, HttpStatusCode.Forbidden);
+        await PutAsync(admin, "/api/v1/renewals/settings/extension", new { extendOn = "SIGNATURE" }, HttpStatusCode.BadRequest);
         var before = await GetAsync(admin, "/api/v1/renewals/settings");
 
         var contractId = await ContractAsync(staffId, "Công ty Cài Đặt Gia Hạn " + Guid.NewGuid().ToString("N")[..6]);
@@ -160,10 +161,19 @@ public class RenewalPaymentTests : IClassFixture<AutomationApiFactory>
         var existingCase = (await PostAsync(staff, $"/api/v1/service-terms/{existing}/renewal-case")).GetProperty("id").GetInt64();
         try
         {
-            // extendOn alone leaves the reminder cycle untouched
-            var saved = await PutAsync(admin, "/api/v1/renewals/settings", new { extendOn = "ACCEPTANCE" });
+            // own ETag: a write with an out-of-date If-Match is refused (409)
+            var etag = (await admin.GetAsync("/api/v1/renewals/settings/extension")).Headers.ETag;
+            etag.Should().NotBeNull();
+            // the extension trigger is its own setting: the reminder cycle is untouched
+            var saved = await PutAsync(admin, "/api/v1/renewals/settings/extension", new { extendOn = "ACCEPTANCE" });
             saved.GetProperty("extendOn").GetString().Should().Be("ACCEPTANCE");
-            saved.GetProperty("daysBefore").EnumerateArray().Select(x => x.GetInt32()).Should()
+            using (var stale = new HttpRequestMessage(HttpMethod.Put, "/api/v1/renewals/settings/extension")
+                   { Content = JsonContent.Create(new { extendOn = "PAYMENT" }) })
+            {
+                stale.Headers.IfMatch.Add(etag!);
+                (await admin.SendAsync(stale)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+            }
+            (await GetAsync(admin, "/api/v1/renewals/settings")).GetProperty("daysBefore").EnumerateArray().Select(x => x.GetInt32()).Should()
                 .Equal(before.GetProperty("daysBefore").EnumerateArray().Select(x => x.GetInt32()));
 
             var newer = (await PostAsync(staff, "/api/v1/service-terms", OtherTerm(contractId, "Gói SMS brandname", "MONTHLY", Today.AddDays(30)), HttpStatusCode.Created))
@@ -176,7 +186,7 @@ public class RenewalPaymentTests : IClassFixture<AutomationApiFactory>
         }
         finally
         {
-            await PutAsync(admin, "/api/v1/renewals/settings", new { extendOn = RenewalExtendOn.Payment });
+            await PutAsync(admin, "/api/v1/renewals/settings/extension", new { extendOn = RenewalExtendOn.Payment });
         }
     }
 }

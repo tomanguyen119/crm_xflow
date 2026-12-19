@@ -85,18 +85,23 @@ public sealed class WorkspaceSettingsStore
     {
         var row = await conn.QuerySingleOrDefaultAsync<(string ValueJson, DateTime UpdatedAt, long? UpdatedBy)?>(new CommandDefinition(
             "SELECT ValueJson, UpdatedAt, UpdatedBy FROM core.Settings WHERE [Key]=@key", new { key }, tx, cancellationToken: ct));
+        if (tx is null) await SettingsConcurrency.TrackAsync(conn, null, key, ct); // admin reads: ETag for optimistic concurrency
         if (row is null) return (defaults, null, null);
         try { return (JsonSerializer.Deserialize<T>(row.Value.ValueJson, JsonDefaults.Options) ?? defaults, row.Value.UpdatedAt, row.Value.UpdatedBy); }
         catch (JsonException) { return (defaults, row.Value.UpdatedAt, row.Value.UpdatedBy); }
     }
 
     /// <summary>Upserts the row (inside the caller's transaction, so the audit entry is written atomically).</summary>
-    public static Task SaveAsync(IDbConnection conn, IDbTransaction tx, string key, object value, long? userId, DateTime now, CancellationToken ct = default) =>
-        conn.ExecuteAsync(new CommandDefinition(@"
+    public static async Task SaveAsync(IDbConnection conn, IDbTransaction tx, string key, object value, long? userId, DateTime now, CancellationToken ct = default)
+    {
+        await SettingsConcurrency.CheckAsync(conn, tx, key, ct); // If-Match → 409 when the row changed since it was loaded
+        await conn.ExecuteAsync(new CommandDefinition(@"
 MERGE core.Settings WITH (HOLDLOCK) AS t USING (SELECT @key AS [Key]) AS s ON t.[Key] = s.[Key]
 WHEN MATCHED THEN UPDATE SET ValueJson=@json, UpdatedAt=@now, UpdatedBy=@userId
 WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedAt, UpdatedBy) VALUES (@key, @json, 0, @now, @userId);",
             new { key, json = JsonDefaults.Serialize(value), now, userId }, tx, cancellationToken: ct));
+        await SettingsConcurrency.TrackAsync(conn, tx, key, ct);
+    }
 }
 
 /// <summary>Settings DTO returned by the admin endpoints.</summary>

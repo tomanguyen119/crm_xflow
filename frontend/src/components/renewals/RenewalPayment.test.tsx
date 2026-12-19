@@ -66,20 +66,21 @@ describe('RenewalPaymentCard', () => {
 
 describe('RenewalExtensionSetting', () => {
   it('saves only the extendOn mode', async () => {
-    get.mockResolvedValue({ daysBefore: [30], daysAfter: [], windowDays: 30, lookbackDays: 0, extendOn: 'PAYMENT' });
-    put.mockResolvedValue({ daysBefore: [30], daysAfter: [], windowDays: 30, lookbackDays: 0, extendOn: 'ACCEPTANCE' });
+    get.mockResolvedValue({ extendOn: 'PAYMENT' });
+    put.mockResolvedValue({ extendOn: 'ACCEPTANCE' });
     await render(<RenewalExtensionSetting />);
     await waitFor(() => !!document.body.querySelector('input[value="ACCEPTANCE"]'));
     await act(async () => { (document.body.querySelector('input[value="ACCEPTANCE"]') as HTMLInputElement).click(); });
     const save = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.trim() === t('supportX.renewalPayment.save'))!;
     await act(async () => { save.click(); });
     await waitFor(() => put.mock.calls.length > 0);
-    expect(put).toHaveBeenCalledWith('renewals/settings', { extendOn: 'ACCEPTANCE' });
+    expect(get.mock.calls[0][0]).toBe('renewals/settings/extension');
+    expect(put).toHaveBeenCalledWith('renewals/settings/extension', { extendOn: 'ACCEPTANCE' });
   });
 
   it('is read-only without settings.manage', async () => {
     perms = new Set();
-    get.mockResolvedValue({ daysBefore: [30], daysAfter: [], windowDays: 30, lookbackDays: 0, extendOn: 'PAYMENT' });
+    get.mockResolvedValue({ extendOn: 'PAYMENT' });
     await render(<RenewalExtensionSetting />);
     await waitFor(() => !!document.body.querySelector('input[value="PAYMENT"]'));
     expect((document.body.querySelector('input[value="PAYMENT"]') as HTMLInputElement).disabled).toBe(true);

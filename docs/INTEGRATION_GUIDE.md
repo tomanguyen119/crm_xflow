@@ -104,6 +104,37 @@ X-Signature  = hex( HMAC-SHA256( key = UTF-8(hmacSecret), message = UTF-8(string
 - `path`: phần path của URL, không gồm host và query, ví dụ `/api/integration/v1/leads`.
 - Ký lại (timestamp mới) ở mỗi lần retry; giữ nguyên `Idempotency-Key`.
 
+### 3.1. OAuth2 client credentials (tùy chọn, thay cho gửi API key mỗi request)
+
+Thay vì gửi `X-Api-Key` ở mọi request, server của website có thể đổi API key lấy **access token ngắn hạn** (RFC 6749 §4.4):
+
+```
+POST /api/integration/v1/oauth/token
+Content-Type: application/x-www-form-urlencoded        (hoặc application/json)
+
+grant_type=client_credentials&client_id=xfk_ab12cd34&client_secret=<API key đầy đủ>&scope=lead.write trial.write
+```
+
+- `client_id` = **tiền tố key** (`apiKeyPrefix`, ví dụ `xfk_ab12cd34`), `client_secret` = **API key đầy đủ**. Có thể gửi qua
+  `Authorization: Basic base64(client_id:client_secret)` thay cho body.
+- `scope` (tùy chọn, cách nhau bằng dấu cách) phải là tập con của scope đã cấp cho ứng dụng; bỏ trống = mọi scope đã cấp.
+- Chỉ qua HTTPS. Phản hồi `Cache-Control: no-store`:
+  `{"access_token":"eyJ…","token_type":"Bearer","expires_in":900,"scope":"lead.write trial.write"}` (mặc định 15 phút, `Integration:OAuth:TokenMinutes`).
+- Lỗi theo RFC 6749: `{"error":"invalid_client","error_description":"…","traceId":"…"}` – `invalid_request` / `unsupported_grant_type` /
+  `invalid_scope` (400), `invalid_client` (401: sai key, key/ứng dụng bị thu hồi/hết hạn, IP ngoài allowlist), `slow_down` (429 + `Retry-After`:
+  quá nhiều lần thất bại từ một IP – mặc định 20/phút – hoặc vượt giới hạn request của ứng dụng). Mỗi lần lấy token tính vào giới hạn request/phút của ứng dụng.
+
+Gọi API bằng `Authorization: Bearer <access_token>` **thay cho** `X-Api-Key`. Mọi quy tắc khác giữ nguyên: `X-Timestamp`,
+`Idempotency-Key`, IP allowlist, giới hạn request, và **chữ ký HMAC** khi ứng dụng bật `RequireSignature` – ký bằng `hmacSecret`
+của **chính API key đã dùng để lấy token**. Token chỉ dùng được cho các scope đã ghi trong token (403 khi thiếu scope) và chỉ cho
+API tích hợp (audience `xflow-integration`, không dùng được cho `/api/v1`). Lấy token mới khi nhận 401 hoặc trước `expires_in`; không
+cần lấy token cho mỗi request.
+
+Token bị từ chối ngay khi: API key cấp nó bị thu hồi/hết hạn, ứng dụng bị tắt, hoặc admin bấm *Thu hồi mọi token* ở tab **OAuth2** của
+ứng dụng (`POST /api/v1/integration/applications/{id}/oauth/revoke-tokens`, ghi audit `REVOKE_OAUTH_TOKENS`). Tab OAuth2
+(`GET /api/v1/integration/applications/{id}/oauth`, quyền `integration.manage`) hiển thị endpoint, client theo từng key, số token còn hiệu
+lực và 20 token cấp gần nhất (IP, lần dùng cuối, thu hồi). Secret không bao giờ được lưu hay hiển thị lại.
+
 ### Ví dụ đã tính sẵn (test vector – dùng để kiểm thử code ký của bạn)
 
 | Thành phần | Giá trị |
@@ -456,6 +487,8 @@ danh sách sự kiện, bật/tắt và **secret ký riêng** (`xws_…`, trả 
 | `project.status_changed` | `project_pending`, `project_kickoff`, `project_survey`, …, `project_uat`, `project_acceptance`, `project_go_live`, `project_warranty`, `project_completed`, `project_on_hold`, `project_cancelled` |
 | `trial.status_changed` | `trial_requested`, `trial_active`, `trial_extended`, `trial_expired`, `trial_converted`, `trial_cancelled` |
 | `license.status_changed` | `license_issued`, `license_active`, `license_suspended`, `license_revoked`, `license_expired` |
+| `customer.account_provisioned` | `account_provisioned` – CRM cấp tài khoản cổng khách hàng |
+| `customer.account_status_changed` | `account_active`, `account_disabled`, `account_deleted` |
 | `integration.ping` | gửi khi admin bấm *Gửi thử* (không cần chọn) |
 
 Danh sách đầy đủ kèm nhãn tiếng Việt: `GET /api/v1/integration/catalog` hoặc trang *Tài liệu API tích hợp*.
@@ -472,7 +505,9 @@ Header giống mục 9, thêm `X-XFlow-Subscription: <id>`; chữ ký dùng **se
 }
 ```
 
-`data` theo loại: hợp đồng/thanh toán (`contractCode`), dự án (`projectCode`), dùng thử (`trialCode`, `productCode`, `plan`, `instanceRef`, `startDate`, `endDate`), bản quyền (`licenseCode`, `productCode`, `keyLast4`, `activatedDomain`, `instanceId`, `activatedAt`, `expiresAt`); lead/cơ hội: `null`.
+`data` theo loại: hợp đồng/thanh toán (`contractCode`), dự án (`projectCode`), dùng thử (`trialCode`, `productCode`, `plan`, `instanceRef`, `startDate`, `endDate`), bản quyền (`licenseCode`, `productCode`, `keyLast4`, `activatedDomain`, `instanceId`, `activatedAt`, `expiresAt`); lead/cơ hội: `null`; tài khoản khách hàng (`accountRef` = `PA-{id}`, `accountStatus` = `ACTIVE` / `DISABLED` / `DELETED`) – **không** gửi
+email, tên hay số điện thoại của tài khoản; website dùng `customerCode` / `externalRef` để ánh xạ và tự khóa/mở tài khoản phía mình.
+Sự kiện tài khoản chỉ phát cho tài khoản cổng khách hàng (`UserType = CUSTOMER`) khi được tạo, bật/tắt (chỉ khi trạng thái thực sự đổi) hoặc xóa.
 Retry, `DEAD`, chống trùng, chống vòng lặp như mục 9. Tab *Lịch sử gửi* (`GET /api/v1/integration/sync-logs?applicationId=&subscriptionId=`) cho phép
 **gửi lại** (`POST /api/v1/integration/sync-logs/{id}/redeliver`): bản ghi đã `SENT` được nhân bản thành lần gửi mới (`redeliveryOfId`), bản ghi lỗi được đưa lại hàng đợi.
 
@@ -562,6 +597,7 @@ dữ liệu nội bộ (điểm sức khỏe, người phụ trách).
 - [ ] Gửi UTM, `landingPage`, `referrer`, `externalRef` để CRM đo hiệu quả kênh và đồng bộ ngược.
 - [ ] (Nếu nhận callback) endpoint https, xác thực chữ ký, chống trùng, trả 2xx < 10 s, không gửi ngược sự kiện do callback gây ra.
 - [ ] Website chỉ được cấp đúng scope cần dùng; quy trình xoay key dùng `overlapHours` để không gián đoạn.
+- [ ] (Nếu dùng OAuth2) token được cache tới gần `expires_in`, lấy lại khi 401; vẫn ký HMAC bằng secret của key đã lấy token; xử lý `slow_down` (429, `Retry-After`).
 - [ ] (Nếu dùng webhook đăng ký) đã bấm *Gửi thử* thành công và xử lý được `status` lạ (bỏ qua an toàn).
 
 ## 16. Kết nối nguồn dữ liệu AI Lead Discovery (Discovery > Sources)
@@ -580,6 +616,7 @@ cung cấp với cấu hình đang nhập, kể cả khóa chưa lưu, và hiể
 | `BUSINESS_REGISTRY` | `provider=VIETQR`: API tra cứu doanh nghiệp theo MST của VietQR `GET https://api.vietqr.io/v2/business/{mst}` (header `x-client-id`/`x-api-key` khi tài khoản VietQR yêu cầu). `provider=GENERIC`: bất kỳ API dữ liệu doanh nghiệp VN trả phí trả JSON (khai báo đường dẫn và tên trường) | `provider`, `baseUrl` (https), `verifyTaxCodes` (tự xác minh MST tìm được từ website/nguồn khác), GENERIC: `lookupPath` (`/companies/{taxCode}`), `searchPath` (`/companies?q={query}&province={province}&page={page}&size={pageSize}`), `itemsPath`, `itemPath`, `apiKeyHeader`, `apiKeyPrefix`, `firstPage`, `fieldName`, `fieldTaxCode`, `fieldAddress`, `fieldProvince`, `fieldPhone`, `fieldEmail`, `fieldWebsite`, `fieldIndustry`, `fieldEmployees`, `fieldStatus`, `fieldUrl` | `apiKey` (GENERIC bắt buộc), `clientId` (VietQR) |
 | `FILE_IMPORT` | File CSV/XLSX do người dùng tải lên (danh bạ có bản quyền, danh sách hội viên hiệp hội, dữ liệu đối tác) | `maxRows` (≤ 5000, mặc định 2000), `maxRowsWithWebsiteCheck` (mặc định 200) | — |
 | `WEBSITE_ANALYZER` | Trang chủ công khai của doanh nghiệp (tuân thủ robots.txt) | `timeoutSeconds`, `maxBytes` | — |
+| `RECRUITMENT_FEED`, `ASSOCIATION_FEED`, `FORUM_FEED`, `PARTNER_FEED` | API / feed JSON được cấp phép (nền tảng tuyển dụng có API cho đối tác, danh sách hội viên hiệp hội, diễn đàn có API chính thức, dữ liệu đối tác theo thỏa thuận chia sẻ). Một connector chung `JsonFeedConnector` | `url` (https, có thể dùng `{query}`, `{keyword}`, `{province}`, `{needs}`, `{businessType}`, `{page}`, `{pageSize}`, `{offset}`, `{cursor}`), `method` (GET/POST) + `bodyTemplate` (JSON), `authHeader` (mặc định `Authorization`), `authPrefix` (mặc định `Bearer` với Authorization), `itemsPath`, `fieldName`, `fieldTaxCode`, `fieldAddress`, `fieldProvince`, `fieldPhone`, `fieldEmail`, `fieldWebsite`, `fieldIndustry`, `fieldEmployees`, `fieldStatus`, `fieldUrl`, `fieldId`, `paginationMode` (PAGE / OFFSET / CURSOR + `nextCursorPath`), `firstPage`, `pageSize`, `maxPagesPerQuery`, `costPerRequest` | `apiKey` |
 
 Lưu ý tuân thủ: chỉ dùng API có giấy phép; không scrape các trang (ví dụ trang tra cứu MST, danh bạ) có điều khoản cấm thu thập tự động —
 vì vậy `masothue.com`, `trangvangvietnam.com`… nằm trong `excludeDomains` mặc định và chỉ được tra cứu qua API của nhà cung cấp. Kiểm tra
@@ -594,6 +631,22 @@ hạn mức của nhà cung cấp (ví dụ 100/ngày cho gói miễn phí Googl
 tỉnh/thành, điện thoại, email, website, ngành nghề, số nhân sự, URL nguồn), xem trước 50 dòng đầu với lỗi từng ô và kết quả kiểm tra trùng
 (khách hàng, lead, kết quả discovery trước đó, dòng lặp trong file) → **Nhập**. Dòng lỗi bị loại và liệt kê theo số dòng; dòng hợp lệ
 thành kết quả chờ duyệt (nguồn `FILE_IMPORT`), nhập lại cùng file không tạo trùng.
+
+### 16.1. Facebook, LinkedIn và mạng xã hội
+
+Facebook và LinkedIn **không** phải là nguồn dữ liệu của AI Lead Discovery. Điều khoản của hai nền tảng cấm thu thập tự động (scraping),
+và API chính thức của họ không cung cấp danh sách doanh nghiệp để tìm khách hàng. CRM không đăng nhập thay người dùng, không vượt CAPTCHA,
+không đọc trang hồ sơ; website mạng xã hội không được nhận làm “website mục tiêu” của chiến dịch và bị loại khỏi kết quả tìm kiếm web. Nếu
+doanh nghiệp có thỏa thuận dữ liệu hợp pháp (ví dụ LinkedIn Sales Navigator / đối tác dữ liệu cung cấp file hoặc API theo hợp đồng), hãy
+đưa dữ liệu vào qua **Nhập từ file** hoặc cấu hình nguồn `PARTNER_FEED` với API của đối tác đó.
+
+### 16.2. Kiểm tra doanh nghiệp cho lead từ website và file nhập
+
+Lead mới từ website (`sourceChannel = WEBSITE`) hoặc từ file nhập (`IMPORT`) được kiểm tra **sau khi** đã lưu (không làm chậm API nhận
+lead): phân tích website của lead (hoặc tên miền email công ty) bằng `WEBSITE_ANALYZER`, rồi kiểm tra MST (trên form hoặc công bố trên
+website) trong `BUSINESS_REGISTRY`. Trường trống (MST, địa chỉ, tên công ty, ngành) chỉ được bổ sung từ dữ liệu đã xác minh; mọi kết quả
+ghi vào nhật ký bổ sung thông tin của lead. Nguồn chưa bật → dòng “skipped: not configured”; hết hạn mức → “skipped: quota”. Website gửi
+lead không cần làm gì thêm.
 
 ---
 
@@ -707,7 +760,7 @@ Màn hình: **Tự động hóa → Zalo OA** (`/messaging/zalo`, quyền `messa
 - `user_send_*` → lưu `mkt.InboundMessages`, tìm người gửi (tin Zalo gần nhất gửi tới user/số đó, kể cả người nhận chiến dịch; sau đó liên hệ, rồi lead theo SĐT),
   ghi **hoạt động ZALO** trên lead/khách hàng và phát sự kiện **`message.replied`** (dùng làm trigger trong quy trình tự động). Không xác định được người gửi thì vẫn lưu, hiển thị ở tab *Tin khách trả lời*.
 
-# Phụ lục B. SMS (eSMS.vn): brandname, callback trạng thái, ngân sách, OTP
+# Phụ lục B. SMS (eSMS.vn, SpeedSMS): brandname, callback trạng thái, ngân sách, OTP
 
 ## B.1 Cấu hình
 `messaging.sms`: `apiKey`*, `secretKey`*, `brandname` (CSKH), `smsType` (2 = CSKH), `marketingBrandname` + `marketingSmsType` (mặc định 1 = quảng cáo),
@@ -736,3 +789,20 @@ Hồ sơ cổng khách hàng có thẻ *Số điện thoại & nhắc lịch*: `
 - Bộ quét nhắc lịch của workspace chạy kèm: lịch hẹn loại APPOINTMENT/MEETING/DEMO/CONSULT có liên hệ đã đồng ý; đợt thanh toán còn nợ của hợp đồng
   gửi cho mọi liên hệ của khách hàng đã bật nhắc hạn thanh toán. Mẫu: `CUSTOMER_APPOINTMENT_REMINDER`, `CUSTOMER_PAYMENT_REMINDER` (SMS có sẵn; Zalo cần ánh xạ mẫu ZNS cùng mã).
   Mỗi mốc chỉ gửi một lần (khóa chống trùng); Zalo lỗi/chưa cấu hình thì gửi SMS khi kênh là `ZALO_THEN_SMS`.
+- Từ bản này bộ quét chỉ phát sự kiện `contact.appointment_reminder_due` / `contact.payment_reminder_due`; workflow hệ thống `CUSTOMER_APPOINTMENT_REMINDER_FLOW` /
+  `CUSTOMER_PAYMENT_REMINDER_FLOW` gửi tin (xem AUTOMATION_GUIDE mục 10). Liên hệ có thêm lựa chọn **Thông báo dịch vụ** (`serviceNotices`) — đồng ý nhận Zalo/SMS về
+  hợp đồng đã ký, tiến độ triển khai, ticket hỗ trợ, gia hạn và chăm sóc khách hàng; dùng trong workflow qua `optIn.service`.
+
+## B.6 Nhà cung cấp SMS thứ hai (SpeedSMS) và định tuyến
+- Mọi tin SMS đi qua `SmsProviderRouter` (`ISmsProvider`), chọn adapter theo cài đặt `messaging.sms.routing` (`{"provider":"ESMS"|"SPEEDSMS"}`, mặc định ESMS).
+  Màn hình **Kênh gửi** có thẻ *Nhà cung cấp SMS đang dùng*: `GET /api/v1/messaging/sms/providers` (trạng thái từng nhà cung cấp, URL callback SpeedSMS),
+  `PUT /api/v1/messaging/sms/providers/active {provider}` (quyền `messaging.manage`; mã lạ → 400; nhà cung cấp chưa cấu hình → 422 `sms_provider_not_configured`; ghi audit `messaging.sms_provider_changed`).
+- Cấu hình SpeedSMS (`PUT /api/v1/messaging/providers/sms_speedsms`, khóa `messaging.sms.speedsms`): `accessToken`* (mã hóa), `sender` (brandname / đầu số),
+  `smsType` (2 = CSKH, 3 = brandname, 4 = số cố định, 5 = app Android, 6 = số 10 chữ số), `marketingSender` (brandname cho tin MARKETING), `dailyLimit` (500), `apiUrl`
+  (mặc định `https://api.speedsms.vn/index.php/sms/send`, chỉ https, đổi địa chỉ cần quyền `settings.manage`). Nút *Gửi thử* gửi một tin thật qua đúng SpeedSMS.
+- Gọi API: `POST apiUrl`, Basic auth `accessToken:x`, body `{"to":["84…"],"content","sms_type","sender"}`. Thành công `{"status":"success","data":{"tranId","totalPrice","invalidPhone":[]}}`
+  → log `SENT`, `Provider=SPEEDSMS`, `ProviderMessageId=tranId`, chi phí = `totalPrice` (hoặc ước tính theo ngân sách). `status=error` / số không hợp lệ / 401-403 → `FAILED` (không thử lại);
+  lỗi mạng / 5xx → thử lại theo cơ chế chung.
+- Báo cáo trạng thái: khai báo trong trang quản trị SpeedSMS URL `{PublicBaseUrl}/api/public/messaging/speedsms/callback?t=<token HMAC>` (hiển thị trên thẻ định tuyến).
+  Body JSON `{"type":"report","tranId","phone","status"}`: `status=0` → `DELIVERED`, khác 0 → `FAILED`. Token sai → 401; JSON lỗi → 400; trùng payload → `DUPLICATE`;
+  không tìm thấy tin (Channel SMS, Provider SPEEDSMS, `tranId` + số) → `UNMATCHED`. Callback ghi vào `mkt.ProviderCallbacks` (Provider `SPEEDSMS`).

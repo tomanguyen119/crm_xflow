@@ -87,7 +87,7 @@ export interface TemplateItem {
   requiresCustomerApproval: boolean; approvalType?: string | null; isCustomerVisible: boolean;
 }
 export interface ChecklistTemplateListItem { id: number; code: string; name: string; productLine: string; isActive: boolean; itemsJson?: string | null }
-export interface ChecklistTemplate { id: number; code: string; name: string; productLine: string; isActive: boolean; createdAt?: string; updatedAt?: string | null; items: TemplateItem[] }
+export interface ChecklistTemplate { id: number; code: string; name: string; productLine: string; isActive: boolean; createdAt?: string; updatedAt?: string | null; items: TemplateItem[]; rowVersion?: string | null }
 
 /** Phases a template item can be placed in (the project lifecycle without its start/end/side states). */
 export const TemplatePhases = ProjectStatuses.filter((s) => !['PENDING', 'COMPLETED', 'ON_HOLD', 'CANCELLED'].includes(s));

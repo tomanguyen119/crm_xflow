@@ -29,11 +29,20 @@ Configuration comes from `appsettings.json` and is overridden by environment var
 | `Bootstrap__AdminEmail`, `Bootstrap__AdminPassword`, `Bootstrap__AdminName` | first start | first administrator account; remove the password from the environment after the first login |
 | `Cors__Origins__0..n` | yes | public origin(s) of the web app |
 | `Storage__RootPath`, `Storage__MaxUploadMb` | – | file storage folder (a volume / shared disk) and upload limit (keep nginx `client_max_body_size` in line) |
-| `Storage__ClamAv__Host`, `Storage__ClamAv__Port` | compose: `clamav` | ClamAV daemon that scans every upload (default port 3310). docker-compose runs the `clamav` service and sets it; set `CLAMAV_HOST=` (empty) in `.env` only to disable scanning. Without scanning files are stored as `SKIPPED` and **cannot be shared with customers** (project documents require a `CLEAN` scan); infected files are refused. On IIS/Windows point it at a ClamAV server (clamd) reachable on the network. The first start downloads signatures (several minutes, outbound `database.clamav.net`); uploads in that window get scan status `ERROR` |
+| `Storage__ClamAv__Host`, `Storage__ClamAv__Port` | compose: `clamav` | ClamAV daemon that scans every upload (default port 3310). docker-compose runs the `clamav` service and sets it; set `CLAMAV_HOST=` (empty) in `.env` only to disable scanning (in `Production` this also requires `Storage__AllowUnscannedUploads=true`, see 5.1). Without scanning files are stored as `SKIPPED` and **cannot be shared with customers** (project documents require a `CLEAN` scan); infected files are refused. On IIS/Windows point it at a ClamAV server (clamd) reachable on the network. The first start downloads signatures (several minutes, outbound `database.clamav.net`); uploads in that window get scan status `ERROR` |
 | `Workers__Enabled` | – | background workers (outbox dispatcher, automation, website sync, lead discovery scheduler). Exactly **one** instance must run them |
 | `Swagger__Enabled` | – | `false` in production |
 | `Discovery__WorkerIntervalSeconds`, `Discovery__RawRetentionDays`, `Discovery__TimeZone`, `Discovery__RunLockMinutes`, `Discovery__WebsiteUseProxy` | – | see `docs/modules/discovery.md` |
 | `ASPNETCORE_FORWARDEDHEADERS_ENABLED` | behind a proxy | `true` so the API sees the client IP / scheme from `X-Forwarded-*` (audit log, rate limiting) |
+| `RateLimiting__Api__Enabled` | – | default `true`: global API rate limits, see 5.1 |
+| `RateLimiting__Api__{Authenticated,Anonymous,AiChat,Export,Upload,PublicTracking}__PermitLimit` / `__WindowSeconds` | – | defaults 600 / 120 / 20 / 10 / 30 / 60 requests per 60 s, see 5.1 |
+| `RateLimiting__Api__TrustForwardedHeaders` | – | default `false`. Leave `false` when `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (docker-compose, the client IP is already resolved). `true` only when the API sits directly behind one trusted proxy **without** that setting: the last `X-Forwarded-For` entry is then used as the client IP for the per-IP limits |
+| `DistributedState__Provider` | multi-instance | `Memory` \| `SqlServer` \| `Redis`. Empty: `Redis` when `Redis__Configuration` is set, otherwise `Memory`. Shared counters (integration rate limits, OAuth failure counters, discovery source limits) and `IDistributedCache`, see 5.1 |
+| `Redis__Configuration`, `Redis__InstanceName` | with Redis | StackExchange.Redis connection string (e.g. `redis:6379,password=…,ssl=true`) and key prefix (default `xflow:`) |
+| `Storage__AllowUnscannedUploads` | – | default `false`. In `Production` the API **refuses to start** without `Storage__ClamAv__Host` unless this is `true` (explicitly accepting unscanned uploads; `/health` then reports `Degraded`) |
+| `Auth__RefreshCookie__Secure` | – | default `true` (Secure flag of the session cookies) |
+| `Auth__RefreshCookie__ReturnTokenInBody` | – | default `true` for one release: also return the refresh token in the JSON body for older clients. Set `false` once all clients use the cookie |
+| `Integration__OAuth__TokenMinutes`, `Integration__OAuth__FailedAttemptsPerMinute` | – | defaults 15 (1–60) / 20: lifetime of integration OAuth2 access tokens and failed token requests allowed per IP per minute |
 
 | `Messaging__AllowPrivateSmtpHosts` | legacy | default `false`: the SMTP host must resolve to a **public** IP address (checked when connecting) or be allowed by `Network__PrivateAllowlist` with purpose `SMTP` (preferred). `true` lets SMTP connect anywhere, including `localhost` — honoured only in `Development`; in any other environment the API refuses to start with it |
 | `Network__PrivateAllowlist__{i}__target`, `Network__PrivateAllowlist__{i}__purposes__{j}` | on-premise | private hosts/networks that outbound integrations may reach, per purpose — see 1.1 |
@@ -261,6 +270,58 @@ server {
 }
 ```
 
+### 5.1. Security hardening
+
+**Global API rate limiting** (`RateLimiting:Api`). Every `/api/v1` request counts against a per-user window (authenticated,
+default 600/min) or a per-IP window (anonymous: login, refresh, password reset; default 120/min). Stricter windows apply on top:
+AI chat turns 20/min, exports (`format=xlsx|pdf|csv` or an `/export` path) 10/min, multipart uploads 30/min, all per user; the
+public endpoints under `/api/public` (tracking pixels, unsubscribe, quotation views, provider callbacks) 60/min per IP. A rejected
+request gets `429` `application/problem+json` with `code: "rate_limited"`, `category`, `retryAfterSeconds` and a `Retry-After`
+header, and is logged as a warning (`XFlow.Crm.Security.RateLimit`). `/health` and the website integration API are not counted
+here (the integration API has its own per-application limit). These windows are **per API instance**; with N replicas the
+effective limit is N × the value, so size them per instance. Behind a reverse proxy keep `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (as docker-compose does),
+otherwise every anonymous user shares the proxy's IP; do not also set `RateLimiting__Api__TrustForwardedHeaders=true` then, because
+the remaining `X-Forwarded-For` entries come from the client and could be spoofed.
+
+**Distributed state** (`DistributedState:Provider`). Counters that must be shared by all instances (integration application rate
+limits, OAuth failed-attempt counters, discovery source per-minute limits) and the `IDistributedCache` use one provider:
+
+| Provider | Use | Storage |
+|---|---|---|
+| `Memory` | single instance (default without Redis) | process memory; lost on restart |
+| `SqlServer` | several instances, no Redis | tables `core.RateLimitCounters` and `core.DistributedCache` (migration `1160`); one `MERGE` per counted request |
+| `Redis` | several instances, high traffic | Redis (`Redis__Configuration`); atomic Lua `INCRBY` + `PEXPIRE`; `IDistributedCache` = StackExchangeRedis |
+
+An unknown provider name stops the API at startup. With `SqlServer`, `core.RateLimitCounters` keeps one row per key and window;
+expired rows are removed by the counter writes themselves.
+
+**Upload scanning fail-fast.** In `ASPNETCORE_ENVIRONMENT=Production` the API refuses to start when `Storage__ClamAv__Host` is
+empty, with a message naming `Storage:ClamAv:Host` and `Storage:AllowUnscannedUploads`. To run without scanning on purpose set
+`Storage__AllowUnscannedUploads=true`: the API starts, logs a warning, and `GET /health` returns `Degraded` with the check
+`file-scanning` ("Uploads are not virus-scanned…"). `/health` now returns JSON (`status`, `checks[]`); load balancers keep using
+the HTTP status (200 for Healthy/Degraded, 503 for Unhealthy).
+
+**Session cookies and CSRF.** Sign-in, refresh and password change set two cookies:
+
+* `xflow_rt` – the refresh token: `HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/auth` (JavaScript cannot read it; only
+  the refresh and logout calls carry it);
+* `xflow_csrf` – a random CSRF token readable by the web app (`Path=/`). `POST /api/v1/auth/refresh` and `/auth/logout` with the
+  cookie must send the same value in the `X-CSRF-Token` header, otherwise `403` with `code: "csrf_failed"`.
+
+The web app keeps the access token in memory only and no longer stores the refresh token in `localStorage` (a token stored by the
+previous release is used once and removed). Because the cookie is `SameSite=Strict` and scoped to `/api/v1/auth`, **the web app must
+be served from the same site as the API** (the provided nginx proxies `/api` on the same host). `Cors__Origins__*` must list the
+exact origin; CORS allows credentials and exposes `ETag` and `Retry-After`. For one release the refresh token is still returned in
+the JSON body (`Auth__RefreshCookie__ReturnTokenInBody=true`) and accepted from the body, so mobile/script clients keep working;
+switch it off once they use the cookie.
+
+**Optimistic concurrency.** Price lists, SLA policies, checklist templates, roles (details and permissions) and project documents
+(classify, share) carry a `rowVersion`; an update must send the value it read and gets `409` (`code: "conflict"`) when someone else
+changed the row meanwhile (`400` when it is missing). System settings stored in `core.Settings` (workspace settings, provider
+settings, lead scoring, customer health, renewals, bounce policy) return an `ETag` header; the web app sends it back as `If-Match`
+and gets `409` on a concurrent change. `If-Match` is optional for API scripts in this release. Integrations or scripts that update
+the five tables above must be changed to send `rowVersion`.
+
 ## 6. Secrets and key rotation
 
 * Never commit `.env`, `web.config` with secrets or `appsettings.*.json` with secrets (`.gitignore` covers `.env*` and `appsettings.Local.json`). Prefer a secret store (Docker/Swarm secrets, Kubernetes secrets, Azure Key Vault, Windows DPAPI-encrypted config) that injects the environment variables.
@@ -297,6 +358,9 @@ server {
 - [ ] HTTPS with valid certificate, HTTP → HTTPS redirect, HSTS; only the web container reachable from outside
 - [ ] `Cors__Origins__*` = the real public origin(s) only
 - [ ] ClamAV reachable (`Storage__ClamAv__Host`): upload a test file and check its scan status is `CLEAN`
+- [ ] `/health` returns `Healthy` (not `Degraded` because of `Storage__AllowUnscannedUploads`)
+- [ ] More than one API instance: `DistributedState__Provider=SqlServer` or `Redis` on every instance; `RateLimiting__Api__*` reviewed per instance; behind a proxy `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (and `RateLimiting__Api__TrustForwardedHeaders` left `false`)
+- [ ] Web app served on the same site as `/api` (session cookie is `SameSite=Strict`); after all clients use the cookie set `Auth__RefreshCookie__ReturnTokenInBody=false`
 - [ ] `Workers__Enabled=true` on exactly one instance; `Storage__RootPath` on a persistent (shared) volume
 - [ ] Full / differential / log backups scheduled, copied off-site, restore tested; storage folder and encryption key backed up
 - [ ] Monitoring: `/health` uptime check, log shipping, alerts listed in section 8

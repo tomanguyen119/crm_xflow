@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/Button';
 import { Checkbox, EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { UserSelect } from '@/components/shared/pickers';
+import { CampaignCriteriaFields } from '@/pages/leadengine/CampaignCriteriaFields';
 import {
   buildCampaignBody, campaignToForm, emptyCampaignForm, LIMITS, SCHEDULE_TYPES, validateCampaign,
   type CampaignDto, type CampaignField, type CampaignForm,
@@ -28,7 +29,7 @@ const resolver: Resolver<CampaignForm> = async (values) => {
   if (keys.length === 0) return { values, errors: {} };
   const errors = Object.fromEntries(keys.map((k) => {
     const [key, vals] = errs[k]!;
-    return [k, { type: 'client', message: tx(`discoveryUi.validation.${key}`, vals) }];
+    return [k, { type: 'client', message: tx(`discoveryUi.validation.${key}`, { ...vals, defaultValue: tx(`leadEngineX.validation.${key}`, vals) }) }];
   }));
   return { values: {}, errors: errors as FieldErrors<CampaignForm> };
 };
@@ -94,6 +95,7 @@ export function CampaignDialog({ open, onClose, campaign }: { open: boolean; onC
             <Field label={t('discoveryUi.companySizeMin')} hint={t('discoveryUi.companySizeHint')} error={err.companySizeMin?.message}><Input type="number" min={0} step={1} {...form.register('companySizeMin')} invalid={!!err.companySizeMin} /></Field>
             <Field label={t('discoveryUi.companySizeMax')} error={err.companySizeMax?.message}><Input type="number" min={0} step={1} {...form.register('companySizeMax')} invalid={!!err.companySizeMax} /></Field>
           </div>
+          <div className="mt-3"><CampaignCriteriaFields control={form.control} register={form.register} errors={err} /></div>
         </section>
 
         <section>

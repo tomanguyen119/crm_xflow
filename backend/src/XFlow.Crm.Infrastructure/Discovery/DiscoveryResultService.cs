@@ -170,7 +170,8 @@ WHERE Id = @id AND (Status = 'NEW' OR (Status = 'APPROVED' AND LeadId IS NULL AN
         await using var tx = conn.BeginTransaction();
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE discovery.Results SET Status = 'IMPORTED', LeadId = @leadId, UpdatedAt = SYSUTCDATETIME() WHERE Id = @id;
-UPDATE discovery.Campaigns SET TotalImported = TotalImported + 1 WHERE Id = @campaignId;",
+UPDATE discovery.Campaigns SET TotalImported = TotalImported + 1 WHERE Id = @campaignId;
+UPDATE crm.Leads SET DiscoveryCampaignId = @campaignId WHERE Id = @leadId AND DiscoveryCampaignId IS NULL;",
             new { id, leadId = lead.LeadId, campaignId = r.CampaignId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, automatic ? "discovery.result.auto_imported" : "discovery.result.approved", "DISCOVERY_RESULT", id,
             new { r.Status }, new { Status = "IMPORTED", lead.LeadId, lead.LeadCode, lead.IsDuplicate }, ct);
@@ -187,6 +188,10 @@ UPDATE discovery.Campaigns SET TotalImported = TotalImported + 1 WHERE Id = @cam
         if (r.IndustryGuess is not null) parts.Add($"Ngành (ước đoán): {r.IndustryGuess}");
         var signals = DiscoveryJson.List(r.WebsiteSignalsJson);
         if (signals.Count > 0) parts.Add("Tín hiệu website: " + string.Join(", ", signals));
+        var needs = DiscoveryJson.List(r.MatchedNeedsJson);
+        if (needs.Count > 0) parts.Add("Nhu cầu phần mềm thấy trên website: " + string.Join(", ", needs));
+        if (r.AiResearchStatus == "DONE" && r.AiResearchJson is not null && DiscoveryAiResearcher.Summary(r.AiResearchJson) is { } ai)
+            parts.Add("Nghiên cứu AI: " + ai);
         if (r.WebsiteDescription is not null) parts.Add("Mô tả website: " + r.WebsiteDescription);
         return Truncate(string.Join(". ", parts), 2000)!;
     }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import contract from './campaign-request.contract.json';
-import { buildCampaignBody, campaignToForm, emptyCampaignForm, splitList, validateCampaign, type CampaignDto, type CampaignForm } from './campaignForm';
+import { buildCampaignBody, campaignToForm, emptyCampaignForm, splitList, validateCampaign, websiteDomain, type CampaignDto, type CampaignForm } from './campaignForm';
 
 /** The form state that produces the contract body (the backend DiscoveryUiContractTests posts that body to the real API). */
 export const contractForm: CampaignForm = {
@@ -8,6 +8,8 @@ export const contractForm: CampaignForm = {
   industries: 'Xây dựng\nCơ khí, xây dựng', provinces: 'Hà Nội; Bắc Ninh', keywords: 'công ty xây dựng, nhà thầu,',
   companySizeMin: '20', companySizeMax: '500', targetCount: '300', dailyLimit: '60', budget: '2000000', costPerRequest: '32.5',
   scheduleType: 'INTERVAL', scheduleCron: '0 8 * * *', scheduleIntervalMinutes: '720', requireReview: false, autoImportMinScore: '60', defaultOwnerUserId: null,
+  regions: ['NORTH'], businessTypes: ['TNHH', 'CO_PHAN'], targetWebsites: 'https://www.kimthanh-xaydung.vn/gioi-thieu\nkimthanh-xaydung.vn',
+  softwareNeeds: 'quản lý công trình; chấm công', aiResearch: true,
 };
 
 describe('campaign form contract', () => {
@@ -43,7 +45,7 @@ describe('validateCampaign mirrors DiscoveryCampaignService', () => {
   const key = (v: Partial<CampaignForm>) => Object.fromEntries(Object.entries(validateCampaign({ ...ok, ...v })).map(([k, e]) => [k, e![0]]));
 
   it('requires name, product line, a source and a keyword or industry', () => {
-    expect(key({ name: ' ', productLine: '', sourceCodes: [], keywords: '', industries: '' })).toEqual({
+    expect(key({ name: ' ', productLine: '', sourceCodes: [], keywords: '', industries: '', targetWebsites: '' })).toEqual({
       name: 'required', productLine: 'required', sourceCodes: 'sourceRequired', keywords: 'keywordOrIndustry',
     });
     expect(key({ keywords: '' })).toEqual({});
@@ -76,3 +78,29 @@ describe('validateCampaign mirrors DiscoveryCampaignService', () => {
     expect(key({ scheduleType: 'MANUAL', scheduleIntervalMinutes: '1' })).toEqual({});
   });
 });
+
+describe('lead engine criteria (regions, business types, target websites, software needs)', () => {
+  const key = (v: Partial<CampaignForm>) => Object.fromEntries(Object.entries(validateCampaign({ ...contractForm, ...v })).map(([k, e]) => [k, e![0]]));
+
+  it('normalises target websites to company domains and rejects social networks', () => {
+    expect(websiteDomain('https://www.Acme.vn/lien-he?x=1')).toBe('acme.vn');
+    expect(websiteDomain('not a domain')).toBeNull();
+    expect(key({ targetWebsites: 'https://www.facebook.com/acme' })).toEqual({ targetWebsites: 'websiteInvalid' });
+    expect(key({ targetWebsites: 'acme' })).toEqual({ targetWebsites: 'websiteInvalid' });
+  });
+
+  it('allows a campaign of target websites only without search source or keywords', () => {
+    expect(key({ keywords: '', industries: '', sourceCodes: [], targetWebsites: 'acme.vn' })).toEqual({});
+    expect(key({ sourceCodes: [], targetWebsites: 'acme.vn' })).toEqual({ sourceCodes: 'sourceRequired' });
+    expect(key({ keywords: '', industries: '', targetWebsites: '' })).toEqual({ keywords: 'keywordOrIndustry' });
+  });
+
+  it('counts the provinces of the selected regions in the combination limit when no province is listed', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `k${i}`).join(',');
+    expect(key({ provinces: '', regions: ['NORTH', 'CENTRAL', 'SOUTH'], keywords: many(50) })).toEqual({});
+    expect(key({ provinces: '', regions: ['NORTH', 'CENTRAL', 'SOUTH'], keywords: many(50), softwareNeeds: 'x'.repeat(101) })).toEqual({ softwareNeeds: 'entryMax' });
+    const body = buildCampaignBody({ ...contractForm, regions: ['SOUTH'], businessTypes: [], aiResearch: false });
+    expect(body).toMatchObject({ regions: ['SOUTH'], businessTypes: [], aiResearch: false });
+  });
+});
+

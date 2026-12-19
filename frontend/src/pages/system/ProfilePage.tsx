@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/api';
+import type { LoginResponse } from '@/types/auth';
 import { useAuth } from '@/lib/auth';
 import { useApiMutation } from '@/lib/hooks';
 import { enumLabel, tx } from '@/lib/i18n-helpers';
@@ -36,8 +37,8 @@ export default function ProfilePage() {
   const [serverErr, setServerErr] = useState<Record<string, string>>({});
   const fieldErrors = (e: unknown) => { const fe = serverFieldErrors(e); setServerErr(fe); return Object.keys(fe).length > 0; };
   const change = useApiMutation({
-    fn: () => api.post('auth/change-password', { currentPassword: pw.currentPassword, newPassword: pw.newPassword }), success: t('profile.passwordChanged'),
-    onSuccess: () => { setPw({ currentPassword: '', newPassword: '', confirm: '' }); setTouched(false); setServerErr({}); },
+    fn: () => api.post<LoginResponse>('auth/change-password', { currentPassword: pw.currentPassword, newPassword: pw.newPassword }), success: t('profile.passwordChanged'),
+    onSuccess: (res) => { if (res?.accessToken) api.setTokens({ accessToken: res.accessToken, csrfToken: res.csrfToken }); setPw({ currentPassword: '', newPassword: '', confirm: '' }); setTouched(false); setServerErr({}); },
     onError: fieldErrors,
   });
   const setPwField = (k: keyof typeof pw, v: string) => { setPw({ ...pw, [k]: v }); setServerErr((e) => ({ ...e, [k]: '' })); };

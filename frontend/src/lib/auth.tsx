@@ -44,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     (async () => {
       try {
-        if (api.getRefreshToken() && (await api.refresh())) {
+        if (api.canRefresh() && (await api.refresh())) {
           adoptUser(await api.get<CurrentUser>('auth/me'));
         }
       } catch {
@@ -60,8 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (email: string, password: string, totpCode?: string) => {
       const res = await api.post<LoginResponse>('auth/login', { email, password, totpCode: totpCode || undefined }, { anonymous: true });
       if (res.requiresTwoFactor && !res.accessToken) return { requiresTwoFactor: true };
-      if (!res.accessToken || !res.refreshToken) throw new Error('Invalid login response');
-      api.setTokens({ accessToken: res.accessToken, refreshToken: res.refreshToken });
+      if (!res.accessToken) throw new Error('Invalid login response');
+      // the refresh token arrives as an HttpOnly cookie; only the access + CSRF tokens are kept (in memory)
+      api.setTokens({ accessToken: res.accessToken, csrfToken: res.csrfToken });
       adoptUser(res.user ?? (await api.get<CurrentUser>('auth/me')));
       return { requiresTwoFactor: false };
     },
@@ -69,13 +70,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
-    const refreshToken = api.getRefreshToken();
-    try {
-      if (refreshToken) await api.post('auth/logout', { refreshToken });
-    } catch {
-      /* ignore network errors on logout */
-    }
-    api.clearTokens();
+    await api.logout();
     setUser(null);
     qc.clear();
   }, [qc]);

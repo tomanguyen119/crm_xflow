@@ -39,7 +39,8 @@ object `refund`, `payment`, `contract`, `customer`), `payment.refund_rejected`, 
 `contract.deployment_condition_restored`. Context `payment` có `payment.refundedAmount`; `contract` có `contract.deploymentReadyAt`,
 `contract.deploymentConditionLostAt`. Chứng từ bán hàng: `quotation.viewed` (khách mở liên kết báo giá lần đầu; payload: object `quotation`, `customer`, `contact`, `view {linkId, viewedAt, recipientEmail}`, `quotationCode`, `customerName`), `contract.appendix_approved`, `contract.esign_failed` (yêu cầu ký điện tử bị từ chối/hết hạn/lỗi), `contract.payment_proof_submitted` (khách gửi chứng từ chuyển khoản qua portal). Sự kiện nội bộ `sla.recalculation_requested` (tính lại SLA khi đổi ngày nghỉ lễ) không dùng làm trigger.
 | `vars` | kết quả node trước | `vars.summary` (ai_generate), `vars.e1_status` |
-| Bí danh phẳng cho mẫu tin | | `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
+| `optIn` | mọi thực thể có khách hàng | liên hệ đã đồng ý nhận Zalo/SMS của khách (bảng `mkt.ContactReminderPreferences`), theo loại: `optIn.appointment`, `optIn.payment`, `optIn.service` (thông báo hợp đồng, triển khai, hỗ trợ, gia hạn, chăm sóc). Mỗi loại là liên hệ đầu tiên (ưu tiên liên hệ chính) có số di động hợp lệ: `{contactId, contactName, phone (84…), channel, zalo, sms}`; `null` khi không ai đồng ý. Ví dụ điều kiện `optIn.service.zalo eq true`, người nhận `optIn.service.phone` |
+| Bí danh phẳng cho mẫu tin | | `statusLabel` (nhãn tiếng Việt của `to` trong sự kiện đổi trạng thái dự án/ticket), `serviceEndDate` (dd/MM/yyyy từ `endDate` của sự kiện gia hạn), `fullName`, `leadCode`, `productName`, `requestTypeLabel`, `customerName`, `contractCode`, `contractTitle`, `maintenanceEndDate`, `paymentCode`, `amount`, `currency`, `installmentName`, `remainingAmount`, `dueDate`, `daysRemaining`, `daysOverdue`, `unsubscribeUrl` |
 
 Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` (số/ngày), `contains` (chuỗi/mảng), `exists`, `not_exists`. So sánh chuỗi không phân biệt hoa thường.
 
@@ -80,13 +81,15 @@ Toán tử điều kiện: `eq`, `neq`, `in` (mảng), `gt`, `gte`, `lt`, `lte` 
 - **TRANSACTIONAL** (xác nhận đăng ký, thanh toán, thông báo bảo trì…): gửi không cần đồng ý tiếp thị; chỉ bị chặn khi người nhận hủy đăng ký **tất cả** kênh (`ALL`).
 - **MARKETING**: cần `marketingConsent` (của lead hoặc liên hệ), chưa hủy đăng ký kênh đó, tối đa 3 tin/tuần/người nhận. Email tiếp thị luôn có link hủy đăng ký có chữ ký và header `List-Unsubscribe`.
 - Mẫu Zalo: phần Body là JSON tham số ZNS, ví dụ `{"customer_name":"{{customerName}}","contract_code":"{{contractCode}}"}`; `providerTemplateId` là mã mẫu ZNS đã được Zalo duyệt.
+- Node `send_zalo` có thêm `requireMapping` (mặc định `true`): workflow có node này chỉ **kích hoạt** được (activate, lưu khi đang ACTIVE, rollback) khi mẫu ZALO cùng mã đã ánh xạ tới mẫu ZNS **đã duyệt** (`ENABLE`); lỗi 400 nêu rõ node và mẫu. Đặt `requireMapping=false` khi workflow có kênh thay thế (SMS/email) — khi chưa ánh xạ, tin Zalo ghi `BLOCKED ZALO_TEMPLATE_REQUIRED` và nhánh sau (`vars.<node>_status`) gửi SMS. Trang Zalo OA › *Thông báo tự động* (`GET /api/v1/messaging/zalo/notice-workflows`, quyền `messaging.manage`) liệt kê sự kiện nào có workflow gửi Zalo và trạng thái ánh xạ mẫu.
+- `language` của node gửi tin nhận `vi`, `en` hoặc placeholder (`{{reminderLanguage}}`); giá trị khác sau khi thay thế được coi là `vi`.
 - Xem trước mẫu: `POST /api/v1/message-templates/{id}/preview` với `context` tự nhập hoặc `entityType`/`entityId` thật; kết quả liệt kê placeholder còn thiếu.
 
 ## 8. Cấu hình kênh gửi
 Màn hình Automation > Kênh gửi (`/api/v1/messaging/providers`). Mật khẩu/khóa được mã hóa, chỉ hiển thị `********`; để trống hoặc giữ `********` khi lưu thì giữ giá trị cũ. Nút "Gửi thử" (`POST .../{channel}/test`) gửi một tin thật và ghi log.
 - Email: SMTP (host, port, bảo mật, tài khoản, người gửi, `publicBaseUrl` để tạo link hủy đăng ký).
 - Zalo OA: access token ZNS.
-- SMS: eSMS.vn (ApiKey, SecretKey, Brandname, SmsType, hạn mức/ngày).
+- SMS: hai nhà cung cấp eSMS.vn (`sms`) và SpeedSMS (`sms_speedsms`); thẻ *Nhà cung cấp SMS đang dùng* (`GET/PUT /api/v1/messaging/sms/providers[/active]`) chọn nhà cung cấp gửi mọi tin SMS (xem INTEGRATION_GUIDE phụ lục B.6).
 - AI: khóa Anthropic API, model mặc định `claude-sonnet-5-5`.
 - Webhook: khóa ký HMAC.
 Kênh chưa cấu hình → tin ghi `BLOCKED NO_PROVIDER`, không lỗi luồng.
@@ -98,9 +101,23 @@ Header: `X-XFlow-Timestamp`, `X-XFlow-Signature` = hex(HMAC-SHA256(secret, "{tim
 | Mã | Sự kiện | Hành động |
 |---|---|---|
 | WEBSITE_LEAD_INTAKE | lead.created | lead từ website → email xác nhận; tạo việc gọi tư vấn (4h); thông báo người phụ trách |
-| PAYMENT_CONFIRMED_FLOW | payment.confirmed | email xác nhận thanh toán; thông báo người phụ trách HĐ |
+| PAYMENT_CONFIRMED_FLOW | payment.confirmed | (mới) nếu `optIn.payment.zalo` → Zalo `PAYMENT_CONFIRMED` (requireMapping=false); email xác nhận thanh toán; thông báo người phụ trách HĐ |
 | OPPORTUNITY_STALE_REMINDER | opportunity.stale | việc chăm sóc lại cơ hội |
-| CONTRACT_MAINTENANCE_RENEWAL | contract.maintenance_expiring (mặc định 90/60/30/7/0 ngày trước, 7 ngày sau — cấu hình tại Gia hạn › Chu kỳ nhắc hạn) | việc gia hạn cho người phụ trách HĐ + email thông báo dịch vụ cho khách |
+| CONTRACT_MAINTENANCE_RENEWAL | contract.maintenance_expiring (mặc định 90/60/30/7/0 ngày trước, 7 ngày sau — cấu hình tại Gia hạn › Chu kỳ nhắc hạn) | (mới) khối nhắc gia hạn Zalo/SMS cho liên hệ đã đồng ý `optIn.service`; việc gia hạn cho người phụ trách HĐ + email thông báo dịch vụ cho khách |
+| WARRANTY_RENEWAL_REMINDER | contract.warranty_expiring | email `WARRANTY_EXPIRING` (còn hạn) hoặc `SERVICE_EXPIRED` (đã hết); nếu `optIn.service`: Zalo `RENEWAL_REMINDER` khi kênh có Zalo, SMS `RENEWAL_REMINDER` khi Zalo không gửi được và kênh có SMS (hoặc kênh SMS) |
+| SERVICE_RENEWAL_REMINDER | contract.service_expiring (hosting, dịch vụ hỗ trợ) | như trên với email `SERVICE_EXPIRING` / `SERVICE_EXPIRED` |
+| CUSTOMER_APPOINTMENT_REMINDER_FLOW | contact.appointment_reminder_due | Zalo `CUSTOMER_APPOINTMENT_REMINDER` tới `reminderPhone` (requireMapping=false); kênh `ZALO_THEN_SMS` và Zalo không SENT → SMS; kênh `SMS` → SMS |
+| CUSTOMER_PAYMENT_REMINDER_FLOW | contact.payment_reminder_due | như trên với mẫu `CUSTOMER_PAYMENT_REMINDER` |
+| ZALO_NOTICE_CONTRACT_SIGNED | contract.signed | **tạm dừng mặc định**; `optIn.service.zalo` → ZNS `ZNS_CONTRACT_SIGNED` (cần ánh xạ mẫu mới kích hoạt được) |
+| ZALO_NOTICE_PROJECT_MILESTONE | project.status_changed (`to` ∈ KICKOFF, TRAINING, UAT, ACCEPTANCE, GO_LIVE, COMPLETED) | tạm dừng mặc định; ZNS `ZNS_PROJECT_PROGRESS` (`statusLabel`) |
+| ZALO_NOTICE_TICKET_CREATED / ZALO_NOTICE_TICKET_RESOLVED | ticket.created / ticket.status_changed (`to` ∈ RESOLVED, WAITING_CONFIRMATION) | tạm dừng mặc định; ZNS `ZNS_TICKET_CREATED` / `ZNS_TICKET_RESOLVED` |
+| CUSTOMER_CARE_AFTER_ACCEPTANCE | project.accepted | tạm dừng mặc định; email `POST_ACCEPTANCE_CARE` + SMS `CUSTOMER_CARE` khi `optIn.service.sms` |
+Mọi tin Zalo/SMS tới khách trong các workflow trên đều qua `IMessageService` (đồng ý nhận tin, hủy đăng ký, hạn mức ngày và ngân sách SMS tháng: TRANSACTIONAL vẫn gửi và ghi audit khi vượt ngân sách). Mẫu ZNS/SMS/email mới nằm trong migration `1120_Messaging_Automation.sql`, workflow trong `1121_Messaging_System_Workflows.sql`; trên hệ thống đã có, hai workflow cũ được thêm bước bằng một phiên bản mới (`wf.WorkflowVersions`).
+
+### Một bộ máy tự động hoá chung
+- **Nhắc lịch hẹn / hạn thanh toán cho khách**: bộ quét `CustomerReminderScanner` chỉ **phát sự kiện** `contact.appointment_reminder_due` / `contact.payment_reminder_due` (EntityType `CONTACT`, mỗi mốc một lần qua `wf.ScheduledEventMarks`, bỏ qua mốc đã gửi theo cơ chế cũ); việc gửi do hai workflow hệ thống trên thực hiện. Payload có sẵn các khóa của mẫu (`contactName`, `subject`, `startAt`, `location`, `contractCode`, `installmentName`, `amount`, `dueDate`…) cùng `reminderPhone`, `reminderChannel`, `reminderLanguage`. Tạm dừng workflow = tắt loại nhắc đó (bộ quét không phát sự kiện khi workflow không ACTIVE). Nút *Chạy ngay* trả về số sự kiện đã đưa vào hàng đợi.
+- **Ngoại lệ — cảnh báo SLA nội bộ**: `SupportService.ScanSlaAsync` vẫn tự tạo thông báo trong ứng dụng cho người xử lý / trưởng nhóm khi ticket sắp/đã vi phạm SLA (cần chạy ngay trong cùng giao dịch cập nhật cờ SLA, không có tin tới khách) và đồng thời phát `ticket.sla_warning` / `ticket.sla_breached` để workflow xử lý phần còn lại (ví dụ gửi email/Zalo cho khách). Mọi tin tới **khách hàng** đều đi qua bộ máy workflow.
+- **Ngoại lệ — NurtureEngine**: chuỗi nuôi dưỡng lead vẫn là bộ máy chuỗi riêng vì đó là trạng thái **đăng ký dài hạn** của từng lead (`mkt.NurtureEnrollments`): tự ghi danh theo phân khúc, mỗi bước gửi đúng một lần (`mkt.NurtureStepRuns`), chỉ gửi trong khung giờ làm việc (giờ Việt Nam, bỏ ngày lễ), thoát chuỗi khi lead trả lời / hủy đăng ký / chuyển trạng thái, và thống kê theo bước — mô hình "một lần chạy theo một sự kiện" của workflow không biểu diễn được các trạng thái đó. NurtureEngine vẫn gửi qua `IMessageDispatcher` (cùng quy tắc đồng ý, hủy đăng ký, giới hạn tần suất và ngân sách SMS như workflow).
 | PAYMENT_OVERDUE_REMINDER | payment.overdue (1/7/15/30/60/90 ngày) | việc thu hồi công nợ + thông báo người phụ trách |
 Workflow hệ thống không xóa được, chỉ tạm dừng hoặc chỉnh sửa (có phiên bản).
 

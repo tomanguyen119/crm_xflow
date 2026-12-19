@@ -23,8 +23,12 @@ public sealed class DiscoverySourceSettings
         decimal.TryParse(Get(key), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : null;
 }
 
-/// <summary>One text query against a search source (generated from campaign keywords × provinces).</summary>
-public sealed record DiscoverySearchQuery(string TextQuery, string? Keyword, string? Province, string ProductLine, string? PageToken);
+/// <summary>
+/// One text query against a search source (generated from campaign keywords × provinces). <paramref name="Needs"/> (campaign software
+/// needs) and <paramref name="BusinessTypes"/> (legal forms) are hints a connector may add to its provider query (web search, feed URL).
+/// </summary>
+public sealed record DiscoverySearchQuery(string TextQuery, string? Keyword, string? Province, string ProductLine, string? PageToken,
+    IReadOnlyList<string>? Needs = null, IReadOnlyList<string>? BusinessTypes = null);
 
 /// <summary>
 /// A company returned by a licensed source. Every field is copied from the source response — nothing is inferred.
@@ -70,6 +74,8 @@ public sealed record CompanyEnrichment
     public SourcedValue? TaxCode { get; init; }
     public IReadOnlyList<string> IndustrySignals { get; init; } = Array.Empty<string>();
     public IReadOnlyList<string> NeedSignals { get; init; } = Array.Empty<string>();
+    /// <summary>Visible text of the analysed page (scripts / tags removed, max <see cref="WebsiteContentAnalyzer.MaxTextLength"/>): input of AI web research.</summary>
+    public string? Text { get; init; }
 
     public static CompanyEnrichment NotVerified(string note) => new() { Verified = false, Note = note };
 }

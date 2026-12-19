@@ -44,7 +44,10 @@ export interface RenewalCase {
   installmentCount?: number | null; paidInstallmentCount?: number | null; nextDueDate?: string | null; paymentStatus?: RenewalPaymentStatus | null;
 }
 
-export interface RenewalSettings { daysBefore: number[]; daysAfter: number[]; windowDays: number; lookbackDays: number; updatedAt?: string | null; extendOn?: ExtendOn | null }
+export interface RenewalSettings { daysBefore: number[]; daysAfter: number[]; windowDays: number; lookbackDays: number; updatedAt?: string | null }
+
+/** GET/PUT renewals/settings/extension (own ETag / If-Match). */
+export interface RenewalExtension { extendOn: ExtendOn; updatedAt?: string | null; updatedBy?: number | null }
 
 export const caseTone: Record<RenewalStatus, Tone> = { OPEN: 'brand', CONTACTED: 'info', QUOTED: 'warning', AWAITING_PAYMENT: 'warning', WON: 'success', LOST: 'danger' };
 

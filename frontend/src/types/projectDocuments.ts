@@ -11,6 +11,8 @@ export interface ProjectDocument {
   versionNo: number; previousFileId?: number | null; docType?: ProjectDocumentType | null; phaseId?: number | null; phaseCode?: string | null;
   phaseName?: string | null; phaseSortOrder?: number | null; title?: string | null; visibility: 'INTERNAL' | 'CUSTOMER'; uploadedByCustomer: boolean;
   sharedAt?: string | null; sharedByName?: string | null; createdAt: string; createdByName?: string | null;
+  /** Concurrency token (base64) sent back on classify/share. */
+  rowVersion?: string | null;
 }
 
 /** A document shared with the customer (portal). */

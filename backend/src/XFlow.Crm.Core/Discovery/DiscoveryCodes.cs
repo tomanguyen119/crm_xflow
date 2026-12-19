@@ -15,6 +15,9 @@ public static class DiscoverySourceCodes
     public const string SearchEngine = "SEARCH_ENGINE";
     /// <summary>CSV / XLSX company lists uploaded by users (directories, association member lists, partner files).</summary>
     public const string FileImport = "FILE_IMPORT";
+    /// <summary>Licensed JSON feeds / APIs (migration 1110): recruitment platforms, industry associations, forums, partner directories.</summary>
+    public const string RecruitmentFeed = "RECRUITMENT_FEED", AssociationFeed = "ASSOCIATION_FEED", ForumFeed = "FORUM_FEED", PartnerFeed = "PARTNER_FEED";
+    public static readonly string[] Feeds = { RecruitmentFeed, AssociationFeed, ForumFeed, PartnerFeed };
 }
 
 public static class DiscoverySourceRoles

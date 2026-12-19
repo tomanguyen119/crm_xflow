@@ -33,7 +33,12 @@ public static class AutomationModule
         services.AddScoped<IProviderSettingsStore, ProviderSettingsStore>();
         services.AddEmailPlatform(configuration); // IEmailProvider = sending-domain router over SMTP / SendGrid / SES / Mailgun
         services.TryAddScoped<IZaloProvider, ZaloZnsProvider>();
-        services.TryAddScoped<ISmsProvider, EsmsSmsProvider>();
+        // SMS: adapters (eSMS.vn, SpeedSMS) behind the router that picks the active one (messaging.sms.routing)
+        services.AddScoped<EsmsSmsProvider>();
+        services.AddScoped<ISmsProviderAdapter>(sp => sp.GetRequiredService<EsmsSmsProvider>());
+        services.AddScoped<ISmsProviderAdapter, SpeedSmsProvider>();
+        services.TryAddScoped<ISmsProvider, SmsProviderRouter>();
+        services.AddScoped<SmsRoutingService>();
         services.AddScoped<MessageService>();
         services.AddScoped<IMessageDispatcher>(sp => sp.GetRequiredService<MessageService>());
         services.AddScoped<IMessageService>(sp => sp.GetRequiredService<MessageService>());
@@ -42,6 +47,8 @@ public static class AutomationModule
         services.AddHttpClient(ZaloZnsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));
         services.AddHttpClient(EsmsSmsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
+            .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));
+        services.AddHttpClient(SpeedSmsProvider.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));
 
         // automation engine
