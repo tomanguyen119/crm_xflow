@@ -48,6 +48,7 @@ builder.Services.AddAiModule(cfg);
 builder.Services.AddCustomerSuccessModule(cfg);
 builder.Services.AddWorkspaceModule(cfg);
 builder.Services.AddZaloSmsModule(cfg);
+builder.Services.AddLeadEngineModule(cfg);
 
 // ---- AuthN / AuthZ -------------------------------------------------------------------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>

@@ -13,6 +13,7 @@ namespace XFlow.Crm.Core.Discovery;
 public static partial class WebsiteContentAnalyzer
 {
     public const int MaxValuesPerKind = 5;
+    public const int MaxTextLength = 8000;
 
     private static readonly (string Industry, string[] Keywords)[] IndustryKeywords =
     {
@@ -97,6 +98,7 @@ public static partial class WebsiteContentAnalyzer
             TaxCode = taxCode,
             IndustrySignals = industries,
             NeedSignals = needs,
+            Text = Truncate(visible.Trim(), MaxTextLength),
         };
     }
 

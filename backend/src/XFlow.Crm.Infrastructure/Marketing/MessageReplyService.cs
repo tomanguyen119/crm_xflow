@@ -54,9 +54,11 @@ public sealed class MessageReplyService
     private readonly IAuditWriter _audit;
     private readonly IClock _clock;
     private readonly ILogger<MessageReplyService> _log;
+    private readonly IEventPublisher? _events;
 
-    public MessageReplyService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, ILogger<MessageReplyService> log)
-    { _db = db; _user = user; _audit = audit; _clock = clock; _log = log; }
+    public MessageReplyService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, ILogger<MessageReplyService> log,
+        IEventPublisher? events = null)
+    { _db = db; _user = user; _audit = audit; _clock = clock; _log = log; _events = events; }
 
     public static readonly string[] ReplyChannels = { Channels.Email, Channels.Zalo, Channels.Sms };
     private static readonly Regex MessageIdRegex = new(@"^[\x21-\x7E]{1,200}$", RegexOptions.Compiled);
@@ -218,6 +220,11 @@ IF @LeadId IS NOT NULL UPDATE crm.Leads SET LastActivityAt = CASE WHEN LastActiv
                     activityType, subjectText = Cut(subject is null ? activitySubject : $"{activitySubject}: {subject}", 300),
                     content = snippet ?? note, receivedAt, recordedBy
                 }, tx, cancellationToken: ct));
+
+        // engagement of the lead changed: the lead engine re-scores it (crm LeadEngagementRescoreHandler)
+        if (person.LeadId is not null && _events is not null)
+            await _events.PublishAsync(conn, tx, new DomainEventMessage(XFlow.Crm.Core.Messaging.ZaloSmsCodes.MessageReplied, "LEAD", person.LeadId.Value,
+                new { channel, replyId, leadId = person.LeadId, contactId = person.ContactId, campaignId, deliveryLogId, source }), ct);
 
         // wake up the executions waiting for this person's reply: the worker resumes them and the node takes the 'replied' branch
         var woken = await conn.ExecuteAsync(new CommandDefinition($@"

@@ -37,9 +37,10 @@ interface RequestLog {
 
 /** Source display name: connectors-package names first, then the original discovery names, then the server name. */
 export const discoverySourceName = (code: string | null | undefined, fallback?: string) =>
-  code ? tx(`discoveryX.sourceName.${code}`, { defaultValue: tx(`discovery.sourceName.${code}`, { defaultValue: fallback ?? code }) }) : '—';
+  code ? tx(`discoveryX.sourceName.${code}`, { defaultValue: tx(`discovery.sourceName.${code}`, { defaultValue: tx(`leadEngineX.sourceName.${code}`, { defaultValue: fallback ?? code }) }) }) : '—';
 
-export const discoveryConfigLabel = (k: string) => tx(`discoveryX.configKey.${k}`, { defaultValue: tx(`discovery.configKey.${k}`, { defaultValue: k }) });
+export const discoveryConfigLabel = (k: string) =>
+  tx(`discoveryX.configKey.${k}`, { defaultValue: tx(`discovery.configKey.${k}`, { defaultValue: tx(`leadEngineX.configKey.${k}`, { defaultValue: k }) }) });
 
 /** "" / 0 → 0 (no limit) for the PUT body; otherwise the positive integer. */
 export const limitValue = (v: string) => (v.trim() === '' ? 0 : Math.max(0, Math.floor(Number(v)) || 0));

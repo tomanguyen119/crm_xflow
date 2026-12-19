@@ -134,3 +134,57 @@ phones, website, types, business status and Maps URL (Text Search Pro/Enterprise
 - **Result detail** (results page row): fit score + grade, data confidence, inferred industry (and how), suggested pitch, "why approach"
   (fit reasons with points), website check (verified, title, description, signals, note), phone/e-mail evidence links, duplicate/lead links.
 
+
+## Lead engine additions (migration 1110)
+
+**Campaign criteria** (`CampaignRequest` / `CampaignDto`, columns `discovery.Campaigns.RegionsJson / BusinessTypesJson / TargetWebsitesJson /
+SoftwareNeedsJson / AiResearch`):
+- `regions` (NORTH / CENTRAL / SOUTH, `DiscoveryRegions` in `Core/Discovery/LeadEngineCriteria.cs`, current 34 provincial units plus former
+  province names for matching): without explicit `provinces` the queries use the provinces of the selected regions; a company whose
+  province / address is known to be in another region is skipped. The combination limit (2500) counts the region provinces.
+- `businessTypes` (TNHH, CO_PHAN, TU_NHAN, HOP_DANH, HTX, HO_KINH_DOANH): detected from the listed and the registered name
+  (`BusinessTypes.Detect`); a company of another detected type is skipped (before paid lookups when the listed name states it). The
+  detected type is stored in `discovery.Results.BusinessType` and shown in the result detail.
+- `softwareNeeds`: added to web-search queries (`SearchEngineConnector`, an OR group of at most 3 phrases), passed to registry / feed
+  URL templates as `{needs}`, and matched (whole words, diacritic-insensitive) on the analysed website text; matches are stored in
+  `MatchedNeedsJson`, add `software_need` points and a `campaign_software_need` reason, and are written into the imported lead's needs.
+- `targetWebsites` (≤ 200 company domains; social networks / marketplaces refused): each is analysed directly by `WEBSITE_ANALYZER`
+  (external id `site:<domain>`, named by its page title) at the start of a run, once per campaign. A campaign with only target websites
+  needs no search source; without an active analyser the run stops with `source_not_configured`.
+- `aiResearch`: optional AI web research (below) of every verified website.
+
+**AI web research** (`DiscoveryAiResearcher`): an LLM pass (`IAiTextGenerator`) over the visible text the analyser fetched
+(`Results.WebsiteText`, ≤ 8000 chars, purged with `RawJson` after `Discovery:RawRetentionDays`). The answer must be JSON with products /
+services, industry, company size (only when the text states it), likely needs, fit level HIGH/MEDIUM/LOW with explanation and a pitch;
+**every fact must cite the analysed site** (facts citing other URLs are dropped, an answer whose fit has no valid citation is
+`INVALID_ANSWER`), e-mails / phone numbers are removed. Status in `AiResearchStatus`: DONE, NOT_CONFIGURED (no AI provider – the
+rule-based output stays and the result says so), BUDGET_EXCEEDED (org AI budget), FAILED, NO_CONTENT, INVALID_ANSWER. Every call is
+recorded in `ai.UsageLedger` (source `DISCOVERY_RESEARCH`, ref `DISCOVERY_RESULT`) and audited (`discovery.result.ai_research`). The fit
+score stays rule-based. `POST /api/v1/discovery/results/{id}/research` (discovery.manage) runs it again for one result.
+
+**Licensed JSON feeds** (`JsonFeedConnector`, sources `RECRUITMENT_FEED`, `ASSOCIATION_FEED`, `FORUM_FEED`, `PARTNER_FEED`, type FEED,
+role SEARCH, inactive by default): one generic connector for any API / data feed the organisation is licensed to use. Config: `url`
+(https template with `{query} {keyword} {province} {needs} {businessType} {page} {pageSize} {offset} {cursor}`), `method` GET/POST +
+`bodyTemplate`, secret `apiKey` sent in `authHeader` (default Authorization) with `authPrefix`, `itemsPath` + `field*` mapping (same names
+as the GENERIC business register), `paginationMode` PAGE (`firstPage`) / OFFSET / CURSOR (`nextCursorPath`), `pageSize`,
+`maxPagesPerQuery`, `costPerRequest`. Same configure / test / quota / request-log UI as the other sources; the HTTP client has URL
+logging removed. Facebook and LinkedIn are **not** sources: their terms forbid automated collection and the connector never logs in or
+scrapes pages (see INTEGRATION_GUIDE §16.1).
+
+**Leads keep their campaign**: `crm.Leads.DiscoveryCampaignId` (FK, backfilled from `Results.LeadId` and from `UtmCampaign` = campaign
+code) is set by the importer. Campaign statistics count leads, qualified leads, converted leads and the lead conversion rate from it
+(`leadsQualified`, `leadsConverted`, `leadConversionRate`).
+
+**Inbound lead company check** (`LeadCompanyCheckService`, outbox handler `leads.company_check` on `lead.created` for channels WEBSITE
+and IMPORT, duplicates skipped, idempotent): (1) the lead's website – or its corporate e-mail domain – is analysed by
+`WEBSITE_ANALYZER`; (2) the tax code (from the form, or published on the website) is checked in `BUSINESS_REGISTRY`; without a tax code
+a register that supports search looks the company name up (exact normalised match only). Empty lead fields (tax code, address, company
+name, industry) are filled only from these sources. Every outcome is written to `crm.LeadEnrichmentLogs` (steps `WEBSITE_ANALYSIS`,
+`REGISTRY_CHECK`; OldValue = VERIFIED / ANALYSED / NOT_FOUND / NOT_VERIFIED / SKIPPED / ERROR / FILLED) – an inactive source gives
+"skipped: not configured", a used-up quota "skipped: quota …"; nothing is simulated. Calls go through `IDiscoverySourceUsage` (quotas,
+request log). Audit `lead.company_checked`. `POST /api/v1/leads/{id}/company-check` (leads.update, lead data scope) runs it again; the
+lead detail enrichment card shows the lines and the **Check company** button.
+
+**UI**: `frontend/src/pages/leadengine` – `CampaignCriteriaFields` (in the campaign form), `ResultResearchPanel` (result detail: business
+type, matched needs, AI research with source links, research button), `LeadEngineEnrichment` (enrichment card lines + company check
+button), `feedSources.ts`; i18n namespace `leadEngineX`.

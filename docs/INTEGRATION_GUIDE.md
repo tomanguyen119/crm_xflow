@@ -544,6 +544,7 @@ cung cấp với cấu hình đang nhập, kể cả khóa chưa lưu, và hiể
 | `BUSINESS_REGISTRY` | `provider=VIETQR`: API tra cứu doanh nghiệp theo MST của VietQR `GET https://api.vietqr.io/v2/business/{mst}` (header `x-client-id`/`x-api-key` khi tài khoản VietQR yêu cầu). `provider=GENERIC`: bất kỳ API dữ liệu doanh nghiệp VN trả phí trả JSON (khai báo đường dẫn và tên trường) | `provider`, `baseUrl` (https), `verifyTaxCodes` (tự xác minh MST tìm được từ website/nguồn khác), GENERIC: `lookupPath` (`/companies/{taxCode}`), `searchPath` (`/companies?q={query}&province={province}&page={page}&size={pageSize}`), `itemsPath`, `itemPath`, `apiKeyHeader`, `apiKeyPrefix`, `firstPage`, `fieldName`, `fieldTaxCode`, `fieldAddress`, `fieldProvince`, `fieldPhone`, `fieldEmail`, `fieldWebsite`, `fieldIndustry`, `fieldEmployees`, `fieldStatus`, `fieldUrl` | `apiKey` (GENERIC bắt buộc), `clientId` (VietQR) |
 | `FILE_IMPORT` | File CSV/XLSX do người dùng tải lên (danh bạ có bản quyền, danh sách hội viên hiệp hội, dữ liệu đối tác) | `maxRows` (≤ 5000, mặc định 2000), `maxRowsWithWebsiteCheck` (mặc định 200) | — |
 | `WEBSITE_ANALYZER` | Trang chủ công khai của doanh nghiệp (tuân thủ robots.txt) | `timeoutSeconds`, `maxBytes` | — |
+| `RECRUITMENT_FEED`, `ASSOCIATION_FEED`, `FORUM_FEED`, `PARTNER_FEED` | API / feed JSON được cấp phép (nền tảng tuyển dụng có API cho đối tác, danh sách hội viên hiệp hội, diễn đàn có API chính thức, dữ liệu đối tác theo thỏa thuận chia sẻ). Một connector chung `JsonFeedConnector` | `url` (https, có thể dùng `{query}`, `{keyword}`, `{province}`, `{needs}`, `{businessType}`, `{page}`, `{pageSize}`, `{offset}`, `{cursor}`), `method` (GET/POST) + `bodyTemplate` (JSON), `authHeader` (mặc định `Authorization`), `authPrefix` (mặc định `Bearer` với Authorization), `itemsPath`, `fieldName`, `fieldTaxCode`, `fieldAddress`, `fieldProvince`, `fieldPhone`, `fieldEmail`, `fieldWebsite`, `fieldIndustry`, `fieldEmployees`, `fieldStatus`, `fieldUrl`, `fieldId`, `paginationMode` (PAGE / OFFSET / CURSOR + `nextCursorPath`), `firstPage`, `pageSize`, `maxPagesPerQuery`, `costPerRequest` | `apiKey` |
 
 Lưu ý tuân thủ: chỉ dùng API có giấy phép; không scrape các trang (ví dụ trang tra cứu MST, danh bạ) có điều khoản cấm thu thập tự động —
 vì vậy `masothue.com`, `trangvangvietnam.com`… nằm trong `excludeDomains` mặc định và chỉ được tra cứu qua API của nhà cung cấp. Kiểm tra
@@ -558,6 +559,22 @@ hạn mức của nhà cung cấp (ví dụ 100/ngày cho gói miễn phí Googl
 tỉnh/thành, điện thoại, email, website, ngành nghề, số nhân sự, URL nguồn), xem trước 50 dòng đầu với lỗi từng ô và kết quả kiểm tra trùng
 (khách hàng, lead, kết quả discovery trước đó, dòng lặp trong file) → **Nhập**. Dòng lỗi bị loại và liệt kê theo số dòng; dòng hợp lệ
 thành kết quả chờ duyệt (nguồn `FILE_IMPORT`), nhập lại cùng file không tạo trùng.
+
+### 16.1. Facebook, LinkedIn và mạng xã hội
+
+Facebook và LinkedIn **không** phải là nguồn dữ liệu của AI Lead Discovery. Điều khoản của hai nền tảng cấm thu thập tự động (scraping),
+và API chính thức của họ không cung cấp danh sách doanh nghiệp để tìm khách hàng. CRM không đăng nhập thay người dùng, không vượt CAPTCHA,
+không đọc trang hồ sơ; website mạng xã hội không được nhận làm “website mục tiêu” của chiến dịch và bị loại khỏi kết quả tìm kiếm web. Nếu
+doanh nghiệp có thỏa thuận dữ liệu hợp pháp (ví dụ LinkedIn Sales Navigator / đối tác dữ liệu cung cấp file hoặc API theo hợp đồng), hãy
+đưa dữ liệu vào qua **Nhập từ file** hoặc cấu hình nguồn `PARTNER_FEED` với API của đối tác đó.
+
+### 16.2. Kiểm tra doanh nghiệp cho lead từ website và file nhập
+
+Lead mới từ website (`sourceChannel = WEBSITE`) hoặc từ file nhập (`IMPORT`) được kiểm tra **sau khi** đã lưu (không làm chậm API nhận
+lead): phân tích website của lead (hoặc tên miền email công ty) bằng `WEBSITE_ANALYZER`, rồi kiểm tra MST (trên form hoặc công bố trên
+website) trong `BUSINESS_REGISTRY`. Trường trống (MST, địa chỉ, tên công ty, ngành) chỉ được bổ sung từ dữ liệu đã xác minh; mọi kết quả
+ghi vào nhật ký bổ sung thông tin của lead. Nguồn chưa bật → dòng “skipped: not configured”; hết hạn mức → “skipped: quota”. Website gửi
+lead không cần làm gì thêm.
 
 ---
 

@@ -54,6 +54,13 @@ public sealed class SearchEngineConnector : IDiscoverySearchConnector, ITestable
         return null;
     }
 
+    /// <summary>Campaign software needs as an OR group of quoted phrases (max 3), understood by Google, Bing and Brave.</summary>
+    public static string? NeedsClause(IReadOnlyList<string>? needs)
+    {
+        var list = (needs ?? Array.Empty<string>()).Select(n => n.Replace("\"", "").Trim()).Where(n => n.Length > 0).Take(3).ToList();
+        return list.Count == 0 ? null : list.Count == 1 ? $"\"{list[0]}\"" : "(" + string.Join(" OR ", list.Select(n => $"\"{n}\"")) + ")";
+    }
+
     public async Task<DiscoverySearchPage> SearchAsync(DiscoverySearchQuery query, int pageSize, DiscoverySourceSettings settings, CancellationToken ct)
     {
         if (CheckConfiguration(settings) is { } issue) throw new DiscoverySourceException(SourceCode, issue);
@@ -64,7 +71,8 @@ public sealed class SearchEngineConnector : IDiscoverySearchConnector, ITestable
         var size = Math.Clamp(Math.Min(pageSize, settings.GetInt("pageSize", 10)), 1, maxPerPage);
         var pageIndex = int.TryParse(query.PageToken, NumberStyles.None, CultureInfo.InvariantCulture, out var pi) ? pi : 0;
         var maxPages = Math.Clamp(settings.GetInt("maxPagesPerQuery", 3), 1, provider == Brave ? 10 : 10);
-        var q = string.Join(' ', new[] { settings.Get("querySuffix") is { } pre ? pre.Trim() : null, query.TextQuery }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        var q = string.Join(' ', new[] { settings.Get("querySuffix") is { } pre ? pre.Trim() : null, query.TextQuery, NeedsClause(query.Needs) }
+            .Where(x => !string.IsNullOrWhiteSpace(x)));
         var lang = settings.Get("language") ?? "vi";
         var country = settings.Get("country") ?? "VN";
 

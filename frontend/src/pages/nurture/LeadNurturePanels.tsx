@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { EmptyState, QueryView } from '@/components/ui/states';
+import { COMPANY_CHECK_STEPS, CompanyCheckButton, CompanyCheckLine, enrichStepLabel } from '@/pages/leadengine/LeadEngineEnrichment';
 import { EnrollDialog, EnrollmentTimelineDialog, NurtureBadge, exitReasonLabel, sourceLabel } from './NurtureShared';
 
 const fieldLabel = (f: string) => tx(`leadNurture.mergeField.${f}`, { defaultValue: f });
@@ -70,17 +71,17 @@ export function LeadEnrichmentCard({ leadId }: { leadId: number }) {
   const { t } = useTranslation();
   const q = useApiQuery<EnrichmentLog[]>(['leads', leadId, 'enrichment'], `leads/${leadId}/enrichment`);
   return (
-    <Card title={t('leadNurture.enrichmentTitle')}>
+    <Card title={t('leadNurture.enrichmentTitle')} actions={<CompanyCheckButton leadId={leadId} />}>
       <QueryView query={q} empty={(d) => d.length === 0}>
         {(list) => (
           <ul className="space-y-2 text-sm" data-testid="lead-enrichment">
             {list.map((e) => (
               <li key={e.id}>
                 <div className="flex items-start justify-between gap-2">
-                  <span className="font-medium text-slate-700">{tx(`leadNurture.enrichStep.${e.step}`, { defaultValue: e.step })}</span>
+                  <span className="font-medium text-slate-700">{enrichStepLabel(e.step)}</span>
                   <span className="shrink-0 text-xs text-slate-400">{formatDateTime(e.createdAt)}</span>
                 </div>
-                {(e.oldValue || e.newValue) && (
+                {(COMPANY_CHECK_STEPS as readonly string[]).includes(e.step) ? <CompanyCheckLine e={e} /> : (e.oldValue || e.newValue) && (
                   <div className="text-xs text-slate-600">
                     {e.step === 'ASSIGNMENT'
                       ? <>{tx(`leadNurture.assignMethod.${e.oldValue}`, { defaultValue: e.oldValue ?? '' })}{e.newValue ? ` → ${e.newValue}` : ''}</>

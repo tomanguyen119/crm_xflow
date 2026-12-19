@@ -20,6 +20,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { UserSelect } from '@/components/shared/pickers';
 import { CampaignDialog } from './CampaignDialog';
 import type { CampaignDto } from './campaignForm';
+import { FEED_SECRETS } from '@/pages/leadengine/feedSources';
 import { confidencePct, ResultDetail, type DiscoveryResult } from './ResultDetail';
 import { discoveryConfigLabel, discoverySourceName, limitValue, SourceLimitsFields, SourceTestPanel, SourceUsageButton, SourceUsageLine, type SourceOps } from './SourceConnectorPanel';
 
@@ -34,7 +35,7 @@ interface Source extends SourceOps {
 }
 
 /** Secrets each connector reads (GooglePlacesConnector: apiKey); keys already stored are listed too. */
-const KNOWN_SECRETS: Record<string, string[]> = { GOOGLE_PLACES: ['apiKey'], SEARCH_ENGINE: ['apiKey'], BUSINESS_REGISTRY: ['apiKey', 'clientId'] };
+const KNOWN_SECRETS: Record<string, string[]> = { GOOGLE_PLACES: ['apiKey'], SEARCH_ENGINE: ['apiKey'], BUSINESS_REGISTRY: ['apiKey', 'clientId'], ...FEED_SECRETS };
 
 const sourceName = discoverySourceName;
 const configLabel = discoveryConfigLabel;

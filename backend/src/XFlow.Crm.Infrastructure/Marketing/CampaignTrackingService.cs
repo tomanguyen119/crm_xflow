@@ -43,11 +43,16 @@ WHERE r.Id=@rid AND c.IsDeleted=0";
         var r = await c.QuerySingleOrDefaultAsync<RecipientRow>(new CommandDefinition(RecipientSql, new { rid = t.RecipientId }, tx, cancellationToken: ct));
         if (r is null) { await tx.RollbackAsync(ct); return false; }
         var now = _clock.UtcNow;
+        var firstOpen = r.LeadId is not null && await c.ExecuteScalarAsync<DateTime?>(new CommandDefinition(
+            "SELECT FirstOpenedAt FROM mkt.CampaignRecipients WITH (UPDLOCK) WHERE Id=@Id", new { r.Id }, tx, cancellationToken: ct)) is null;
         await c.ExecuteAsync(new CommandDefinition(@"
 INSERT INTO mkt.CampaignEvents (CampaignId, RecipientId, EventType, IpAddress, UserAgent, OccurredAt) VALUES (@CampaignId, @Id, 'OPEN', @ip, @ua, @now);
 UPDATE mkt.CampaignRecipients SET OpenCount=OpenCount+1, FirstOpenedAt=COALESCE(FirstOpenedAt, @now) WHERE Id=@Id;",
             new { r.CampaignId, r.Id, ip = Clip(ip, 64), ua = Clip(userAgent, 500), now }, tx, cancellationToken: ct));
         await TouchPersonAsync(c, tx, r, now, ct);
+        if (firstOpen) // engagement of the lead changed: the lead engine re-scores it (crm LeadEngagementRescoreHandler)
+            await _events.PublishAsync(c, tx, new DomainEventMessage("campaign.email_opened", CampaignEventTypes.EntityType, r.CampaignId,
+                new { campaignId = r.CampaignId, campaignCode = r.CampaignCode, recipientId = r.Id, leadId = r.LeadId, channel = r.Channel }), ct);
         await tx.CommitAsync(ct);
         return true;
     }

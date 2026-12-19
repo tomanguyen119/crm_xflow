@@ -43,12 +43,13 @@ public sealed class DiscoveryRunner : IDiscoveryRunner
     private readonly ILogger<DiscoveryRunner> _log;
     private readonly ILeadScoringConfigProvider? _scoring;
     private readonly IDiscoverySourceUsage _usage;
+    private readonly DiscoveryAiResearcher? _research;
 
     public DiscoveryRunner(IDbConnectionFactory db, IDiscoverySourceService sources, IEnumerable<IDiscoveryConnector> connectors, DiscoveryImporter importer,
         ICurrentUser user, IAuditWriter audit, IClock clock, IOptions<DiscoveryOptions> opt, ILogger<DiscoveryRunner> log, IDiscoverySourceUsage usage,
-        ILeadScoringConfigProvider? scoring = null)
+        ILeadScoringConfigProvider? scoring = null, DiscoveryAiResearcher? research = null)
     {
-        _scoring = scoring; _usage = usage;
+        _scoring = scoring; _usage = usage; _research = research;
         _db = db; _sources = sources; _connectors = connectors; _importer = importer; _user = user; _audit = audit; _clock = clock; _opt = opt.Value; _log = log;
     }
 
@@ -174,7 +175,7 @@ INSERT INTO discovery.CampaignRuns (CampaignId, TriggerType, StartedBy) OUTPUT I
         try
         {
             var tools = await LoadToolsAsync(campaign.Id, runId, enrichWebsite, ct);
-            var fit = new CampaignFitContext(campaign.ProductLine, campaign.Industries, campaign.Provinces);
+            var fit = campaign.FitContext;
             var q = new DiscoverySearchQuery(fileName, null, null, campaign.ProductLine, null);
             foreach (var company in companies)
             {
@@ -234,8 +235,10 @@ UPDATE discovery.Campaigns SET LockedUntil = NULL, TotalFound = TotalFound + @fo
             searchSources.Add((connector!, settings!));
         }
 
-        // web search results are only candidate websites: they are always checked on the homepage
-        var tools = await LoadToolsAsync(c.Id, runId, c.EnrichWebsite || c.SourceCodes.Contains(DiscoverySourceCodes.SearchEngine), ct);
+        // web search results are only candidate websites: they are always checked on the homepage; target websites need the analyser too
+        var tools = await LoadToolsAsync(c.Id, runId, c.EnrichWebsite || c.SourceCodes.Contains(DiscoverySourceCodes.SearchEngine) || c.TargetWebsites.Count > 0, ct);
+        if (c.TargetWebsites.Count > 0 && tools.Enricher is null)
+            throw new SourceNotConfiguredException($"Nguồn dữ liệu '{DiscoverySourceCodes.WebsiteAnalyzer}' chưa được kích hoạt (source not configured): cần để phân tích các website mục tiêu của chiến dịch.");
 
         // ---- limits
         var tz = _opt.ResolveTimeZone();
@@ -252,7 +255,30 @@ FROM discovery.Results WHERE CampaignId = @id", new { id = c.Id, dayStartUtc }, 
         var combos = queries.SelectMany(q => searchSources.Select(s => (Query: q, Source: s))).ToList();
         var index = c.NextQueryIndex;
         var pageToken = c.NextPageToken;
-        var fit = new CampaignFitContext(c.ProductLine, c.Industries, c.Provinces);
+        var fit = c.FitContext;
+
+        // ---- target websites: each company domain listed in the campaign is analysed directly (once per campaign)
+        foreach (var domain in c.TargetWebsites)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (remainingTarget <= 0 || remainingToday <= 0) break;
+            var site = new DiscoveredCompany { ExternalId = "site:" + domain, Name = domain, Website = $"https://{domain}/", SourceUrl = $"https://{domain}/" };
+            var siteQuery = new DiscoverySearchQuery(domain, null, null, c.ProductLine, null, c.SoftwareNeeds, c.BusinessTypeCodes);
+            var outcome = await ProcessCompanyAsync(conn, c, runId, DiscoverySourceCodes.WebsiteAnalyzer, siteQuery, site, tools, fit, ct);
+            if (outcome.Kind == Outcome.Skipped) continue;
+            state.Found++; remainingToday--;
+            if (outcome.Kind == Outcome.Duplicate) state.Duplicates++;
+            else { state.New++; remainingTarget--; }
+            if (outcome.AutoImportResultId is { } sid)
+            {
+                try { await _importer.ApproveAndImportAsync(sid, null, null, automatic: true, ct); state.Imported++; }
+                catch (BusinessRuleException ex) { _log.LogWarning("Auto-import of discovery result {Id} failed: {Message}", sid, ex.Message); }
+            }
+            await conn.ExecuteAsync(new CommandDefinition(@"
+UPDATE discovery.Campaigns SET TotalFound = TotalFound + 1, TotalDuplicates = TotalDuplicates + @dup WHERE Id = @id;
+UPDATE discovery.CampaignRuns SET FoundCount = FoundCount + 1, NewCount = NewCount + @new, DuplicateCount = DuplicateCount + @dup WHERE Id = @runId;",
+                new { id = c.Id, runId, dup = outcome.Kind == Outcome.Duplicate ? 1 : 0, @new = outcome.Kind == Outcome.Duplicate ? 0 : 1 }, cancellationToken: ct));
+        }
 
         while (true)
         {
@@ -336,6 +362,13 @@ WHERE Id = @runId;", new
         if (exists > 0) return new ProcessResult(Outcome.Skipped);
         if (company.EmployeeCount is { } emp && (emp < (c.CompanySizeMin ?? 0) || emp > (c.CompanySizeMax ?? int.MaxValue)))
             return new ProcessResult(Outcome.Skipped);
+        // business type (legal form) written in the listed name outside the campaign's types: skipped before any paid lookup
+        if (c.BusinessTypeCodes.Count > 0 && BusinessTypes.Detect(company.Name) is { } listedType && !c.BusinessTypeCodes.Contains(listedType))
+            return new ProcessResult(Outcome.Skipped);
+        // region criterion: a company whose province is known to be outside the campaign's regions is skipped
+        if (c.Regions.Count > 0 && c.Provinces.Count == 0
+            && (DiscoveryRegions.RegionOf(company.Province) ?? DiscoveryRegions.RegionOfAddress(company.Address)) is { } knownRegion && !c.Regions.Contains(knownRegion))
+            return new ProcessResult(Outcome.Skipped);
 
         CompanyEnrichment? enrichment = null;
         if (tools.Enricher is { } e && WebsiteAnalyzerConnector.IsCompanyDomain(company.Website))
@@ -349,6 +382,9 @@ WHERE Id = @runId;", new
         }
         else if (tools.Enricher is not null && company.Website is not null)
             enrichment = CompanyEnrichment.NotVerified("Website là trang mạng xã hội/sàn TMĐT, không phân tích");
+        // a target website is named by its own page title (as published) instead of the bare domain
+        if (company.ExternalId.StartsWith("site:", StringComparison.Ordinal) && enrichment is { Verified: true, Title: { Length: > 0 } siteTitle })
+            company = company with { Name = Cut(siteTitle, 300)! };
 
         // contact data strictly as published: source listing first, then the company's own homepage
         var phone = ContactNormalizer.NormalizePhone(company.Phone);
@@ -359,13 +395,19 @@ WHERE Id = @runId;", new
         if (email is null && enrichment?.Emails.FirstOrDefault() is { } em) { email = em.Value; emailSourceUrl = em.SourceUrl; }
         var taxCode = ContactNormalizer.NormalizeTaxCode(company.TaxCode) ?? enrichment?.TaxCode?.Value;
         var registry = await VerifyRegistryAsync(sourceCode, company, taxCode, tools, ct);
+        var businessType = BusinessTypes.Detect(registry.Company?.Name, company.Name);
+        if (c.BusinessTypeCodes.Count > 0 && businessType is not null && !c.BusinessTypeCodes.Contains(businessType))
+            return new ProcessResult(Outcome.Skipped);
+        var matchedNeeds = enrichment is { Verified: true }
+            ? SoftwareNeedMatcher.Match(c.SoftwareNeeds, enrichment.Title, enrichment.Description, enrichment.Text)
+            : Array.Empty<string>();
         var address = company.Address ?? registry.Company?.Address;
         var domain = WebsiteAnalyzerConnector.IsCompanyDomain(company.Website) ? ContactNormalizer.ExtractDomain(company.Website) : null;
         var province = company.Province ?? q.Province;
         var normalizedName = ContactNormalizer.NormalizeCompanyName(company.Name);
 
         var eval = DiscoveryFit.Evaluate(fit, company, enrichment, phone, email, company.Website, taxCode, province,
-            _scoring is null ? null : await _scoring.GetAsync(ct));
+            _scoring is null ? null : await _scoring.GetAsync(ct), businessType, matchedNeeds);
         var dup = await DiscoveryDeduplicator.FindAsync(conn, null,
             new DedupeKeys(sourceCode, company.ExternalId, taxCode, phone, domain, normalizedName, province, DiscoveryFit.NormalizeProvince(province)), ct);
 
@@ -377,12 +419,14 @@ WHERE Id = @runId;", new
 INSERT INTO discovery.Results (CampaignId, RunId, SourceCode, ExternalId, CompanyName, NormalizedName, Address, Province, Phone, NormalizedPhone,
     Website, WebsiteDomain, Email, EmailSourceUrl, PhoneSourceUrl, TaxCode, IndustryGuess, IndustrySource, BusinessStatus, WebsiteTitle,
     WebsiteDescription, WebsiteSignalsJson, WebsiteVerified, WebsiteCheckNote, SourceUrl, Confidence, RawJson, FitScore, FitGrade, FitReasonsJson,
-    SuggestedPitch, Status, DuplicateEntityType, DuplicateEntityId, DuplicateReason, RegistryVerified, RegistryName, RegistryNote)
+    SuggestedPitch, Status, DuplicateEntityType, DuplicateEntityId, DuplicateReason, RegistryVerified, RegistryName, RegistryNote,
+    BusinessType, MatchedNeedsJson, WebsiteText)
 OUTPUT INSERTED.Id
 VALUES (@CampaignId, @RunId, @SourceCode, @ExternalId, @CompanyName, @NormalizedName, @Address, @Province, @Phone, @NormalizedPhone,
     @Website, @WebsiteDomain, @Email, @EmailSourceUrl, @PhoneSourceUrl, @TaxCode, @IndustryGuess, @IndustrySource, @BusinessStatus, @WebsiteTitle,
     @WebsiteDescription, @WebsiteSignalsJson, @WebsiteVerified, @WebsiteCheckNote, @SourceUrl, @Confidence, @RawJson, @FitScore, @FitGrade, @FitReasonsJson,
-    @SuggestedPitch, @Status, @DuplicateEntityType, @DuplicateEntityId, @DuplicateReason, @RegistryVerified, @RegistryName, @RegistryNote)", new
+    @SuggestedPitch, @Status, @DuplicateEntityType, @DuplicateEntityId, @DuplicateReason, @RegistryVerified, @RegistryName, @RegistryNote,
+    @BusinessType, @MatchedNeedsJson, @WebsiteText)", new
         {
             CampaignId = c.Id, RunId = runId, SourceCode = sourceCode, company.ExternalId, CompanyName = Cut(company.Name, 300), NormalizedName = Cut(normalizedName, 300),
             Address = Cut(address, 500), Province = Cut(province, 100), Phone = Cut(company.Phone ?? phone, 30), NormalizedPhone = phone,
@@ -393,8 +437,17 @@ VALUES (@CampaignId, @RunId, @SourceCode, @ExternalId, @CompanyName, @Normalized
             WebsiteCheckNote = Cut(enrichment?.Note, 500), SourceUrl = Cut(company.SourceUrl, 1000), eval.Confidence, company.RawJson,
             eval.FitScore, eval.FitGrade, FitReasonsJson = JsonSerializer.Serialize(eval.Reasons, JsonOpts), SuggestedPitch = Cut(eval.SuggestedPitch, 2000),
             Status = status, DuplicateEntityType = dup?.EntityType, DuplicateEntityId = dup?.EntityId, DuplicateReason = Cut(dup?.Reason, 300),
-            RegistryVerified = registry.Verified, RegistryName = Cut(registry.Company?.Name, 300), RegistryNote = Cut(registry.Note, 500)
+            RegistryVerified = registry.Verified, RegistryName = Cut(registry.Company?.Name, 300), RegistryNote = Cut(registry.Note, 500),
+            BusinessType = businessType, MatchedNeedsJson = DiscoveryJson.Serialize(matchedNeeds),
+            WebsiteText = enrichment is { Verified: true } ? Cut(enrichment.Text, WebsiteContentAnalyzer.MaxTextLength) : null
         }, cancellationToken: ct));
+
+        // optional AI web research of the analysed website (recorded on the result; without AI the rule-based output stays and says so)
+        if (c.AiResearch && enrichment is { Verified: true } && _research is not null)
+        {
+            try { await _research.ResearchAsync(id, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogWarning(ex, "AI research of discovery result {Id} failed", id); }
+        }
 
         if (dup is not null) return new ProcessResult(Outcome.Duplicate);
         var autoImport = !c.RequireReview && eval.FitScore >= c.AutoImportMinScore;
@@ -453,12 +506,19 @@ WHERE Id = @id;", new
             runId, failed ? "FAILED" : "COMPLETED", stopReason, s.Found, s.New, s.Duplicates, s.Cost);
     }
 
-    /// <summary>keyword × province text queries ("công ty xây dựng Hà Nội"); industries are used when no keywords are set.</summary>
+    /// <summary>
+    /// keyword × province text queries ("công ty xây dựng Hà Nội"); industries are used when no keywords are set; without explicit provinces the
+    /// provinces of the selected regions are used. Software needs and business types travel with each query as hints for the connectors.
+    /// </summary>
     public static IReadOnlyList<DiscoverySearchQuery> BuildQueries(CampaignRow c)
     {
         var terms = c.Keywords.Count > 0 ? c.Keywords : c.Industries;
-        var provinces = c.Provinces.Count > 0 ? c.Provinces.Cast<string?>().ToList() : new List<string?> { null };
-        return terms.SelectMany(t => provinces.Select(p => new DiscoverySearchQuery(p is null ? t : $"{t} {p}", t, p, c.ProductLine, null))).ToList();
+        var searchProvinces = c.SearchProvinces;
+        var provinces = searchProvinces.Count > 0 ? searchProvinces.Cast<string?>().ToList() : new List<string?> { null };
+        var needs = c.SoftwareNeeds;
+        var types = c.BusinessTypeCodes;
+        return terms.SelectMany(t => provinces.Select(p =>
+            new DiscoverySearchQuery(p is null ? t : $"{t} {p}", t, p, c.ProductLine, null, needs.Count > 0 ? needs : null, types.Count > 0 ? types : null))).ToList();
     }
 
     private static readonly JsonSerializerOptions JsonOpts = new(JsonSerializerDefaults.Web);
