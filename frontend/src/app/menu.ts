@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   AtSign, BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle, MessageCircle, Smartphone,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle, MessageCircle, Smartphone, Grid3x3,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { LeadNurturePerms, P } from '@/lib/permissions';
@@ -118,6 +118,7 @@ export const menu: MenuGroup[] = [
       { key: 'departments', label: 'departments', to: '/system/departments', icon: Network, perm: P.UsersView },
       { key: 'holidays', label: 'holidays', to: '/system/holidays', icon: CalendarDays, perm: P.SettingsManage },
       { key: 'workspaceSettings', label: 'workspaceSettings', to: '/system/workspace', icon: Archive, perm: P.SettingsManage },
+      { key: 'skillMatrix', label: 'skillMatrix', to: '/system/skill-matrix', icon: Grid3x3, perm: P.SkillsView },
       { key: 'skills', label: 'skills', to: '/system/skills', icon: Award, perm: P.UsersView },
       { key: 'audit', label: 'auditLogs', to: '/system/audit-logs', icon: ScrollText, perm: P.AuditView },
       { key: 'apps', label: 'integrationApps', to: '/integration/applications', icon: KeyRound, perm: P.IntegrationManage },

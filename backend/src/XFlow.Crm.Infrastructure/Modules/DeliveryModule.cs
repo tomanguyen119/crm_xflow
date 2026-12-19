@@ -42,7 +42,8 @@ public static class DeliveryModule
         // attachments: customers may upload project data and ticket evidence through the portal (virus-scanned by FileService)
         // project files follow project access (ALL scope, PM or member) – the same rule as ProjectService
         services.AddSingleton(new FileEntityDefinition("PROJECT", "prj.Projects", ProjectPermissions.View, ProjectPermissions.Manage,
-            null, "e.CustomerId", CustomerCanUpload: true, StaffAccess: u => ProjectService.StaffAccessFilter(u, "e")));
+            null, "e.CustomerId", CustomerCanUpload: true, StaffAccess: u => ProjectService.StaffAccessFilter(u, "e"),
+            FileAccess: u => ProjectDocumentService.DocumentAccessFilter(u, "f")));
         // meeting minutes follow the meeting's project access; portal users only for customer-visible meetings of their company
         services.AddSingleton(new FileEntityDefinition(ProjectMeetingService.EntityType, "prj.ProjectMeetings", ProjectPermissions.View, ProjectPermissions.Manage,
             null, "(SELECT p.CustomerId FROM prj.Projects p WHERE p.Id = e.ProjectId AND p.IsDeleted = 0 AND e.IsCustomerVisible = 1)",

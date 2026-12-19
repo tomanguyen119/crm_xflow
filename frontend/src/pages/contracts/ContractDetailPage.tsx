@@ -31,6 +31,7 @@ import { PaymentProofsPanel } from '@/components/salesDocs/PaymentProofsPanel';
 import { InstallmentEditor, installmentsValid, type Installment } from './InstallmentEditor';
 import { ContractSupportPackageCard } from '@/pages/support/sla/SupportSlaComponents';
 import { PackageLineTag } from '@/components/products/PackageLine';
+import { ContractAcceptanceCard } from '@/components/deliveryX/ContractAcceptanceCard';
 
 function SignDialog({ open, onClose, id }: { open: boolean; onClose: () => void; id: number }) {
   const { t } = useTranslation();
@@ -207,6 +208,7 @@ export default function ContractDetailPage() {
               </Card>
             </div>
             <ContractSupportPackageCard contractId={c.id} closed={s === 'CANCELLED' || s === 'LIQUIDATED'} />
+            <ContractAcceptanceCard contractId={c.id} customerId={c.customerId} />
             <Tabs active={tab} onChange={setTab} tabs={[
               { key: 'items', label: t('contracts.items'), count: c.items?.length },
               { key: 'schedule', label: t('contracts.schedule'), count: c.paymentSchedules?.length },

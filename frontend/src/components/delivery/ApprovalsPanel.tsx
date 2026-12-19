@@ -14,23 +14,25 @@ import { EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { StatusBadge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/states';
-import { uploadProjectFile } from './DataSubmissionsPanel';
+import { ApprovalDocumentPicker, ApprovalExtraActions, approvalFileLabel, uploadApprovalFile } from './ApprovalExtras';
 
 function RequestDialog({ open, onClose, projectId, tasks, invalidate }: { open: boolean; onClose: () => void; projectId: number; tasks: ProjectTask[]; invalidate: unknown[][] }) {
   const { t } = useTranslation();
   const [v, setV] = useState({ approvalType: 'ACCEPTANCE', title: '', content: '', taskId: '' });
   const [file, setFile] = useState<File | null>(null);
+  const [source, setSource] = useState<'none' | 'document' | 'upload'>('document');
+  const [docFileId, setDocFileId] = useState<number | null>(null);
   const save = useApiMutation({
     fn: async () => {
-      const fileId = file ? await uploadProjectFile(projectId, file, 'APPROVAL') : null;
+      const fileId = source === 'upload' && file ? await uploadApprovalFile(projectId, file) : source === 'document' ? docFileId : null;
       return api.post(`projects/${projectId}/approvals`, { approvalType: v.approvalType, title: v.title.trim(), content: v.content || null, taskId: v.taskId ? Number(v.taskId) : null, fileId });
     },
     invalidate,
-    onSuccess: () => { setV({ approvalType: 'ACCEPTANCE', title: '', content: '', taskId: '' }); setFile(null); onClose(); },
+    onSuccess: () => { setV({ approvalType: 'ACCEPTANCE', title: '', content: '', taskId: '' }); setFile(null); setDocFileId(null); onClose(); },
   });
   return (
     <Modal open={open} onClose={onClose} title={t('projects.requestApproval')}
-      footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!v.title.trim()} loading={save.isPending} onClick={() => save.mutate()}>{t('common.submit')}</Button></>}>
+      footer={<><Button variant="secondary" onClick={onClose}>{t('common.cancel')}</Button><Button disabled={!v.title.trim() || (source === 'document' && !docFileId) || (source === 'upload' && !file)} loading={save.isPending} onClick={() => save.mutate()}>{t('common.submit')}</Button></>}>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label={t('projects.approvalType')} required><EnumSelect group="approvalType" codes={ApprovalTypes} placeholder={false} value={v.approvalType} onChange={(e) => setV({ ...v, approvalType: e.target.value })} /></Field>
         <Field label={t('projects.relatedTask')}>
@@ -38,7 +40,15 @@ function RequestDialog({ open, onClose, projectId, tasks, invalidate }: { open: 
         </Field>
         <Field label={t('projects.approvalTitle')} required className="sm:col-span-2"><Input value={v.title} onChange={(e) => setV({ ...v, title: e.target.value })} /></Field>
         <Field label={t('projects.content')} className="sm:col-span-2"><Textarea rows={4} value={v.content} onChange={(e) => setV({ ...v, content: e.target.value })} /></Field>
-        <Field label={t('projects.file')} className="sm:col-span-2"><input type="file" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>
+        <Field label={t('deliveryX.approval.fileSource')} className="sm:col-span-2">
+          <Select value={source} onChange={(e) => setSource(e.target.value as typeof source)}>
+            <option value="document">{t('deliveryX.approval.fromDocuments')}</option>
+            <option value="upload">{t('deliveryX.approval.uploadNew')}</option>
+            <option value="none">{t('deliveryX.approval.noFile')}</option>
+          </Select>
+        </Field>
+        {source === 'document' && open && <div className="sm:col-span-2"><ApprovalDocumentPicker projectId={projectId} value={docFileId} onChange={setDocFileId} /></div>}
+        {source === 'upload' && <Field label={t('projects.file')} className="sm:col-span-2"><input type="file" className="block w-full text-sm" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></Field>}
       </div>
     </Modal>
   );
@@ -85,8 +95,10 @@ export function ApprovalsPanel({ approvals, mode, projectId, tasks = [], canMana
                 <span className="font-medium text-slate-900">{a.title}</span>
                 <span className="text-xs text-slate-500">{label('approvalType', a.approvalType)}</span>
                 <StatusBadge group="approvalStatus" code={a.status} />
-                <div className="ml-auto flex gap-1">
-                  {a.fileId && <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} onClick={() => api.download(`files/${a.fileId}/download`, `${a.title}`).catch((e) => toast.error(errorMessage(e)))}>{t('common.download')}</Button>}
+                {a.fileId && approvalFileLabel(a) && <span className="text-xs text-slate-600" data-testid="approval-file">{approvalFileLabel(a)}</span>}
+                <div className="ml-auto flex flex-wrap gap-1">
+                  {a.fileId && <Button size="sm" variant="ghost" icon={<Download className="h-4 w-4" />} onClick={() => api.download(`files/${a.fileId}/download`, a.fileName ?? `${a.title}`).catch((e) => toast.error(errorMessage(e)))}>{t('common.download')}</Button>}
+                  <ApprovalExtraActions mode={mode} projectId={projectId} approval={a} approvals={approvals} canManage={canManage} invalidate={invalidate} />
                   {a.status === 'PENDING' && mode === 'portal' && canRespond && (
                     <>
                       <Button size="sm" icon={<Check className="h-4 w-4" />} onClick={() => setResponding({ a, approve: true })}>{t('projects.approve')}</Button>

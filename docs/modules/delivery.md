@@ -157,3 +157,44 @@ Báo cáo phân tích dự án / ticket (lọc, drill-down, xuất Excel/PDF) v�
 - hiển thị knowledge base; dashboard theo phạm vi dữ liệu.
 - `Delivery/ProjectTasksTests.cs`: người phê duyệt/phối hợp/checklist (validate, thông báo, lịch sử, quyền xem lịch sử), mẫu checklist (CRUD, quyền, validate), gợi ý nhân sự theo dòng sản phẩm, nhắc `project.task_overdue` theo mốc; frontend `pages/projects/ProjectTasks.test.tsx`.
 - `DeliveryDashboardsTests`: tiến độ/mốc nghiệm thu trên cổng (cô lập khách hàng, việc ẩn không tính), KPI dashboard dự án/hỗ trợ khớp đúng danh sách drill-down, phạm vi PM/SUPPORT, quyền theo section, nhóm delivery của dashboard điều hành.
+
+## 9. Bổ sung deliveryX (migrations `1140`–`1144`)
+
+### 9.1 Dữ liệu cổng khách hàng
+- `GET /api/v1/projects/{id}` gọi từ tài khoản khách (`portal/projects/{id}` dùng chung) **không trả** `email` và `allocationPercent` của thành viên đội dự án (chỉ họ tên, chức danh, vai trò). Nhân viên vẫn nhận đủ.
+
+### 9.2 Thư mục tài liệu & quyền xem từng tài liệu (`1141_Project_Document_Folders_Access.sql`)
+- `prj.ProjectDocumentFolders` (cây thư mục **tối đa 3 cấp**, `Depth` 1..3, tên duy nhất trong cùng thư mục cha), `prj.ProjectDocuments.FolderId`.
+- API (`projects.view` + quyền truy cập dự án; tạo/sửa/xoá: `projects.manage` hoặc PM của dự án):
+  - `GET|POST /api/v1/projects/{id}/document-folders`, `PUT|DELETE /api/v1/projects/{id}/document-folders/{folderId}` `{ name, parentId?, sortOrder? }`.
+    Lỗi: 422 `folder_too_deep`, `folder_name_taken`, `folder_not_empty` (còn tài liệu hoặc thư mục con); không chuyển thư mục vào chính nó/con của nó.
+  - Tải lên / phân loại nhận thêm `folderId` (multipart / `PUT documents/{fileId}`); phiên bản mới kế thừa thư mục; `GET documents?folderId=` lọc theo thư mục.
+- Quyền xem từng tài liệu: `prj.ProjectDocumentAccess` (theo `RootFileId`, mỗi dòng là một **vai trò dự án** hoặc một **thành viên**).
+  - `PUT /api/v1/projects/{id}/documents/{fileId}/access` `{ roles: [], userIds: [] }` — rỗng = mọi thành viên xem được (mặc định). Vai trò hợp lệ là vai trò dự án trừ `CUSTOMER`; người dùng phải là nhân viên thuộc dự án hoặc PM. Tài liệu phải được phân loại (422 `document_unclassified`). Audit `DOCUMENT_ACCESS_CHANGED`.
+  - Thực thi tại `ProjectDocumentService.DocumentAccessFilter` cho danh sách, lịch sử phiên bản (404 khi không được xem) **và** tải tệp `/api/v1/files/{id}` + `/download` (`FileEntityDefinition.FileAccess` của PROJECT). Luôn xem được: `projects.manage`, PM, người được liệt kê, thành viên có vai trò được liệt kê. Khách hàng vẫn theo cờ chia sẻ `CUSTOMER` (không bị ảnh hưởng bởi danh sách này).
+- UI: `components/delivery/ProjectDocumentFolders.tsx` (cây thư mục bên trái tab "Tài liệu", chọn thư mục để lọc cả thư mục con, tạo/sửa/xoá; hộp thoại "Phân quyền xem" với vai trò + thành viên; nhãn "Giới hạn").
+
+### 9.3 Xác nhận của khách: chọn tài liệu + phiên bản, lịch sử, nhắc, gửi lại (`1142_Project_Approval_History.sql`)
+- Khi tạo yêu cầu xác nhận, nhân viên chọn **tài liệu dự án có sẵn và đúng phiên bản** (chỉ phiên bản đã chia sẻ cho khách) hoặc tải tệp mới (tệp mới được chia sẻ cho khách ngay). Yêu cầu lưu `FileId` + `FileVersionNo`; danh sách phê duyệt (nhân viên và cổng) hiển thị `tên tệp · vN` (`fileName`, `fileVersionNo`).
+- `prj.ProjectApprovalEvents`: `REQUESTED`, `REMINDED`, `APPROVED`, `REJECTED`, `CANCELLED`, `RE_REQUESTED` (người thực hiện, ghi chú, tệp + phiên bản, yêu cầu liên quan). `ProjectApprovals` thêm `PreviousApprovalId`, `ReminderCount`, `LastRemindedAt`.
+- API:
+  - `GET /api/v1/projects/{id}/approvals/{approvalId}/history` (`projects.view`) và `GET /api/v1/portal/projects/{id}/approvals/{approvalId}/history` (`portal.access`, chỉ dự án của công ty mình) — lịch sử của cả chuỗi gửi lại.
+  - `POST .../approvals/{approvalId}/remind` `{ note? }` (`projects.manage`): chỉ yêu cầu đang PENDING, cách lần nhắc trước ≥ 1 giờ (422 `approval_reminded_recently`); thông báo `PORTAL_APPROVAL_REMINDER` cho người dùng `CUSTOMER_ADMIN` của khách; audit `REMIND_APPROVAL`.
+  - `POST .../approvals/{approvalId}/re-request` `{ title?, content?, fileId? }` (`projects.manage`): chỉ yêu cầu REJECTED/CANCELLED (422 `approval_not_rerequestable`), mỗi yêu cầu gửi lại một lần (422 `approval_already_rerequested`); tạo yêu cầu mới liên kết `PreviousApprovalId`, trường bỏ trống lấy từ yêu cầu cũ.
+  - Huỷ yêu cầu nay chạy trong transaction kèm sự kiện `CANCELLED` + audit `CANCEL_APPROVAL`.
+- UI: `components/delivery/ApprovalExtras.tsx` (chọn tài liệu/phiên bản, lịch sử, nhắc, gửi lại), chèn vào `ApprovalsPanel`.
+
+### 9.4 Nghiệm thu hợp đồng từ cổng khách
+- Khi khách **duyệt** yêu cầu `ACCEPTANCE` của dự án gắn hợp đồng, `ContractAcceptance.RecordFromApprovalAsync` ghi biên bản nghiệm thu lên hợp đồng (cùng transaction): `AcceptedAt`, ngày nghiệm thu (giờ Việt Nam), người duyệt, người liên hệ khớp email, `AcceptanceApprovalId`, tệp + phiên bản; phát `contract.accepted`, audit `CONTRACT_ACCEPTED`, thông báo `CONTRACT_ACCEPTED` cho người phụ trách hợp đồng. Hợp đồng đã nghiệm thu thì không ghi lại. Chi tiết và ghi nhận thủ công: `docs/modules/sales.md` (Contract acceptance).
+
+### 9.5 Ma trận kỹ năng (`1140_Skill_Catalog.sql`)
+- `sec.SkillCatalog` (Code, Name, SkillGroup `BUSINESS|PRODUCT|TECHNICAL|SERVICE|MANAGEMENT|SALES|SUPPORT|OTHER`, ProductLine, IsActive, SortOrder) với 13 kỹ năng của đặc tả (HRM, TIMEKEEPING, PAYROLL, SOCIAL_INSURANCE, CONBASE, ESTIMATION, CONSTRUCTION, LANDCORE, CRM, DATABASE, API_INTEGRATION, INFRASTRUCTURE, TRAINING) và các mã hệ thống đang dùng (HRONLINE, XFLOW, PM, UAT, SALES_*, SUPPORT_*). Mã tự do cũ trong `EmployeeSkills` / checklist / công việc được đưa vào danh mục (nhóm OTHER) rồi thêm `FK_EmployeeSkills_Skill`.
+- Quyền mới `skills.view` (EXECUTIVE, SALES_MANAGER, PRESALES, SUPPORT, MARKETING_MANAGER, PROJECT_MANAGER, ADMIN) và `skills.manage` (ADMIN, PROJECT_MANAGER).
+- API: `GET /api/v1/skills/catalog?includeInactive=` (nhân viên có `skills.view`/`users.view`/`projects.view`/`projects.templates.manage`), `POST /api/v1/skills/catalog`, `PUT /api/v1/skills/catalog/{code}` (`skills.manage`; mã không đổi, ngừng dùng thay vì xoá), `GET /api/v1/skills/matrix?departmentId=&productLine=&skillCode=&skillGroup=&search=` (`skills.view`), `PUT /api/v1/skills/matrix/{userId}/{skillCode}` `{ level, yearsOfExperience?, note? }` (`skills.manage`; level 0 = bỏ kỹ năng; 422 `skill_inactive`, `not_staff`). `PUT /users/{id}/skills` từ chối mã không có trong danh mục (400).
+- UI: `/system/skill-matrix` (`pages/system/SkillMatrixPage.tsx`): lưới người × kỹ năng, lọc phòng ban / dòng sản phẩm / nhóm / kỹ năng / tên, sửa cấp độ ngay trên ô; tab danh mục kỹ năng. Trang kỹ năng từng nhân viên chọn mã từ danh mục.
+
+### 9.6 Tạo dự án từ Automation
+Node `create_project` (xem `docs/AUTOMATION_GUIDE.md` §12) gọi cùng `ProjectService.CreateFromContractAsync` như `DeploymentReadyHandler` (vẫn là cơ chế mặc định).
+
+### 9.7 Kiểm thử
+`tests/XFlow.Crm.Tests/Delivery/DeliveryGapsTests.cs`, `tests/XFlow.Crm.Tests/Automation/CreateProjectActionTests.cs`; frontend `components/deliveryX/DeliveryX.test.tsx`, `lib/deliveryX.test.ts`.

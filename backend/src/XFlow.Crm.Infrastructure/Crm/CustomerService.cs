@@ -202,6 +202,7 @@ VALUES (@Name, @NormalizedName, @TaxCode, @Industry, @CompanySize, @EmployeeCoun
                 v.Name, v.NormalizedName, v.TaxCode, v.Industry, v.CompanySize, v.EmployeeCount, v.Website, v.WebsiteDomain, v.Phone, v.NormalizedPhone, v.Email,
                 v.Address, v.Province, v.Country, v.LegalRepresentative, v.Status, v.OwnerUserId, v.Notes, now = _clock.UtcNow, me = _user.UserId
             }, tx, cancellationToken: ct));
+        await CustomerAddressService.InsertHeadquartersAsync(conn, tx, id, v.Address, v.Province, v.Country, _clock.UtcNow, _user.UserId, ct);
         await _audit.WriteAsync(conn, tx, "customer.created", "CUSTOMER", id, null, v, ct);
         await _events.PublishAsync(conn, tx, new DomainEventMessage(EventTypes.CustomerCreated, "CUSTOMER", id, new
         {

@@ -64,6 +64,7 @@ internal sealed class WorkflowActionRunner
                 ExtNodeTypes.CreateQuotation => await QuotationAsync(n, exec, state, ctx, ct),
                 ExtNodeTypes.CreateContract => await ContractAsync(n, exec, state, ctx, ct),
                 ExtNodeTypes.CreateProjectTask => await ProjectTaskAsync(n, exec, state, ctx, ct),
+                ExtNodeTypes.CreateProject => await ProjectAsync(n, exec, state, ctx, ct),
                 ExtNodeTypes.CreateTicket => await TicketAsync(n, exec, state, ctx, ct),
                 ExtNodeTypes.CreateReminder => await ReminderAsync(n, exec, state, ctx, ct),
                 ExtNodeTypes.RunAiAgent => await AiAgentAsync(n, exec, state, ctx, ct),
@@ -210,6 +211,35 @@ FROM crm.Opportunities WHERE Id=@oppId AND IsDeleted=0", new { oppId }, cancella
         var contract = await scope.ServiceProvider.GetRequiredService<IContractService>().CreateFromQuotationAsync(request, ct);
         return Recorded(n, exec, state, "CONTRACT", contract.Id,
             $"Draft contract {contract.Code} ({contract.TotalAmount:N0} {contract.Currency}) created from quotation {qid} as user {approver.UserId}");
+    }
+
+    // ------------------------------------------------------------------ create_project (deployment project of a ready contract)
+    /// <summary>
+    /// Creates the deployment project of the contract in context through <see cref="ProjectService.CreateFromContractAsync"/> - the same path as
+    /// the default contract.deployment_ready handler: the contract must be deployment-ready (signed + deployment installment paid) and a
+    /// contract has at most one project (an existing one is reported, not duplicated). Runs as the workflow's approver (projects.manage).
+    /// </summary>
+    private async Task<NodeOutcome> ProjectAsync(WorkflowNode n, ExecRow exec, ExecutionState state, Dictionary<string, object?> ctx, CancellationToken ct)
+    {
+        var contractId = Id(ctx, n.Str("contract") ?? "contract.id") ?? throw new ActionFailed("no contract in the execution context");
+        await using (var c = await _db.OpenAsync(ct))
+        {
+            var code = await c.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT Code FROM sales.Contracts WHERE Id=@contractId AND IsDeleted=0",
+                new { contractId }, cancellationToken: ct)) ?? throw new ActionFailed($"contract {contractId} not found");
+            if (await c.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT TOP 1 Code FROM prj.Projects WHERE ContractId=@contractId AND IsDeleted=0",
+                    new { contractId }, cancellationToken: ct)) is { } existing)
+                return new NodeOutcome("SKIPPED", $"Contract {code} already has deployment project {existing}", n.Next);
+            await using var tx = await c.BeginTransactionAsync(ct);
+            var (ready, reason) = await ContractDeployment.CheckReadinessAsync(c, tx, contractId, ct);
+            await tx.RollbackAsync(ct);
+            if (!ready) return new NodeOutcome("SKIPPED", $"No project created: {reason}", n.Next);
+            if (exec.IsTestRun) return new NodeOutcome("SKIPPED", $"Test run: would create the deployment project of contract {code}", n.Next);
+        }
+        var approver = await ApproverAsync(exec.WorkflowId, ProjectPermissions.Manage, ct);
+        await using var scope = ActionScope(approver, state, exec);
+        var projectId = await scope.ServiceProvider.GetRequiredService<ProjectService>().CreateFromContractAsync(contractId, ct, throwWhenNotReady: true)
+                        ?? throw new ActionFailed($"contract {contractId}: project not created");
+        return Recorded(n, exec, state, "PROJECT", projectId, $"Deployment project #{projectId} created for contract {contractId} as user {approver.UserId}");
     }
 
     // ------------------------------------------------------------------ create_project_task

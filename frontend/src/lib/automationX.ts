@@ -4,7 +4,7 @@ import type { ConfigField, ValidationIssue, WfNode } from './workflow';
  * Automation engine extensions (backend XFlow.Crm.Core.Automation.AutomationExtensions): record-creating / AI actions,
  * scheduled triggers, re-runs and immutable workflow versions.
  */
-export const EXT_NODE_TYPES = ['create_quotation', 'create_contract', 'create_project_task', 'create_ticket', 'create_reminder', 'run_ai_agent'];
+export const EXT_NODE_TYPES = ['create_quotation', 'create_contract', 'create_project', 'create_project_task', 'create_ticket', 'create_reminder', 'run_ai_agent'];
 
 export const TRIGGER_INACTIVE = 'customer.inactive';
 export const TRIGGER_SCHEDULE = 'schedule.fired';
@@ -87,6 +87,7 @@ export const EXT_FALLBACK_SCHEMAS: Record<string, ConfigField[]> = {
     { key: 'unit', type: 'string' }, { key: 'notes', type: 'text' }, { key: 'skipIfOpenQuotation', type: 'boolean' }],
   create_contract: [{ key: 'quotation', type: 'string' }, { key: 'title', type: 'text' }, { key: 'startInDays', type: 'number' }, { key: 'warrantyMonths', type: 'number' },
     { key: 'maintenanceMonths', type: 'number' }, { key: 'installments', type: 'string' }],
+  create_project: [{ key: 'contract', type: 'string' }],
   create_project_task: [{ key: 'title', type: 'text', required: true }, { key: 'description', type: 'text' }, { key: 'project', type: 'string' }, { key: 'assignee', type: 'string' },
     { key: 'assigneeUserId', type: 'number' }, { key: 'dueInDays', type: 'number' }, { key: 'priority', type: 'string', options: ['HIGH', 'MEDIUM', 'LOW'] }, { key: 'isCustomerVisible', type: 'boolean' }],
   create_ticket: [{ key: 'title', type: 'text', required: true }, { key: 'description', type: 'text', required: true }, { key: 'ticketType', type: 'string', options: TICKET_TYPES },
@@ -130,6 +131,10 @@ export function validateExtNode(n: WfNode, triggerEvent?: string | null): Valida
       range('startInDays', 0, 365); range('warrantyMonths', 0, 120); range('maintenanceMonths', 0, 120);
       if (parseInstallments(cfg(n, 'installments')) === null) out.push({ key: 'automationX.node.installments', params: { id, max: MAX_INSTALLMENTS } });
       if (!cfg(n, 'quotation') && triggerEvent && root !== 'quotation') out.push({ key: 'automationX.node.needsQuotation', params: { id } });
+      break;
+    case 'create_project':
+      // same rules as the deployment-ready handler: the contract comes from a contract / payment trigger or the 'contract' path
+      if (!cfg(n, 'contract') && triggerEvent && !['contract', 'payment', 'renewal'].includes(root)) out.push({ key: 'deliveryX.automation.needsContract', params: { id } });
       break;
     case 'create_project_task':
       need('title'); range('dueInDays', 0, 365);

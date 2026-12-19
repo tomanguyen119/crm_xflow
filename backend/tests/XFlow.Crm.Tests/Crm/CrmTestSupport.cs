@@ -48,6 +48,8 @@ VALUES (@userId, @type, @title, @body, @link, @entityType, @entityId)", new { us
     public async Task AddSkillAsync(long userId, string skill)
     {
         await using var c = await OpenAsync();
+        // skills reference the skill catalog (sec.SkillCatalog)
+        await c.ExecuteAsync("IF NOT EXISTS (SELECT 1 FROM sec.SkillCatalog WHERE Code=@skill) INSERT INTO sec.SkillCatalog (Code, Name, SkillGroup) VALUES (@skill, @skill, 'OTHER')", new { skill });
         await c.ExecuteAsync("INSERT INTO sec.EmployeeSkills (UserId, SkillCode) VALUES (@userId, @skill)", new { userId, skill });
     }
 
