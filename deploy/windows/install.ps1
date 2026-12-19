@@ -290,7 +290,13 @@ Write-Ok 'API and web files copied'
 
 # ---- 3. database -----------------------------------------------------------------------------------------------------
 $poolIdentity = "IIS APPPOOL\$ApiPool"
-if ($UseLocalSql) {
+# an upgrade keeps the database settings unless SQL parameters are passed again
+$sqlParamsGiven = $PSBoundParameters.ContainsKey('SqlConnectionString') -or $PSBoundParameters.ContainsKey('SqlInstance') -or $PSBoundParameters.ContainsKey('DatabaseName')
+$configureSql = $firstInstall -or $sqlParamsGiven
+$connectionString = ''
+if (-not $configureSql) {
+    Write-Step 'Database: keeping the existing connection settings (pass -SqlInstance / -SqlConnectionString to change them)'
+} elseif ($UseLocalSql) {
     Write-Step "Preparing SQL Server database $DatabaseName on $SqlInstance (Windows authentication)"
     $master = "Server=$SqlInstance;Database=master;Integrated Security=SSPI;Connect Timeout=30"
     try { $ver = Invoke-Sql $master 'SELECT CAST(SERVERPROPERTY(''ProductVersion'') AS NVARCHAR(50)) + N'' '' + CAST(SERVERPROPERTY(''Edition'') AS NVARCHAR(100))' -Scalar }
@@ -339,9 +345,7 @@ if ($firstInstall) {
 } else {
     $cfg = Get-Content $AppSettingsPath -Raw | ConvertFrom-Json
     Write-Ok 'existing appsettings.Production.json kept (secrets unchanged)'
-    if ($PSBoundParameters.ContainsKey('SqlConnectionString') -or $PSBoundParameters.ContainsKey('SqlInstance') -or $PSBoundParameters.ContainsKey('DatabaseName')) {
-        Set-JsonValue $cfg @('ConnectionStrings', 'Crm') $connectionString
-    }
+    if ($sqlParamsGiven) { Set-JsonValue $cfg @('ConnectionStrings', 'Crm') $connectionString }
 }
 Set-JsonValue $cfg @('Cors', 'Origins') @("${scheme}://$Domain")
 Set-JsonValue $cfg @('Auth', 'RefreshCookie', 'Secure') ($scheme -eq 'https')
@@ -591,7 +595,10 @@ if ($probeScheme -eq 'http') {
 }
 
 # ---- 8. backups ------------------------------------------------------------------------------------------------------
-if (-not $SkipBackupTasks -and $UseLocalSql) {
+$backupCfgExists = Test-Path (Join-Path $ConfigDir 'backup.json')
+if (-not $configureSql -and $backupCfgExists) {
+    Write-Step 'Backups: existing schedule and settings kept (scripts updated)'
+} elseif (-not $SkipBackupTasks -and $UseLocalSql) {
     Write-Step "Scheduling backups to $BackupDirectory"
     foreach ($sub in @('', 'db', 'storage')) { New-Item -ItemType Directory -Force -Path (Join-Path $BackupDirectory $sub) | Out-Null }
     $master = "Server=$SqlInstance;Database=master;Integrated Security=SSPI;Connect Timeout=30"
