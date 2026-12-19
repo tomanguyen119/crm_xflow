@@ -6,9 +6,9 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **914 / 914 pass**, 0 skip, ~3.5 phút trên máy dùng chung (19/12/2026) |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **1005 / 1005 pass**, 0 skip, ~3.5 phút trên máy dùng chung (19/12/2026). HttpClient của test chờ tối đa 5 phút vì request đầu của mỗi lớp test phải chạy toàn bộ migration trên database mới |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **408 / 408 pass** (61 file) |
+| Frontend unit | Vitest | **491 / 491 pass** (71 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **6 / 6 pass** (dữ liệu tự tạo qua API trong `global-setup`, chạy cả trong CI — mục 6) — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
@@ -97,6 +97,13 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | Chia đợt thanh toán theo % có thể sinh đợt 0 đ (tổng nhỏ) → đợt điều kiện triển khai không bao giờ thanh toán được (P7) | Truy vết luồng nghiệp vụ | 422 `installment_amount_not_positive` khi có đợt ≤ 0 |
 
 ## 4. Kiểm tra trên hệ thống chạy thật (API + SQL Server + giao diện)
+
+- **Đợt rà soát lại (19/12/2026):**
+  - Các migration 1110–1170 chạy trên database đã có dữ liệu mà không lỗi; kết quả là 157 bảng và 625 endpoint.
+  - E2E đạt 6/6.
+  - Duyệt 24 màn hình nhân viên mới hoặc đã sửa và 3 màn hình cổng khách hàng: không có lỗi console, không có API lỗi.
+  - Các màn hình đã duyệt gồm dashboard có bộ lọc/xuất file, bug, ma trận kỹ năng, phụ lục, webhook, cấu hình thanh toán/automation, menu deep-link, Zalo thông báo tự động, nhà cung cấp SMS, nguồn tri thức AI, tài liệu dự án và địa chỉ khách hàng.
+  - Đăng nhập bằng refresh-token cookie hoạt động.
 
 - **Nâng cấp database:** migration chạy trên database đã có dữ liệu. Các migration 0600 và 0900 được thêm sau vẫn áp dụng đúng; kết quả là 77 bảng.
 - **Website gửi lead có chữ ký HMAC** (`/api/integration/v1/demo-requests`):

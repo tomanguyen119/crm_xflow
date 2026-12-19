@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **576 endpoint** trong 98 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **625 endpoint** trong 113 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -62,10 +62,10 @@
 |---|---|---|
 | GET | `/api/v1/ai/knowledge-sources` |  |
 | POST | `/api/v1/ai/knowledge-sources` |  |
-| GET | `/api/v1/ai/knowledge-sources/search` |  |
 | GET | `/api/v1/ai/knowledge-sources/{id}` |  |
 | PUT | `/api/v1/ai/knowledge-sources/{id}` |  |
 | DELETE | `/api/v1/ai/knowledge-sources/{id}` |  |
+| GET | `/api/v1/ai/knowledge-sources/search` |  |
 
 ## AnalyticsReports
 
@@ -79,6 +79,12 @@
 | GET | `/api/v1/reports/analytics/projects/drill` |  |
 | GET | `/api/v1/reports/analytics/tickets/drill` |  |
 | GET | `/api/v1/reports/analytics/renewals/drill` |  |
+
+## AppendixList
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contract-appendices` |  |
 
 ## AuditLogs
 
@@ -120,6 +126,21 @@
 | Method | Path | Mô tả |
 |---|---|---|
 | POST | `/api/integration/v1/payments/bank-webhook` |  |
+
+## Bugs
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/bugs` |  |
+| POST | `/api/v1/bugs` |  |
+| GET | `/api/v1/bugs/{id}` |  |
+| PUT | `/api/v1/bugs/{id}` |  |
+| POST | `/api/v1/bugs/{id}/status` |  |
+| POST | `/api/v1/bugs/{id}/assign` |  |
+| POST | `/api/v1/bugs/{id}/tickets` |  |
+| DELETE | `/api/v1/bugs/{id}/tickets/{ticketId}` |  |
+| GET | `/api/v1/tickets/{id}/bugs` |  |
+| POST | `/api/v1/tickets/{id}/bug` |  |
 
 ## CampaignNodes
 
@@ -181,6 +202,13 @@
 | PUT | `/api/v1/contacts/{id}` |  |
 | DELETE | `/api/v1/contacts/{id}` |  |
 
+## ContractAcceptance
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/contracts/{id}/acceptance` |  |
+| POST | `/api/v1/contracts/{id}/acceptance` |  |
+
 ## ContractDocuments
 
 | Method | Path | Mô tả |
@@ -212,6 +240,15 @@
 | POST | `/api/v1/contracts/{id}/sign` |  |
 | POST | `/api/v1/contracts/{id}/status` |  |
 | POST | `/api/v1/contracts/{id}/renewal-quotation` |  |
+
+## CustomerAddresses
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/customers/{customerId}/addresses` |  |
+| POST | `/api/v1/customers/{customerId}/addresses` |  |
+| PUT | `/api/v1/customers/{customerId}/addresses/{id}` |  |
+| DELETE | `/api/v1/customers/{customerId}/addresses/{id}` |  |
 
 ## Customers
 
@@ -254,6 +291,13 @@
 | GET | `/api/v1/dashboard/sales` |  |
 | GET | `/api/v1/dashboard/marketing` |  |
 
+## DashboardExport
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/dashboard/drill` |  |
+| GET | `/api/v1/dashboard/{name}/export` |  |
+
 ## DeliveryDashboard
 
 | Method | Path | Mô tả |
@@ -288,6 +332,12 @@
 | POST | `/api/v1/discovery/imports/preview` |  |
 | POST | `/api/v1/discovery/imports` |  |
 | GET | `/api/v1/discovery/imports` |  |
+
+## DiscoveryResearch
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/discovery/results/{id}/research` |  |
 
 ## DiscoveryResults
 
@@ -404,6 +454,8 @@
 | GET | `/api/v1/integration/sync-logs` |  |
 | POST | `/api/v1/integration/sync-logs/{id}/retry` |  |
 | GET | `/api/v1/integration/webhook-events` |  |
+| GET | `/api/v1/integration/applications/{id}/oauth` |  |
+| POST | `/api/v1/integration/applications/{id}/oauth/revoke-tokens` |  |
 
 ## Integration · Licence activations
 
@@ -422,12 +474,14 @@
 
 | Method | Path | Mô tả |
 |---|---|---|
+| POST | `/api/integration/v1/oauth/token` |  |
 | GET | `/api/integration/v1/ping` |  |
 | POST | `/api/integration/v1/{kind}` |  |
 | POST | `/api/integration/v1/webhook/events` |  |
 | GET | `/api/integration/v1/customers/status` |  |
 | POST | `/api/integration/v1/licenses/activate` |  |
 | POST | `/api/integration/v1/licenses/verify` |  |
+| POST | `/api/integration/v1/usage` |  |
 
 ## Integration · Trials
 
@@ -461,6 +515,12 @@
 | PUT | `/api/v1/lead-assignment-rules/{id}` |  |
 | DELETE | `/api/v1/lead-assignment-rules/{id}` |  |
 | POST | `/api/v1/lead-assignment-rules/test` |  |
+
+## LeadCompanyCheck
+
+| Method | Path | Mô tả |
+|---|---|---|
+| POST | `/api/v1/leads/{id}/company-check` |  |
 
 ## LeadEnrichment
 
@@ -525,11 +585,20 @@
 | DELETE | `/api/v1/message-templates/{id}` |  |
 | POST | `/api/v1/message-templates/{id}/preview` |  |
 
+## MessagingAutomation
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/messaging/sms/providers` |  |
+| PUT | `/api/v1/messaging/sms/providers/active` |  |
+| GET | `/api/v1/messaging/zalo/notice-workflows` |  |
+
 ## MessagingCallbacks
 
 | Method | Path | Mô tả |
 |---|---|---|
 | POST | `/api/public/messaging/zalo/webhook` |  |
+| POST | `/api/public/messaging/speedsms/callback` |  |
 | GET | `/api/public/messaging/esms/callback` |  |
 | POST | `/api/public/messaging/esms/callback` |  |
 
@@ -540,6 +609,12 @@
 | GET | `/api/v1/messaging/providers` |  |
 | PUT | `/api/v1/messaging/providers/{channel}` |  |
 | POST | `/api/v1/messaging/providers/{channel}/test` |  |
+
+## ModuleCatalog
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/product-modules` |  |
 
 ## MySessions
 
@@ -666,6 +741,12 @@
 | GET | `/api/v1/portal/kb` |  |
 | GET | `/api/v1/portal/kb/{id}` |  |
 
+## PortalApprovalHistory
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/portal/projects/{projectId}/approvals/{approvalId}/history` |  |
+
 ## PortalMeetings
 
 | Method | Path | Mô tả |
@@ -742,6 +823,14 @@
 | DELETE | `/api/v1/products/{id}` |  |
 | POST | `/api/v1/products/{id}/modules` |  |
 
+## ProjectApprovalHistory
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{projectId}/approvals/{approvalId}/history` |  |
+| POST | `/api/v1/projects/{projectId}/approvals/{approvalId}/remind` |  |
+| POST | `/api/v1/projects/{projectId}/approvals/{approvalId}/re-request` |  |
+
 ## ProjectCosts
 
 | Method | Path | Mô tả |
@@ -750,6 +839,15 @@
 | POST | `/api/v1/projects/{projectId}/costs` |  |
 | PUT | `/api/v1/projects/{projectId}/costs/{costId}` |  |
 | DELETE | `/api/v1/projects/{projectId}/costs/{costId}` |  |
+
+## ProjectDocumentFolders
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/projects/{projectId}/document-folders` |  |
+| POST | `/api/v1/projects/{projectId}/document-folders` |  |
+| PUT | `/api/v1/projects/{projectId}/document-folders/{folderId}` |  |
+| DELETE | `/api/v1/projects/{projectId}/document-folders/{folderId}` |  |
 
 ## ProjectDocuments
 
@@ -760,6 +858,7 @@
 | PUT | `/api/v1/projects/{projectId}/documents/{fileId}` |  |
 | POST | `/api/v1/projects/{projectId}/documents/{fileId}/share` |  |
 | GET | `/api/v1/projects/{projectId}/documents/{fileId}/versions` |  |
+| PUT | `/api/v1/projects/{projectId}/documents/{fileId}/access` |  |
 
 ## ProjectMeetings
 
@@ -875,6 +974,8 @@
 | POST | `/api/v1/renewals/{id}/quotation` |  |
 | GET | `/api/v1/renewals/settings` |  |
 | PUT | `/api/v1/renewals/settings` |  |
+| GET | `/api/v1/renewals/settings/extension` |  |
+| PUT | `/api/v1/renewals/settings/extension` |  |
 
 ## Reports
 
@@ -919,6 +1020,16 @@
 | POST | `/api/v1/service-terms/{id}/cancel` |  |
 | POST | `/api/v1/service-terms/{id}/renewal-case` |  |
 
+## SkillMatrix
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/skills/catalog` |  |
+| POST | `/api/v1/skills/catalog` |  |
+| PUT | `/api/v1/skills/catalog/{code}` |  |
+| GET | `/api/v1/skills/matrix` |  |
+| PUT | `/api/v1/skills/matrix/{userId}/{skillCode}` |  |
+
 ## SlaPolicies
 
 | Method | Path | Mô tả |
@@ -954,6 +1065,13 @@
 | POST | `/api/v1/tickets/{id}/opportunity` |  |
 | GET | `/api/v1/tickets/{id}/conversions` |  |
 | GET | `/api/v1/opportunities/{id}/source-tickets` |  |
+
+## SystemSettingsOverview
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/settings/payments` |  |
+| GET | `/api/v1/automation/settings` |  |
 
 ## Tasks
 
@@ -1015,6 +1133,12 @@
 | GET | `/api/v1/users/{userId}/sessions` |  |
 | DELETE | `/api/v1/users/{userId}/sessions/{sessionId}` |  |
 | POST | `/api/v1/users/{userId}/sessions/revoke-all` |  |
+
+## WebhookManagement
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/integration/webhook-subscriptions` |  |
 
 ## WorkflowExecutions
 

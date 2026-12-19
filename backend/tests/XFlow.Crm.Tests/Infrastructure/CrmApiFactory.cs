@@ -28,6 +28,14 @@ public class CrmApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>Extra configuration a derived fixture can add (e.g. provider settings).</summary>
     protected virtual IDictionary<string, string?> ExtraSettings => new Dictionary<string, string?>();
 
+    // The first request of a test class boots the host and runs every migration on a fresh database.
+    // Under a loaded CI runner that can exceed HttpClient's default 100 s timeout, so allow longer.
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.Timeout = TimeSpan.FromMinutes(5);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
