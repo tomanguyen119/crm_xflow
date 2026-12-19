@@ -158,6 +158,16 @@ Rollback: re-deploy the previous image tag (`TAG=...`) – migrations are forwar
 
 ## 3. IIS deployment (Windows Server)
 
+**Automated (recommended): `deploy/windows/`.** `tools/build-windows-package.sh` (or the GitHub workflow *Windows Server package*,
+artifact `xflow-crm-windows`) builds a zip with the API, the web app and `install.ps1` / `backup.ps1` / `restore.ps1`.
+`install.ps1` (Windows PowerShell 5.1, Windows Server 2016+) installs IIS + Hosting Bundle + URL Rewrite + ARR (`-InstallPrerequisites`),
+creates the database and Windows logins, writes `appsettings.Production.json` with generated secrets, sets up the two IIS sites
+(API on `127.0.0.1:5080`, web site with the ARR proxy and the nginx security headers), HTTPS (Let's Encrypt via win-acme, an existing
+certificate or self-signed for tests) and the backup schedule in Task Scheduler (full daily, differential 6 h, log 15 min, storage zip,
+cleanup). Re-running it with a newer package upgrades in place. Every package is installed on a fresh Windows Server by the workflow
+(HTTPS checks, Playwright E2E through IIS, backups as SYSTEM, restore test, upgrade). Step-by-step guide (Vietnamese):
+`deploy/windows/README.md`. The manual steps below describe the same setup.
+
 1. Install **IIS** (Web Server role, incl. *WebSocket Protocol*), the **ASP.NET Core 8 Hosting Bundle** (then `iisreset`) and, for the SPA, the **URL Rewrite** and **Application Request Routing (ARR)** modules.
 2. Publish the API: `dotnet publish backend/src/XFlow.Crm.Api -c Release -o C:\publish\crm-api` and copy it to e.g. `D:\sites\crm-api`.
 3. Application pool `xflow-crm-api`: *No Managed Code*, *Integrated*, Start Mode *AlwaysRunning*, Idle Time-out `0`, identity `ApplicationPoolIdentity`. Turn off overlapping recycle **only** if the pool runs workers (avoids two worker instances during recycle) – or better, keep workers on a separate pool/instance.

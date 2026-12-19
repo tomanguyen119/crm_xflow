@@ -1,0 +1,157 @@
+name: Windows Server package
+
+# Builds the IIS release package (artifact "xflow-crm-windows") and proves it on a real Windows Server:
+# install with install.ps1 (IIS + Hosting Bundle + URL Rewrite + ARR + SQL Server Express), HTTPS, login,
+# Playwright E2E through IIS, scheduled backups as SYSTEM, a restore test and an in-place upgrade.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  package:
+    name: Build package
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build
+        id: build
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          tools/build-windows-package.sh "$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xflow-crm-windows
+          path: dist/xflow-crm-windows-*.zip
+          retention-days: 30
+
+  install-test:
+    name: Install on Windows Server (IIS + SQL Express)
+    runs-on: windows-2022
+    needs: package
+    timeout-minutes: 60
+    env:
+      DOMAIN: crm.xflow.test
+      ADMIN_EMAIL: admin@xflow.test
+      # throwaway values for the ephemeral test server only
+      ADMIN_PASSWORD: "E2e-Admin-Passw0rd!2026"
+    defaults:
+      run:
+        shell: powershell   # Windows PowerShell 5.1, as on Windows Server 2016
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: xflow-crm-windows
+          path: pkg
+      - name: Extract package
+        run: |
+          $zip = Get-ChildItem pkg -Filter *.zip | Select-Object -First 1
+          Expand-Archive $zip.FullName -DestinationPath C:\pkg -Force
+          Get-ChildItem C:\pkg\xflow-crm-windows
+      - name: Install SQL Server Express
+        run: |
+          choco install sql-server-express -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco failed: $LASTEXITCODE" }
+          Get-Service 'MSSQL$SQLEXPRESS'
+      - name: Point the test domain at this machine
+        run: Add-Content -Path "$env:windir\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 $env:DOMAIN"
+      - name: install.ps1 (first install, prerequisites from the Internet)
+        run: |
+          C:\pkg\xflow-crm-windows\install.ps1 -InstallPrerequisites -Domain $env:DOMAIN -SqlInstance '.\SQLEXPRESS' `
+            -AdminEmail $env:ADMIN_EMAIL -AdminPassword $env:ADMIN_PASSWORD -SelfSignedCertificate -AllowUnscannedUploads
+      - name: Trust the self-signed certificate (test machine only)
+        run: |
+          $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq "CN=$env:DOMAIN" } | Select-Object -First 1
+          $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($cert); $store.Close()
+      - name: Smoke checks through IIS
+        run: |
+          function Check($cond, $msg) { if (-not $cond) { throw "FAILED: $msg" } else { Write-Host "ok  $msg" } }
+          $h = curl.exe -s "https://$env:DOMAIN/health"; Write-Host $h
+          Check ($h -match '"status":"(Healthy|Degraded)"') 'health through IIS + ARR over HTTPS'
+          $r = curl.exe -s -o NUL -w '%{http_code} %{redirect_url}' "http://$env:DOMAIN/customers"
+          Check ($r -eq "301 https://$env:DOMAIN/customers") "http redirects to https ($r)"
+          $spa = curl.exe -s "https://$env:DOMAIN/customers/123"
+          Check ($spa -match 'id="root"') 'deep link served by the SPA fallback'
+          $hdr = curl.exe -s -D - -o NUL "https://$env:DOMAIN/"
+          Check ($hdr -match 'Content-Security-Policy') 'security headers'
+          Check ($hdr -match 'Strict-Transport-Security') 'HSTS'
+          $body = @{ email = $env:ADMIN_EMAIL; password = $env:ADMIN_PASSWORD } | ConvertTo-Json -Compress
+          Set-Content -Path login.json -Value $body -Encoding ASCII
+          $login = curl.exe -s -D headers.txt -H 'Content-Type: application/json' --data-binary '@login.json' "https://$env:DOMAIN/api/v1/auth/login"
+          Check ($login -match 'accessToken') 'admin login through the proxy'
+          Check ((Get-Content headers.txt -Raw) -match 'xflow_rt=.*secure.*httponly') 'refresh cookie is Secure + HttpOnly'
+          $nf = curl.exe -s "https://$env:DOMAIN/api/v1/no-such-endpoint"
+          Check ($nf -notmatch 'IIS') 'API error bodies are passed through (no IIS error page)'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Playwright E2E against the IIS site
+        working-directory: frontend
+        env:
+          CI: "true"
+          E2E_BASE_URL: https://crm.xflow.test
+          E2E_EMAIL: admin@xflow.test
+          E2E_PASSWORD: "E2e-Admin-Passw0rd!2026"
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install chromium
+          npm run e2e -- --trace off
+          if ($LASTEXITCODE -ne 0) { throw "E2E failed" }
+      - name: Scheduled backups run as SYSTEM, then a restore test
+        run: |
+          foreach ($t in 'differential backup', 'log backup', 'file storage backup', 'backup cleanup') {
+            $name = "xFlow CRM - $t"
+            Start-ScheduledTask -TaskPath '\xFlow CRM\' -TaskName $name
+            do { Start-Sleep 3 } while ((Get-ScheduledTask -TaskPath '\xFlow CRM\' -TaskName $name).State -eq 'Running')
+            $res = (Get-ScheduledTaskInfo -TaskPath '\xFlow CRM\' -TaskName $name).LastTaskResult
+            if ($res -ne 0) { Get-Content C:\xflow-crm\logs\backup.log; throw "$name failed ($res)" }
+            Write-Host "ok  $name"
+          }
+          Get-Content C:\xflow-crm\logs\backup.log
+          Get-ChildItem C:\xflow-crm\backups -Recurse -File | Select-Object FullName, Length
+          C:\xflow-crm\scripts\restore.ps1 -DropAfterCheck
+      - name: Upgrade in place (run install.ps1 again)
+        run: |
+          C:\pkg\xflow-crm-windows\install.ps1 -Domain $env:DOMAIN
+          $h = curl.exe -s "https://$env:DOMAIN/health"; Write-Host $h
+          if ($h -notmatch '"status":"(Healthy|Degraded)"') { throw 'not healthy after upgrade' }
+          $login = curl.exe -s -H 'Content-Type: application/json' --data-binary '@login.json' "https://$env:DOMAIN/api/v1/auth/login"
+          if ($login -notmatch 'accessToken') { throw "login failed after upgrade: $login" }
+          $cfg = Get-Content C:\xflow-crm\api\appsettings.Production.json -Raw | ConvertFrom-Json
+          if ($cfg.Bootstrap.AdminPassword) { throw 'bootstrap password still in the configuration' }
+          Write-Host 'ok  upgrade kept secrets and data'
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          New-Item -ItemType Directory -Force diag | Out-Null
+          Copy-Item C:\xflow-crm\logs\* diag -ErrorAction SilentlyContinue
+          Get-EventLog -LogName Application -Newest 80 -EntryType Error, Warning -ErrorAction SilentlyContinue | Format-List TimeGenerated, Source, Message | Out-File diag\application-events.txt
+          Copy-Item C:\inetpub\logs\LogFiles -Destination diag\iis -Recurse -ErrorAction SilentlyContinue
+          Copy-Item frontend\e2e\test-results -Destination diag\e2e -Recurse -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-install-diagnostics
+          path: diag
+          retention-days: 14
