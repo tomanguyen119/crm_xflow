@@ -159,13 +159,20 @@ public sealed class ProviderSettingsStore : IProviderSettingsStore
 
     public async Task<object> GetMaskedAsync(ProviderSchema schema, CancellationToken ct = default)
     {
+        string? rowVersion;
+        await using (var conn = await _db.OpenAsync(ct))
+        {
+            await SettingsConcurrency.TrackAsync(conn, null, schema.SettingsKey, ct);
+            rowVersion = await SettingsConcurrency.RowVersionAsync(conn, null, schema.SettingsKey, ct);
+        }
         var values = await GetAsync(schema, ct);
         var settings = schema.Fields.ToDictionary(f => f.Name,
             f => f.Secret ? (string.IsNullOrEmpty(values[f.Name]) ? null : ProviderSchemas.Mask) : values[f.Name]);
         return new
         {
             channel = schema.Channel.ToLowerInvariant(), provider = schema.Provider, configured = schema.IsConfigured(values),
-            settings, fields = schema.Fields.Select(f => new { f.Name, f.Secret, f.Required, f.Default, f.Endpoint })
+            settings, fields = schema.Fields.Select(f => new { f.Name, f.Secret, f.Required, f.Default, f.Endpoint }),
+            rowVersion // send back as If-Match when saving (409 when changed meanwhile)
         };
     }
 
@@ -178,6 +185,7 @@ public sealed class ProviderSettingsStore : IProviderSettingsStore
 
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(conn, tx, schema.SettingsKey, ct);
         var currentJson = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
             "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = schema.SettingsKey }, tx, cancellationToken: ct));
         var current = Parse(currentJson);
@@ -221,6 +229,7 @@ WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k,
         if (endpointChanges.Count > 0)
             await _audit.WriteAsync(conn, tx, "provider.endpoint_changed", "SETTINGS", null, null,
                 new { key = schema.SettingsKey, endpoints = endpointChanges, clearedSecrets = cleared }, ct);
+        await SettingsConcurrency.TrackAsync(conn, tx, schema.SettingsKey, ct);
         await tx.CommitAsync(ct);
         return new ProviderSaveResult(changed, endpointChanges.Keys.ToList(), cleared);
     }

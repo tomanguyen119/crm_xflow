@@ -48,6 +48,14 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
         return projectId;
     }
 
+    /// <summary>Current concurrency token of a document's classification row (null while unclassified).</summary>
+    private async Task<string?> RvAsync(long fileId)
+    {
+        await using var c = await _f.OpenAsync();
+        var rv = await c.ExecuteScalarAsync<byte[]?>("SELECT RowVersion FROM prj.ProjectDocuments WHERE FileId=@fileId", new { fileId });
+        return rv is null ? null : Convert.ToBase64String(rv);
+    }
+
     private async Task<long[]> PhasesAsync(long projectId)
     {
         await using var c = await _f.OpenAsync();
@@ -111,13 +119,13 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
         var brd = (await Upload(pm, projectId, Form("brd.csv", "brd", phases[1]))).GetProperty("fileId").GetInt64();
 
         // the file scan of the test environment is SKIPPED: not CLEAN, so it cannot be shared
-        (await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = true }, HttpStatusCode.UnprocessableEntity))
+        (await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = true, rowVersion = await RvAsync(contractId) }, HttpStatusCode.UnprocessableEntity))
             .GetProperty("code").GetString().Should().Be("document_not_clean");
         (await Get(portal, $"/api/v1/portal/projects/{projectId}/documents")).GetArrayLength().Should().Be(0);
 
         await SetScanAsync(contractId, "CLEAN");
         await SetScanAsync(brd, "CLEAN");
-        var shared = await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = true });
+        var shared = await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = true, rowVersion = await RvAsync(contractId) });
         shared.GetProperty("visibility").GetString().Should().Be("CUSTOMER");
         shared.GetProperty("sharedAt").ValueKind.Should().Be(JsonValueKind.String);
 
@@ -148,16 +156,16 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
 
         // once v2 is CLEAN and shared, the portal shows v2 instead of v1
         await SetScanAsync(v2Id, "CLEAN");
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}/share", new { shared = true });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}/share", new { shared = true, rowVersion = await RvAsync(v2Id) });
         (await Get(portal, $"/api/v1/portal/projects/{projectId}/documents")).EnumerateArray().Single().GetProperty("fileId").GetInt64().Should().Be(v2Id);
 
         // re-classifying moves every version; unsharing hides it from the customer again
-        var moved = await Put(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}", new { docType = "APPENDIX", phaseId = phases[1], title = "Phụ lục 01" });
+        var moved = await Put(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}", new { docType = "APPENDIX", phaseId = phases[1], title = "Phụ lục 01", rowVersion = await RvAsync(v2Id) });
         moved.GetProperty("docType").GetString().Should().Be("APPENDIX");
         (await Get(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}/versions")).EnumerateArray()
             .Should().OnlyContain(d => d.GetProperty("docType").GetString() == "APPENDIX" && d.GetProperty("phaseId").GetInt64() == phases[1]);
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}/share", new { shared = false });
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = false });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{v2Id}/share", new { shared = false, rowVersion = await RvAsync(v2Id) });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{contractId}/share", new { shared = false, rowVersion = await RvAsync(contractId) });
         (await Get(portal, $"/api/v1/portal/projects/{projectId}/documents")).GetArrayLength().Should().Be(0);
 
         await using var c = await _f.OpenAsync();
@@ -178,7 +186,7 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
         foreach (var status in new[] { "INFECTED", "PENDING", "ERROR" })
         {
             await SetScanAsync(doc, status);
-            (await Post(pm, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = true }, HttpStatusCode.UnprocessableEntity))
+            (await Post(pm, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = true, rowVersion = await RvAsync(doc) }, HttpStatusCode.UnprocessableEntity))
                 .GetProperty("code").GetString().Should().Be("document_not_clean");
         }
 
@@ -190,10 +198,10 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
         var raw = (await Json(await pm.PostAsync("/api/v1/files", form), HttpStatusCode.Created)).GetProperty("id").GetInt64();
         await SetScanAsync(raw, "CLEAN");
         (await Get(pm, $"/api/v1/projects/{projectId}/documents?unclassified=true")).EnumerateArray().Single().GetProperty("fileId").GetInt64().Should().Be(raw);
-        (await Post(pm, $"/api/v1/projects/{projectId}/documents/{raw}/share", new { shared = true }, HttpStatusCode.UnprocessableEntity))
+        (await Post(pm, $"/api/v1/projects/{projectId}/documents/{raw}/share", new { shared = true, rowVersion = await RvAsync(raw) }, HttpStatusCode.UnprocessableEntity))
             .GetProperty("code").GetString().Should().Be("document_unclassified");
         await Put(pm, $"/api/v1/projects/{projectId}/documents/{raw}", new { docType = "SAMPLE_DATA" });
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{raw}/share", new { shared = true });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{raw}/share", new { shared = true, rowVersion = await RvAsync(raw) });
 
         // validation
         await Upload(pm, projectId, Form("x.csv", "NOT_A_TYPE"), HttpStatusCode.BadRequest);
@@ -215,35 +223,35 @@ SELECT @contractId, 1, Id, 'LICENSE', N'Bản quyền HrOnline', 1, N'bộ', 100
         var projectId = await ProjectAsync(customer, pmId);
         var doc = (await Upload(pm, projectId, Form("thiet-ke.csv", "DESIGN"))).GetProperty("fileId").GetInt64();
         await SetScanAsync(doc, "CLEAN");
-        await Post(pm, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = true });
+        await Post(pm, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = true, rowVersion = await RvAsync(doc) });
 
         // a portal user of another company: 404; the customer cannot use the staff endpoints
         var stranger = await PortalUserAsync(other);
         await Get(stranger, $"/api/v1/portal/projects/{projectId}/documents", HttpStatusCode.NotFound);
         var portal = await PortalUserAsync(customer);
         await Get(portal, $"/api/v1/projects/{projectId}/documents", HttpStatusCode.Forbidden);
-        (await portal.PostAsJsonAsync($"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await portal.PostAsJsonAsync($"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false, rowVersion = await RvAsync(doc) })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         // staff accounts cannot use the portal endpoint
         await Get(pm, $"/api/v1/portal/projects/{projectId}/documents", HttpStatusCode.Forbidden);
 
         // a project manager who is not on this project: 403
         var (_, outsider) = await _f.LoginAsAsync("PROJECT_MANAGER");
         await Get(outsider, $"/api/v1/projects/{projectId}/documents", HttpStatusCode.Forbidden);
-        await Post(outsider, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false }, HttpStatusCode.Forbidden);
+        await Post(outsider, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false, rowVersion = await RvAsync(doc) }, HttpStatusCode.Forbidden);
 
         // a consultant member reads but cannot share or classify
         var (consultantId, consultant) = await _f.LoginAsAsync("CONSULTANT");
         var (_, admin) = await _f.LoginAsAsync("ADMIN");
         (await admin.PostAsJsonAsync($"/api/v1/projects/{projectId}/members", new { userId = consultantId, projectRole = "CONSULTANT" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await Get(consultant, $"/api/v1/projects/{projectId}/documents")).GetArrayLength().Should().Be(1);
-        await Post(consultant, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false }, HttpStatusCode.Forbidden);
+        await Post(consultant, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false, rowVersion = await RvAsync(doc) }, HttpStatusCode.Forbidden);
         await Put(consultant, $"/api/v1/projects/{projectId}/documents/{doc}", new { docType = "BRD" }, HttpStatusCode.Forbidden);
 
         // ... unless they are the project's manager (PM without projects.manage may classify and share)
         await using (var c = await _f.OpenAsync())
             await c.ExecuteAsync("UPDATE prj.Projects SET ProjectManagerId=@consultantId WHERE Id=@projectId", new { consultantId, projectId });
-        await Put(consultant, $"/api/v1/projects/{projectId}/documents/{doc}", new { docType = "BRD" });
-        await Post(consultant, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false });
+        await Put(consultant, $"/api/v1/projects/{projectId}/documents/{doc}", new { docType = "BRD", rowVersion = await RvAsync(doc) });
+        await Post(consultant, $"/api/v1/projects/{projectId}/documents/{doc}/share", new { shared = false, rowVersion = await RvAsync(doc) });
         (await Get(portal, $"/api/v1/portal/projects/{projectId}/documents")).GetArrayLength().Should().Be(0);
     }
 }

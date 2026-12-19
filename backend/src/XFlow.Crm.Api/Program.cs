@@ -30,6 +30,10 @@ builder.Services.AddSingleton<ISecretProtector>(new AesGcmSecretProtector(cfg["S
 builder.Services.AddSingleton(jwt);
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
 builder.Services.AddPrivateNetworkAllowlist(cfg); // Network:PrivateAllowlist (validated at startup)
+builder.Services.AddDistributedState(cfg, connectionString); // DistributedState:Provider (Memory | SqlServer | Redis) — shared rate-limit counters + IDistributedCache
+builder.Services.AddSingleton(cfg.GetSection("Auth:RefreshCookie").Get<RefreshCookieOptions>() ?? new RefreshCookieOptions());
+var fileScanning = FileScanningGuard.Evaluate(cfg, builder.Environment); // fails fast in Production without ClamAV (unless explicitly allowed)
+builder.Services.AddFileScanningGuard(fileScanning);
 builder.Services.AddExceptionHandler<AppExceptionHandler>();
 builder.Services.AddProblemDetails();
 
@@ -49,6 +53,7 @@ builder.Services.AddCustomerSuccessModule(cfg);
 builder.Services.AddWorkspaceModule(cfg);
 builder.Services.AddZaloSmsModule(cfg);
 builder.Services.AddLeadEngineModule(cfg);
+builder.Services.AddApiRateLimiting(cfg); // global per-user / per-IP limits + 429 problem+json (after the Identity module's login policy)
 
 // ---- AuthN / AuthZ -------------------------------------------------------------------
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
@@ -69,7 +74,8 @@ builder.Services.AddAuthorization();
 
 builder.Services.AddCors(o => o.AddPolicy("web", p => p
     .WithOrigins(cfg.GetSection("Cors:Origins").Get<string[]>() ?? Array.Empty<string>())
-    .AllowAnyHeader().AllowAnyMethod()));
+    .AllowAnyHeader().AllowAnyMethod().AllowCredentials() // refresh-token cookie (HttpOnly, SameSite=Strict, /api/v1/auth)
+    .WithExposedHeaders("ETag", "Retry-After")));
 
 builder.Services.AddControllers(o => o.Conventions.Add(new XFlow.Crm.Api.Infrastructure.PageRequestBindingConvention())).AddJsonOptions(o =>
 {
@@ -95,6 +101,7 @@ builder.Services.AddSwaggerGen(c =>
 builder.Services.AddHealthChecks();
 
 var app = builder.Build();
+FileScanningGuard.LogStartupWarning(fileScanning, app.Logger);
 
 if (cfg.GetValue("Database:MigrateOnStartup", true))
     DatabaseMigrator.Migrate(connectionString, app.Logger, cfg.GetValue("Database:CreateIfMissing", false));
@@ -117,8 +124,9 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.UseIdentityModule();   // module middleware hooks (rate limiting etc.)
 app.UseIntegrationModule();
+app.UseSettingsConcurrency(); // If-Match / ETag on core.Settings screens
 app.MapControllers();
-app.MapHealthChecks("/health");
+app.MapHealthChecks("/health", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { ResponseWriter = HealthResponse.WriteAsync });
 
 app.Run();
 

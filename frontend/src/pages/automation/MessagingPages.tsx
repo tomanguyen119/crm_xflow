@@ -181,7 +181,7 @@ export function MessageLogsPage() {
 
 /** GET messaging/providers: one entry per provider schema (email, zalo, sms, ai, webhook); secrets come back masked. */
 export interface ProviderField { name: string; secret: boolean; required: boolean; default?: string | null; endpoint?: boolean }
-export interface ProviderConfig { channel: string; provider: string; configured: boolean; settings: Record<string, string | null>; fields: ProviderField[] }
+export interface ProviderConfig { channel: string; provider: string; configured: boolean; settings: Record<string, string | null>; fields: ProviderField[]; rowVersion?: string | null }
 interface ProviderTestResult { status: string; provider?: string | null; providerMessageId?: string | null; error?: string | null; output?: string | null }
 
 /** Channels whose settings also require settings.manage (as in MessagingProvidersController). */
@@ -222,7 +222,7 @@ export function ProviderCard({ data, title: titleOverride, fieldLabel }: { data:
   const body = providerChanges(data.fields, data.settings, vals);
   const endpointChange = changesEndpoint(data.fields, body);
   const save = useApiMutation({
-    fn: () => api.put<ProviderConfig>(`messaging/providers/${channel}`, body ?? {}),
+    fn: () => api.put<ProviderConfig>(`messaging/providers/${channel}`, body ?? {}, { ifMatch: data.rowVersion }),
     invalidate: [['messaging/providers']],
     success: t('common.saved'),
   });

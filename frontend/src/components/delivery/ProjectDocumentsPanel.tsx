@@ -53,7 +53,7 @@ function DocumentDialog({ projectId, phases, previous, classify, onClose }: {
   const save = useApiMutation({
     fn: () => {
       if (classify)
-        return api.put(`projects/${projectId}/documents/${classify.fileId}`, { docType, phaseId: phaseId ? Number(phaseId) : null, title: title.trim() || null });
+        return api.put(`projects/${projectId}/documents/${classify.fileId}`, { docType, phaseId: phaseId ? Number(phaseId) : null, title: title.trim() || null, rowVersion: classify.rowVersion ?? null });
       const fd = new FormData();
       if (docType) fd.append('docType', docType);
       if (phaseId) fd.append('phaseId', phaseId);
@@ -140,7 +140,7 @@ export function ProjectDocumentsPanel({ projectId, phases, projectManagerId }: {
   const key = ['projects', projectId, 'documents'];
   const q = useQuery({ queryKey: key, queryFn: () => api.get<ProjectDocument[]>(`projects/${projectId}/documents`) });
   const share = useApiMutation({
-    fn: (v: { doc: ProjectDocument; shared: boolean }) => api.post(`projects/${projectId}/documents/${v.doc.fileId}/share`, { shared: v.shared }),
+    fn: (v: { doc: ProjectDocument; shared: boolean }) => api.post(`projects/${projectId}/documents/${v.doc.fileId}/share`, { shared: v.shared, rowVersion: v.doc.rowVersion ?? null }),
     invalidate: [key],
     success: false,
     onSuccess: (_, v) => toast.success(v.shared ? t('projectDocuments.shared') : t('projectDocuments.unshared')),

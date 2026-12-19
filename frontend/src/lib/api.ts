@@ -1,6 +1,9 @@
 /**
  * HTTP client for the xFlow CRM API.
- * - Access token kept in memory only; refresh token persisted in localStorage.
+ * - Access token kept in memory only. The refresh token lives in an HttpOnly, Secure, SameSite=Strict cookie scoped to
+ *   /api/v1/auth (never readable by scripts); refresh / logout send the double-submit CSRF token (cookie xflow_csrf → X-CSRF-Token).
+ *   A refresh token left in localStorage by the previous release is used once, then removed.
+ * - Optimistic concurrency of settings screens: an ETag returned by a GET is sent back as If-Match on the next write to the same URL.
  * - On 401 the client refreshes once (single-flight: concurrent 401s share one refresh call) and retries.
  * - If the refresh fails the auth-failure handler is invoked (logout) and the original error is thrown.
  * - Errors are RFC 7807 problem+json and are surfaced as ApiError (with field errors).
@@ -32,7 +35,10 @@ export class ApiError extends Error {
 
 export interface TokenPair {
   accessToken: string;
-  refreshToken: string;
+  /** Deprecated: still returned by the API for one release; never stored by this client. */
+  refreshToken?: string | null;
+  /** Double-submit CSRF token (also set as the readable xflow_csrf cookie). */
+  csrfToken?: string | null;
   expiresAt?: string;
 }
 
@@ -49,6 +55,8 @@ export interface RequestOptions {
   raw?: boolean;
   /** Accept header (default application/json). */
   accept?: string;
+  /** Explicit If-Match (concurrency token); otherwise the ETag last seen for the same URL is sent on writes. */
+  ifMatch?: string | null;
 }
 
 export interface KeyValueStorage {
@@ -60,11 +68,25 @@ export interface KeyValueStorage {
 export interface ApiClientOptions {
   baseUrl: string;
   fetchImpl?: typeof fetch;
+  /** Only used to migrate (once) a refresh token persisted by the previous release. */
   storage?: KeyValueStorage;
   getLanguage?: () => string;
+  /** document.cookie reader (tests inject one). */
+  getCookies?: () => string;
 }
 
+/** localStorage key of the previous release's refresh token (read once for migration, then removed). */
 export const REFRESH_TOKEN_KEY = 'xflow.refreshToken';
+export const CSRF_COOKIE = 'xflow_csrf';
+export const CSRF_HEADER = 'X-CSRF-Token';
+
+export function readCookie(cookies: string, name: string): string | null {
+  for (const part of cookies.split(';')) {
+    const [k, ...v] = part.trim().split('=');
+    if (k === name) return decodeURIComponent(v.join('='));
+  }
+  return null;
+}
 
 export function buildQuery(query?: QueryParams): string {
   if (!query) return '';
@@ -82,8 +104,11 @@ export function createApiClient(options: ApiClientOptions) {
   const storage: KeyValueStorage | undefined = options.storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const base = options.baseUrl.replace(/\/+$/, '');
 
+  const getCookies = options.getCookies ?? (() => (typeof document !== 'undefined' ? document.cookie : ''));
   let accessToken: string | null = null;
+  let csrfToken: string | null = null;
   let refreshInFlight: Promise<boolean> | null = null;
+  const etags = new Map<string, string>();
   const authFailureListeners = new Set<() => void>();
 
   const url = (path: string, query?: QueryParams) =>
@@ -91,31 +116,56 @@ export function createApiClient(options: ApiClientOptions) {
 
   function setTokens(t: TokenPair) {
     accessToken = t.accessToken;
-    storage?.setItem(REFRESH_TOKEN_KEY, t.refreshToken);
+    if (t.csrfToken) csrfToken = t.csrfToken;
+    storage?.removeItem(REFRESH_TOKEN_KEY); // the refresh token is an HttpOnly cookie now
   }
   function clearTokens() {
     accessToken = null;
+    csrfToken = null;
+    etags.clear();
     storage?.removeItem(REFRESH_TOKEN_KEY);
   }
-  const getRefreshToken = () => storage?.getItem(REFRESH_TOKEN_KEY) ?? null;
+  const legacyRefreshToken = () => storage?.getItem(REFRESH_TOKEN_KEY) ?? null;
+  const currentCsrf = () => readCookie(getCookies(), CSRF_COOKIE) ?? csrfToken;
+  /** True when a refresh cookie probably exists (its CSRF companion cookie is readable) or a legacy token must be migrated. */
+  const canRefresh = () => !!currentCsrf() || !!legacyRefreshToken();
+
+  /** POST to a cookie-authenticated auth endpoint (refresh / logout) with the CSRF header. */
+  function authCall(path: string) {
+    const legacy = legacyRefreshToken();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'application/json' };
+    const csrf = currentCsrf();
+    if (csrf) headers[CSRF_HEADER] = csrf;
+    return fetchImpl(url(path), {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(legacy ? { refreshToken: legacy } : {}),
+    });
+  }
 
   async function doRefresh(): Promise<boolean> {
-    const refreshToken = getRefreshToken();
-    if (!refreshToken) return false;
+    if (!canRefresh()) return false;
     try {
-      const res = await fetchImpl(url('auth/refresh'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ refreshToken }),
-      });
+      const res = await authCall('auth/refresh');
       if (!res.ok) return false;
       const data = (await res.json()) as TokenPair;
       if (!data?.accessToken) return false;
-      setTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken ?? refreshToken });
+      setTokens(data);
       return true;
     } catch {
       return false;
     }
+  }
+
+  /** Revokes the session server-side (refresh cookie + CSRF) and forgets the tokens. Network errors are ignored. */
+  async function logout() {
+    try {
+      if (canRefresh()) await authCall('auth/logout');
+    } catch {
+      /* ignore network errors on logout */
+    }
+    clearTokens();
   }
 
   /** Single-flight refresh: all callers waiting for a refresh share the same promise. */
@@ -155,7 +205,16 @@ export function createApiClient(options: ApiClientOptions) {
       body = JSON.stringify(opts.body);
     }
     if (!opts.anonymous && accessToken) headers.Authorization = `Bearer ${accessToken}`;
-    const res = await fetchImpl(url(path, opts.query), { method, headers, body, signal: opts.signal });
+    const etagKey = url(path);
+    const ifMatch = opts.ifMatch ?? (method !== 'GET' ? etags.get(etagKey) : undefined);
+    if (ifMatch) headers['If-Match'] = ifMatch.startsWith('"') ? ifMatch : `"${ifMatch}"`;
+    const credentials: RequestCredentials | undefined = path.replace(/^\/+/, '').startsWith('auth/') ? 'include' : undefined;
+    const res = await fetchImpl(url(path, opts.query), { method, headers, body, signal: opts.signal, ...(credentials ? { credentials } : {}) });
+    if (res.ok) {
+      const etag = res.headers?.get?.('ETag');
+      if (etag) etags.set(etagKey, etag);
+      else etags.delete(etagKey);
+    }
     if (res.status === 401 && !opts.anonymous && !isRetry) {
       const ok = await refresh();
       if (ok) return send(method, path, opts, true);
@@ -210,9 +269,10 @@ export function createApiClient(options: ApiClientOptions) {
     stream,
     download,
     refresh,
+    logout,
     setTokens,
     clearTokens,
-    getRefreshToken,
+    canRefresh,
     hasAccessToken: () => accessToken !== null,
     onAuthFailure(listener: () => void) {
       authFailureListeners.add(listener);

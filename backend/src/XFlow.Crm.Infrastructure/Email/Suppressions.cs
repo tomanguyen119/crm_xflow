@@ -131,6 +131,7 @@ OUTPUT INSERTED.Id VALUES (@email, @reason, @detail, @source, @deliveryLogId, @u
     public async Task<BouncePolicy> GetPolicyAsync(CancellationToken ct)
     {
         await using var c = await _db.OpenAsync(ct);
+        await SettingsConcurrency.TrackAsync(c, null, PolicyKey, ct);
         return await GetPolicyAsync(c, null, ct);
     }
 
@@ -151,6 +152,7 @@ OUTPUT INSERTED.Id VALUES (@email, @reason, @detail, @source, @deliveryLogId, @u
         if (input.SoftBounceLimit is not (>= 1 and <= 20)) throw ValidationException.For("softBounceLimit", "Soft bounce limit must be 1..20");
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        await SettingsConcurrency.CheckAsync(c, tx, PolicyKey, ct);
         var old = await GetPolicyAsync(c, tx, ct);
         var json = JsonSerializer.Serialize(new { softBounceLimit = input.SoftBounceLimit });
         await c.ExecuteAsync(new CommandDefinition(@"
@@ -159,6 +161,7 @@ WHEN MATCHED THEN UPDATE SET ValueJson=@json, UpdatedAt=SYSUTCDATETIME(), Update
 WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 0, @uid);",
             new { k = PolicyKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(c, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = PolicyKey, old.SoftBounceLimit }, new { key = PolicyKey, input.SoftBounceLimit }, ct);
+        await SettingsConcurrency.TrackAsync(c, tx, PolicyKey, ct);
         await tx.CommitAsync(ct);
         return new BouncePolicy(input.SoftBounceLimit.Value);
     }

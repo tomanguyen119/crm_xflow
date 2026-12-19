@@ -16,6 +16,8 @@ public static class IntegrationModule
         var timeout = configuration.GetValue("Integration:CallbackTimeoutSeconds", 10);
 
         services.AddSingleton<IntegrationRateLimiter>();
+        services.AddSingleton(configuration.GetSection("Integration:OAuth").Get<IntegrationOAuthOptions>() ?? new IntegrationOAuthOptions());
+        services.AddScoped<IntegrationOAuthService>();
         services.AddScoped<IntegrationAuthenticator>();
         services.AddScoped<IntegrationRequestLog>();
         services.AddScoped<IntegrationInboundService>();

@@ -54,7 +54,7 @@ function TemplateEditor({ id, open, onClose, existingCodes }: { id: number | nul
         isMilestone: i.isMilestone, requiresCustomerApproval: i.requiresCustomerApproval, approvalType: i.requiresCustomerApproval ? i.approvalType : null, isCustomerVisible: i.isCustomerVisible,
       }));
       const body = { name: v.name.trim(), productLine: v.productLine, isActive: v.isActive, items };
-      return id === null ? api.post('projects/checklist-templates', { ...body, code: v.code.trim().toUpperCase() }) : api.put(`projects/checklist-templates/${id}`, body);
+      return id === null ? api.post('projects/checklist-templates', { ...body, code: v.code.trim().toUpperCase() }) : api.put(`projects/checklist-templates/${id}`, { ...body, rowVersion: detail.data?.rowVersion });
     },
     invalidate: [['projects', 'templates']],
     onSuccess: onClose,

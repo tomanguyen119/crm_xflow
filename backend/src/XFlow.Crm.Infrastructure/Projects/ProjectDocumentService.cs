@@ -36,6 +36,8 @@ public sealed class ProjectDocumentDto
     public string? SharedByName { get; init; }
     public DateTime CreatedAt { get; init; }
     public string? CreatedByName { get; init; }
+    /// <summary>Concurrency token of the classification row (null while unclassified); required by classify / share.</summary>
+    public byte[]? RowVersion { get; init; }
 }
 
 /// <summary>A document shared with the customer (portal). Carries no internal data (scan details, staff names, internal files).</summary>
@@ -57,9 +59,9 @@ public sealed class PortalDocumentDto
 
 public sealed record ProjectDocumentQuery(long? PhaseId = null, string? DocType = null, bool UnclassifiedOnly = false);
 
-public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title);
+public sealed record ClassifyDocumentRequest(string DocType, long? PhaseId, string? Title, string? RowVersion = null);
 
-public sealed record ShareDocumentRequest(bool Shared);
+public sealed record ShareDocumentRequest(bool Shared, string? RowVersion = null);
 
 public sealed record ProjectDocumentUpload(string FileName, string? ContentType, long Length, Func<Stream> OpenStream, string? DocType, long? PhaseId,
     string? Title, long? PreviousFileId);
@@ -91,7 +93,7 @@ SELECT f.Id AS FileId, f.EntityId AS ProjectId, COALESCE(d.RootFileId, f.Id) AS 
        f.VersionNo, f.PreviousFileId, d.DocType, d.PhaseId, ph.Code AS PhaseCode, ph.Name AS PhaseName, ph.SortOrder AS PhaseSortOrder, d.Title,
        CASE WHEN f.IsCustomerVisible = 1 THEN 'CUSTOMER' ELSE 'INTERNAL' END AS Visibility,
        CAST(CASE WHEN cu.UserType = 'CUSTOMER' THEN 1 ELSE 0 END AS BIT) AS UploadedByCustomer,
-       d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName
+       d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName, d.RowVersion
 FROM core.Files f
 LEFT JOIN prj.ProjectDocuments d ON d.FileId = f.Id
 LEFT JOIN prj.ProjectPhases ph ON ph.Id = d.PhaseId
@@ -315,6 +317,8 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
         var before = await LoadFileAsync(c, projectId, fileId, null, ct);
         await ValidatePhaseAsync(c, projectId, r.PhaseId, ct);
         await using var tx = await c.BeginTransactionAsync(ct);
+        if (before.RowVersion is not null) // already classified: optimistic concurrency (a plain file has no row yet)
+            await Concurrency.CheckAsync(c, tx, "prj.ProjectDocuments", fileId, r.RowVersion, "document", ct);
         var (root, chain) = await ChainAsync(c, projectId, fileId, tx, ct);
         var now = _clock.UtcNow;
         await c.ExecuteAsync(new CommandDefinition(@"
@@ -332,7 +336,7 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
     }
 
     /// <summary>Shares a document version with the customer (only CLEAN, classified files) or makes it internal again.</summary>
-    public async Task<ProjectDocumentDto> ShareAsync(long projectId, long fileId, bool shared, CancellationToken ct = default)
+    public async Task<ProjectDocumentDto> ShareAsync(long projectId, long fileId, bool shared, string? rowVersion, CancellationToken ct = default)
     {
         RequireStaff();
         await using var c = await _db.OpenAsync(ct);
@@ -351,9 +355,11 @@ FROM core.Files f WHERE f.Id IN @chain AND NOT EXISTS (SELECT 1 FROM prj.Project
             throw new BusinessRuleException("document_customer_upload",
                 "Tệp do khách hàng tải lên luôn hiển thị với khách hàng / Files uploaded by the customer always stay visible to them.");
         var isShared = doc.Visibility == ProjectDocumentVisibility.Customer;
+        Concurrency.Parse(rowVersion);
         if (isShared == shared && (!shared || doc.SharedAt is not null)) return doc;
 
         await using var tx = await c.BeginTransactionAsync(ct);
+        await Concurrency.CheckAsync(c, tx, "prj.ProjectDocuments", fileId, rowVersion, "document", ct);
         var now = _clock.UtcNow;
         await c.ExecuteAsync(new CommandDefinition(@"
 UPDATE core.Files SET IsCustomerVisible=@shared WHERE Id=@fileId;
