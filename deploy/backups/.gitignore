@@ -1,2 +1,12 @@
+# backup files written by SQL Server / the backup service - never commit them
 *.bak
 *.trn
+*.sha256
+*.tar.gz
+.status/
+.backup.lock
+*/full/
+*/diff/
+*/log/
+storage/
+rclone/rclone.conf

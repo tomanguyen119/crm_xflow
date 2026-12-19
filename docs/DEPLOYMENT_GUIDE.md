@@ -10,9 +10,11 @@ Components: **SQL Server 2022** (schemas `sec, core, crm, sales, intg, wf, mkt, 
 | `backend/Dockerfile` | Multi-stage API image, non-root (uid 1654), port 8080, `HEALTHCHECK` on `/health` |
 | `deploy/frontend.Dockerfile` | Builds `frontend/` (`npm ci && npm run build` → `dist`) and serves it from unprivileged nginx (port 8080) |
 | `deploy/nginx/default.conf.template` | SPA fallback, `/api` reverse proxy, gzip, cache rules and security headers (CSP, X-Frame-Options, ...) |
-| `docker-compose.yml` | `sqlserver` + `api` + `web` on one host |
+| `docker-compose.yml` | `sqlserver` + `api` + `web` + `backup` (+ optional `backup-offsite` profile) on one host |
 | `.env.example` | Every configuration key (no secrets) |
-| `.github/workflows/ci.yml` | Backend build + tests against a SQL Server service container, frontend lint/build/test, image builds, compose validation, API smoke test |
+| `.github/workflows/ci.yml` | Backend build + tests against a SQL Server service container, frontend lint/build/test, image builds, compose validation, API smoke test, Playwright E2E against a published API + built front end |
+| `.github/workflows/perf.yml` | Manual (`workflow_dispatch`) k6 load test (`tools/perf`), results as an artifact — see TEST_REPORT §7 |
+| `deploy/backups/` | Backup / restore / restore-test / off-site scripts used by the `backup` and `backup-offsite` compose services (section 4) |
 
 ## 1. Configuration reference
 
@@ -220,23 +222,54 @@ USE XFlowCrm; CREATE USER xflow_crm FOR LOGIN xflow_crm; ALTER ROLE db_owner ADD
 | Storage folder (`Storage__RootPath` volume) | daily, same time as the full backup | 90 days |
 | `.env` / `Security__DataEncryptionKey` | on every change, in a password vault | permanent |
 
-Run the jobs with SQL Server Agent (Windows/Linux non-container) or, in Docker, a host cron job, e.g.:
+**Docker: the `backup` service** (`docker-compose.yml`, scripts in `deploy/backups/scripts`, details in `deploy/backups/README.md`)
+runs the schedule above inside a second `mssql/server` container (same image as the database, so `sqlcmd` and the SQL Server
+user uid 10001 match). Backups are written server-side by SQL Server to `/var/opt/mssql/backup` = `./deploy/backups` on the host
+(`sudo chown -R 10001:0 deploy/backups` once), with `CHECKSUM`, optional `COMPRESSION` / `ENCRYPTION`, then `RESTORE VERIFYONLY`
+and a `.sha256` file per backup.
+
+| Variable (`.env`) | Default | Meaning |
+|---|---|---|
+| `BACKUP_DB` | `XFlowCrm` | Database to back up |
+| `BACKUP_SQL_USER` / `BACKUP_SQL_PASSWORD` | `sa` / `MSSQL_SA_PASSWORD` | Login used for backups (needs `db_backupoperator` + `VIEW SERVER STATE`; sysadmin for the restore test) |
+| `BACKUP_FULL_AT` | `01:00` | Daily full backup time (`BACKUP_TZ`, default `Asia/Ho_Chi_Minh`) |
+| `BACKUP_DIFF_EVERY_HOURS` | `6` | Differential backups |
+| `BACKUP_LOG_EVERY_MINUTES` | `15` | Log backups (database must be in `FULL` recovery; in `SIMPLE` they are skipped with a warning) |
+| `BACKUP_CHECKDB_WEEKDAY` | `7` | Weekly `DBCC CHECKDB` (1 = Monday … 7 = Sunday, 03:00); empty disables |
+| `BACKUP_RESTORE_TEST_WEEKDAY` | `6` | Weekly automatic restore test (04:00); empty disables |
+| `BACKUP_RETENTION_FULL_DAYS` / `_DIFF_DAYS` / `_LOG_DAYS` / `_STORAGE_DAYS` | `14` / `7` / `7` / `14` | Local retention (the newest full backup is never deleted) |
+| `BACKUP_COMPRESSION` | `true` | `WITH COMPRESSION` (not available on Express) |
+| `BACKUP_ENCRYPT_CERT` | empty | Server certificate for `WITH ENCRYPTION (AES_256)`; back up the certificate and its private key separately |
+
+The storage volume (uploaded files) is archived to `deploy/backups/storage/` with the full backup. The container's health check
+(`backup-health.sh`) turns unhealthy when the last full backup is older than 26 h, a log backup is older than three intervals or the
+last job failed — alert on `docker compose ps` / the Docker health status. Manual runs:
 
 ```bash
-docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q \
- "BACKUP DATABASE XFlowCrm TO DISK='/var/opt/mssql/backup/XFlowCrm_$(date +%F).bak' WITH COMPRESSION, CHECKSUM, INIT"
-docker compose exec -T sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q \
- "BACKUP LOG XFlowCrm TO DISK='/var/opt/mssql/backup/XFlowCrm_$(date +%F_%H%M).trn' WITH COMPRESSION, CHECKSUM"
+docker compose exec backup bash /var/opt/mssql/backup/scripts/backup.sh full      # full | diff | log | checkdb | storage | prune
+docker compose exec backup bash /var/opt/mssql/backup/scripts/restore-test.sh     # restore into XFlowCrm_restoretest, CHECKDB, compare row counts, drop
+docker compose exec backup bash /var/opt/mssql/backup/scripts/restore.sh XFlowCrm_restored --stopat "2026-12-01T09:12:00"
 ```
 
-Copy `deploy/backups` off the host (object storage with immutability / a different site) after each run.
+`restore.sh <target> [--stopat <time>] [--replace]` restores the newest full backup, the newest differential after it and all later
+log backups (checksums verified first); restoring over the live database needs `--replace` and stopped API containers.
 
-**Restore** (test it monthly on a staging server):
+**Off-site copy:** `cp deploy/backups/rclone/rclone.conf.example deploy/backups/rclone/rclone.conf` (fill in S3 / Azure Blob / GCS /
+SFTP credentials, `chmod 600`), then `docker compose --profile offsite up -d`. The `backup-offsite` service copies new `.bak/.trn/.sha256`
+and storage archives every `BACKUP_OFFSITE_EVERY_MINUTES` (15) to `BACKUP_RCLONE_REMOTE` (default `offsite:xflow-crm-backups`), never
+overwrites remote files (use a bucket with object lock / immutability) and deletes remote copies older than
+`BACKUP_OFFSITE_RETENTION_DAYS` (90). Scripts and the rclone configuration are never uploaded.
+
+Without Docker, schedule the same statements with SQL Server Agent (or cron calling `deploy/backups/scripts/backup.sh` with
+`SQL_HOST`, `SQL_PASSWORD`, `BACKUP_DIR` set; the directory must be the same path for the script and SQL Server).
+
+**Restore manually** (file names carry the UTC time; or use `restore.sh`; test it at least monthly — the scheduled restore test does this weekly):
 
 ```sql
-RESTORE DATABASE XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm_2026-12-01.bak' WITH NORECOVERY, REPLACE;
-RESTORE LOG XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm_2026-12-01_0915.trn' WITH NORECOVERY;
--- ... remaining log backups in order, optionally WITH STOPAT = '2026-12-01T09:12:00'
+RESTORE DATABASE XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm/full/XFlowCrm_full_20261201T180000Z.bak' WITH NORECOVERY, REPLACE;
+RESTORE DATABASE XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm/diff/XFlowCrm_diff_20261202T000000Z.bak' WITH NORECOVERY;
+RESTORE LOG XFlowCrm FROM DISK = '/var/opt/mssql/backup/XFlowCrm/log/XFlowCrm_log_20261202T021500Z.trn' WITH NORECOVERY;
+-- ... remaining log backups in order, optionally WITH STOPAT = '2026-12-02T09:12:00' (server time)
 RESTORE DATABASE XFlowCrm WITH RECOVERY;
 ```
 
@@ -347,7 +380,56 @@ the five tables above must be changed to send `rowVersion`.
 * Levels: `Logging__LogLevel__Default=Information`, `Microsoft.AspNetCore=Warning`. Unhandled errors are logged with the request `traceId`, which is also returned in every error response (`problem+json`) – ask users for it.
 * Business audit trail: `core.AuditLogs` (who changed what, from which IP). Keep it for at least 1 year; archive older rows. Retention periods for the audit log (minimum 365 days), integration logs, message logs and notifications are set in System > Reminders & retention; use *Preview row counts* before a purge, take a backup first if the rows must be archived, and note that every purge is itself audited (`retention.purged`).
 * Health: `GET /health` (API, also proxied by the web container) – use it for the load balancer, Docker `HEALTHCHECK` and an external uptime monitor.
-* Alert on: health check failures, HTTP 5xx rate, outbox backlog (`SELECT COUNT(*) FROM wf.DomainEvents WHERE Status IN ('PENDING','FAILED')`), failed message deliveries (`mkt.MessageDeliveryLogs.Status='FAILED'`), failed integration sync (`intg.IntegrationSyncLogs.Status='DEAD'`), failed discovery runs (`discovery.CampaignRuns.Status='FAILED'`), SQL Server disk space and backup job failures, certificate expiry.
+### 8.1. Metrics and tracing (OpenTelemetry)
+
+The API has OpenTelemetry built in (`Infrastructure/TelemetrySetup.cs`). **Nothing is registered unless an exporter is configured**
+(no overhead by default). Configure with `Telemetry__*` keys (`.env.example`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `Telemetry__ServiceName` | `xflow-crm-api` | `service.name` resource attribute |
+| `Telemetry__OtlpEndpoint` | empty | OTLP collector (OpenTelemetry Collector, Grafana Alloy, Tempo/Jaeger, a hosted APM) — enables metrics **and** traces push |
+| `Telemetry__OtlpProtocol` | `grpc` | `grpc` (port 4317) or `http/protobuf` (4318) |
+| `Telemetry__OtlpHeaders` | empty | `k1=v1,k2=v2` (e.g. API key of a hosted backend — keep in `.env`, not in git) |
+| `Telemetry__Tracing` | `true` | Traces (only with OTLP): ASP.NET Core requests (except `/health` and the metrics path), outgoing HttpClient, SqlClient, outbox dispatch spans |
+| `Telemetry__TraceSampleRatio` | `1.0` | Parent-based ratio sampler (0–1) |
+| `Telemetry__Prometheus__Enabled` | `false` | Prometheus scrape endpoint (metrics only) |
+| `Telemetry__Prometheus__Path` | `/metrics` | Scrape path |
+| `Telemetry__Prometheus__Port` | empty | Serve the endpoint **only** on this port; add it to `ASPNETCORE_HTTP_PORTS` (e.g. `8080;9464`) and do not publish it through nginx / the reverse proxy |
+| `Telemetry__Prometheus__ScrapeToken` | empty | Require `Authorization: Bearer <token>` (≥ 24 chars); wrong/missing token → 401 |
+
+Enabling Prometheus without a port **or** a token is refused at start-up, so the endpoint is never public by accident. Prometheus job:
+
+```yaml
+- job_name: xflow-crm
+  static_configs: [{ targets: ['api:9464'] }]
+  authorization: { credentials_file: /etc/prometheus/xflow-crm.token }   # only when ScrapeToken is set
+```
+
+Metrics (Prometheus names; OTLP uses the dotted names `crm.outbox.events`, ...):
+
+| Metric | Labels | Meaning |
+|---|---|---|
+| `http_server_request_duration_seconds` | `http_route`, `http_request_method`, `http_response_status_code` | ASP.NET Core requests (+ `http_client_request_duration_seconds` for provider calls) |
+| `crm_outbox_events_total` | `result` = processed / retry / failed, `event_type` | Outbox (domain event) dispatch throughput |
+| `crm_outbox_backlog` | – | Events PENDING/PROCESSING in `wf.DomainEvents` (measured by the dispatch worker) |
+| `crm_worker_runs_total`, `crm_worker_run_duration_seconds` | `worker`, `result` = ok / error | Background worker loops (`automation.dispatch`, `automation.scheduler`) |
+| `crm_messages_total` | `channel`, `status`, `purpose` | Email / Zalo / SMS sends (SENT, FAILED, SKIPPED_…) |
+| `crm_integration_requests_total` | `endpoint`, `status`, `http_status` | Website integration requests (PROCESSED, DUPLICATE, REPLAYED, REJECTED, FAILED) |
+| `crm_ai_tokens_total` | `model`, `source` = chat / text, `kind` = input / output / cache_read / cache_write | AI token usage |
+| `crm_ai_requests_total` | `source`, `result` | AI provider calls (`result` = ok / error) |
+
+Suggested alerts (PromQL):
+
+* outbox stuck: `crm_outbox_backlog > 500 for 15m`, or `increase(crm_outbox_events_total{result="failed"}[15m]) > 0`
+* worker down: `increase(crm_worker_runs_total{worker="automation.dispatch"}[10m]) == 0` (only on the instance with `Workers__Enabled=true`)
+* worker errors: `increase(crm_worker_runs_total{result="error"}[15m]) > 3`
+* message failures: `sum(increase(crm_messages_total{status="FAILED"}[1h])) by (channel) > 10`
+* integration rejections spike: `sum(increase(crm_integration_requests_total{status="REJECTED"}[15m])) by (endpoint) > 50`
+* AI errors / token burn: `increase(crm_ai_requests_total{result="error"}[15m]) > 5`, `increase(crm_ai_tokens_total[1d])` against the budget
+* HTTP: 5xx ratio from `http_server_request_duration_seconds_count{http_response_status_code=~"5.."}`, p95 latency per route
+
+* Also alert on: health check failures, failed integration sync (`intg.IntegrationSyncLogs.Status='DEAD'`), failed discovery runs (`discovery.CampaignRuns.Status='FAILED'`), SQL Server disk space, the `backup` container turning unhealthy (section 4), certificate expiry.
 
 ## 9. Production checklist
 
@@ -362,8 +444,8 @@ the five tables above must be changed to send `rowVersion`.
 - [ ] More than one API instance: `DistributedState__Provider=SqlServer` or `Redis` on every instance; `RateLimiting__Api__*` reviewed per instance; behind a proxy `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` (and `RateLimiting__Api__TrustForwardedHeaders` left `false`)
 - [ ] Web app served on the same site as `/api` (session cookie is `SameSite=Strict`); after all clients use the cookie set `Auth__RefreshCookie__ReturnTokenInBody=false`
 - [ ] `Workers__Enabled=true` on exactly one instance; `Storage__RootPath` on a persistent (shared) volume
-- [ ] Full / differential / log backups scheduled, copied off-site, restore tested; storage folder and encryption key backed up
-- [ ] Monitoring: `/health` uptime check, log shipping, alerts listed in section 8
+- [ ] `backup` service healthy (full / differential / log on schedule), off-site copy configured (`--profile offsite`), `restore-test.sh` passed; storage folder and encryption key backed up
+- [ ] Monitoring: `/health` uptime check, log shipping, Prometheus (internal port + scrape token) or OTLP configured, alerts listed in section 8.1
 - [ ] Data retention periods reviewed (System > Reminders & retention) and matched to the organisation's record-keeping policy
 - [ ] Website integration applications: API keys generated, HMAC enabled, IP allowlists where possible
 - [ ] Provider credentials (SMTP/Zalo/SMS/Google Places) entered in the admin UI and tested; discovery sources reviewed for provider terms

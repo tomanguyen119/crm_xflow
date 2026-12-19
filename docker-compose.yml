@@ -1,4 +1,5 @@
-# xFlow AI CRM - single host deployment: SQL Server 2022 + API + web (nginx serving the SPA and proxying /api) + ClamAV (virus scan of uploads).
+# xFlow AI CRM - single host deployment: SQL Server 2022 + API + web (nginx serving the SPA and proxying /api) + ClamAV (virus scan of uploads)
+# + backup (scheduled full / differential / log backups, retention, restore tests) [+ backup-offsite: `--profile offsite`].
 #   cp .env.example .env   # then fill in every value
 #   docker compose up -d --build
 # See docs/DEPLOYMENT_GUIDE.md for production hardening, backups and scaling.
@@ -71,6 +72,63 @@ services:
       - api
     ports:
       - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+
+  # Scheduled SQL Server backups (deploy/backups/scripts/backup-scheduler.sh): full daily, differential every 6 h, log every
+  # 15 min, weekly DBCC CHECKDB, retention pruning, storage-folder archive with each full backup. BACKUP/RESTORE run inside
+  # SQL Server, so ./deploy/backups is mounted at the same path in both containers. Reuses the SQL Server image only for
+  # sqlcmd + bash (no second SQL Server is started). Restore test:  docker compose exec backup bash /var/opt/mssql/backup/scripts/restore-test.sh
+  backup:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    restart: unless-stopped
+    entrypoint: ["/bin/bash", "/var/opt/mssql/backup/scripts/backup-scheduler.sh"]
+    environment:
+      SQL_HOST: sqlserver
+      SQL_USER: ${BACKUP_SQL_USER:-sa}
+      SQL_PASSWORD: ${BACKUP_SQL_PASSWORD:-${MSSQL_SA_PASSWORD}}
+      BACKUP_DB: ${BACKUP_DB:-XFlowCrm}
+      BACKUP_DIR: /var/opt/mssql/backup
+      BACKUP_STORAGE_DIR: /app/storage
+      BACKUP_COMPRESSION: ${BACKUP_COMPRESSION:-true}
+      BACKUP_ENCRYPT_CERT: ${BACKUP_ENCRYPT_CERT:-}
+      BACKUP_FULL_AT: ${BACKUP_FULL_AT:-01:00}
+      BACKUP_DIFF_EVERY_HOURS: ${BACKUP_DIFF_EVERY_HOURS:-6}
+      BACKUP_LOG_EVERY_MINUTES: ${BACKUP_LOG_EVERY_MINUTES:-15}
+      BACKUP_CHECKDB_WEEKDAY: ${BACKUP_CHECKDB_WEEKDAY:-7}
+      BACKUP_RESTORE_TEST_WEEKDAY: ${BACKUP_RESTORE_TEST_WEEKDAY:-6}
+      BACKUP_RETENTION_FULL_DAYS: ${BACKUP_RETENTION_FULL_DAYS:-14}
+      BACKUP_RETENTION_DIFF_DAYS: ${BACKUP_RETENTION_DIFF_DAYS:-7}
+      BACKUP_RETENTION_LOG_DAYS: ${BACKUP_RETENTION_LOG_DAYS:-7}
+      BACKUP_RETENTION_STORAGE_DAYS: ${BACKUP_RETENTION_STORAGE_DAYS:-14}
+      TZ: ${BACKUP_TZ:-Asia/Ho_Chi_Minh}
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    volumes:
+      - ./deploy/backups:/var/opt/mssql/backup
+      - storage:/app/storage:ro
+    healthcheck:
+      test: ["CMD", "bash", "/var/opt/mssql/backup/scripts/backup-health.sh"]
+      interval: 5m
+      timeout: 30s
+      retries: 1
+      start_period: 15m
+
+  # Optional off-site copy of ./deploy/backups with rclone (S3 / Azure Blob / GCS / SFTP ...):
+  #   cp deploy/backups/rclone/rclone.conf.example deploy/backups/rclone/rclone.conf   # fill in, chmod 600
+  #   docker compose --profile offsite up -d
+  backup-offsite:
+    image: rclone/rclone:${RCLONE_TAG:-1.68}
+    profiles: ["offsite"]
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/var/opt/mssql/backup/scripts/offsite-sync.sh"]
+    environment:
+      BACKUP_DIR: /var/opt/mssql/backup
+      BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-offsite:xflow-crm-backups}
+      BACKUP_OFFSITE_EVERY_MINUTES: ${BACKUP_OFFSITE_EVERY_MINUTES:-15}
+      BACKUP_OFFSITE_RETENTION_DAYS: ${BACKUP_OFFSITE_RETENTION_DAYS:-90}
+    volumes:
+      - ./deploy/backups:/var/opt/mssql/backup:ro
+      - ./deploy/backups/rclone:/config/rclone:ro
 
 volumes:
   sqldata:

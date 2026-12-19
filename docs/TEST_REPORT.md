@@ -6,11 +6,11 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **908 / 908 pass**, 0 skip, ~70 s |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **914 / 914 pass**, 0 skip, ~3.5 phút trên máy dùng chung (19/12/2026) |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
-| Frontend unit | Vitest | **402 / 402 pass** (59 file) |
+| Frontend unit | Vitest | **408 / 408 pass** (61 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
-| E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **5 / 5 pass** — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
+| E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **6 / 6 pass** (dữ liệu tự tạo qua API trong `global-setup`, chạy cả trong CI — mục 6) — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
 | CI GitHub Actions (`.github/workflows/ci.yml`, Node 22) | GitHub | **3 / 3 job xanh** (backend, frontend, Docker image + compose) |
 
@@ -122,3 +122,39 @@ E2E_BASE_URL=http://localhost:4173 E2E_EMAIL=… E2E_PASSWORD=… E2E_PORTAL_EMA
 | Quét virus ClamAV | Bộ quét giả lập trả CLEAN/INFECTED | Bật ClamAV (`Storage:ClamAv`), upload tệp EICAR để kiểm tra |
 | Ký hợp đồng điện tử, webhook ngân hàng thật | Webhook HMAC giả lập | Kết nối nhà cung cấp, đối chiếu định dạng payload |
 | Docker image | Image API và web được build trên GitHub Actions (job `Docker images & compose` xanh); chưa chạy trên máy triển khai thật | `docker compose build && docker compose up` trên máy triển khai |
+
+## 6. Vận hành: E2E trong CI, backup, monitoring (gói opsdocs)
+
+- **E2E Playwright trong CI** (job `e2e` trong `.github/workflows/ci.yml`): SQL Server service, API bản publish (bootstrap admin, worker bật), bản build frontend chạy bằng `vite preview`. `e2e/global-setup.ts` tự tạo dữ liệu kiểm thử **qua API thật** (khách hàng, dự án + công việc có ngày, tài khoản cổng khách hàng, chiến dịch discovery), không chèn SQL và không phụ thuộc dữ liệu có sẵn. Thất bại → tải lên `playwright-report`, `test-results`, log API. Chạy cục bộ với cùng cấu hình: **6 / 6 pass**.
+- **Backup** (`deploy/backups`, service `backup` trong docker-compose): chạy thật trong container SQL Server 2022 trên database có dữ liệu: full → log → diff → log → CHECKDB thành công, `RESTORE VERIFYONLY` + checksum sha256 từng tệp; `backup-health.sh` ok; `restore-test.sh` khôi phục chuỗi full + diff + log vào database tạm, CHECKDB sạch, số dòng 10 bảng chính khớp; khôi phục theo thời điểm (`restore.sh --stopat`) đúng; scheduler tự chạy full + log theo lịch; đồng bộ off-site (`offsite-sync.sh`, rclone) chép `.bak/.trn` và **không** chép script/cấu hình rclone.
+- **Monitoring** (`TelemetryTests`, 4 test): `/metrics` (cổng riêng + scrape token) xuất chỉ số tuỳ biến `crm_outbox_events_total{result="processed"}` sau khi tạo lead và chạy dispatcher, cùng chỉ số HTTP server; thiếu/sai token hoặc dùng JWT nhân viên → 401; không cấu hình exporter → không đăng ký MeterProvider (no-op); bật Prometheus mà không có cổng riêng hoặc token → lỗi khi khởi động. Kiểm tra trên API chạy thật: cổng 9464 trả 45 dòng `crm_*`, `/metrics` trên cổng ứng dụng → 404.
+
+## 7. Hiệu năng (k6)
+
+Kịch bản `tools/perf/crm-perf.js` (chạy `tools/perf/run.sh`, hoặc workflow thủ công **Performance (k6)** `.github/workflows/perf.yml`). Script tự đăng ký một ứng dụng tích hợp `perf-<thời điểm>` qua API, tạo trước N lead qua API tích hợp, và vô hiệu hoá ứng dụng khi kết thúc — không chèn SQL.
+
+| Kịch bản | Nội dung | Ngưỡng p95 |
+|---|---|---|
+| `lead_intake` | `POST /api/integration/v1/leads` có API key + HMAC + Idempotency-Key, mỗi lần một người liên hệ khác | 800 ms |
+| `lists` | danh sách lead / cơ hội / dự án / khách hàng (trang 1, 20 dòng) | 500 ms |
+| `dashboards` | dashboard điều hành, sales, marketing, delivery; phân tích dự án, ticket | 1 500 ms |
+| `report_export` | xuất báo cáo xlsx | 2 500 ms |
+
+**Môi trường đo (19/12/2026):** API bản Release chạy trực tiếp (Kestrel, worker bật, Prometheus bật), SQL Server 2022 trong Docker cùng máy, k6 2.4 trong Docker (host network). Máy 4 vCPU / 15 GB **dùng chung với nhiều tiến trình build/test khác** (load average 10–17, RAM gần đầy trong lúc đo) — số liệu dưới đây là **cận dưới**, chỉ dùng để so sánh tương đối; cần đo lại trên máy staging riêng trước go-live.
+
+Lần đo chính: `PERF_VUS=5`, `PERF_INTAKE_VUS=3`, `PERF_DURATION=60s`, 200 lead tạo trước, các kịch bản chạy đồng thời:
+
+| Kịch bản | Request | RPS | p50 ms | p95 ms | p99 ms | Lỗi |
+|---|---|---|---|---|---|---|
+| lead_intake | 204 | 3.4 | 850 | 1 308 | 2 977 | 0% |
+| lists | 3 255 | 54.3 | 31 | 345 | 513 | 0% |
+| dashboards | 1 537 | 25.6 | 49 | 809 | 1 538 | 0% |
+| report_export | 3 747 | 62.5 | 21 | 175 | 273 | 0% |
+
+Đo tách riêng (30 s): lead_intake 1 VU — 6.2 rps, p50 153 / p95 337 ms; chỉ các kịch bản đọc 5 VU — lists 60 rps p95 351 ms, dashboards 31 rps p95 726 ms, export 60 rps p95 167 ms; 0% lỗi. Lần đo sớm hơn khi máy ít tải (2 VU, 15 s): intake p95 214 ms (15 rps), lists p95 38 ms, dashboards p95 48 ms, export p95 39 ms.
+
+Nhận xét:
+
+- Không có lỗi HTTP ở mọi mức tải đã thử; các kịch bản đọc đạt ngưỡng.
+- `lead_intake` vượt ngưỡng 800 ms khi chạy song song với tải đọc. Nguyên nhân chính: tiếp nhận lead được **tuần tự hoá có chủ đích** bằng `sp_getapplock` (khoá toàn cục `crm:lead-intake`, cộng khoá `crm:lead-assignment` cho phân công vòng tròn — chống tạo trùng khi cùng một người gửi từ nhiều website cùng lúc), nên thông lượng tối đa bị giới hạn bởi thời gian một giao dịch tiếp nhận (chống trùng, chấm điểm, phân công, outbox); thêm VU chỉ làm tăng thời gian chờ khoá. Website gửi lead với tần suất thấp (form người dùng), nên mức vài lead/giây là đủ; nếu cần cao hơn, có thể thu hẹp khoá theo khoá chống trùng (SĐT/email chuẩn hoá) thay vì khoá toàn cục.
+- Hàng đợi outbox (`crm_outbox_backlog`) tăng tới ~300 sự kiện trong lúc đo rồi được worker xử lý dần — theo dõi chỉ số này trên production (cảnh báo gợi ý trong DEPLOYMENT_GUIDE §8).

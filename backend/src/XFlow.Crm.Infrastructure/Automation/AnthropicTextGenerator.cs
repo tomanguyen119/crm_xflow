@@ -53,6 +53,7 @@ public sealed class AnthropicTextGenerator : IAiTextGenerator
         var json = await res.Content.ReadAsStringAsync(cts.Token);
         if (!res.IsSuccessStatusCode)
         {
+            Foundation.CrmTelemetry.RecordAiError("text");
             var msg = TryError(json) ?? "unexpected response";
             throw new HttpRequestException($"Anthropic API {(int)res.StatusCode}: {msg}", null, res.StatusCode);
         }
@@ -71,7 +72,9 @@ public sealed class AnthropicTextGenerator : IAiTextGenerator
             if (usage.TryGetProperty("input_tokens", out var i)) inTok = i.GetInt32();
             if (usage.TryGetProperty("output_tokens", out var o)) outTok = o.GetInt32();
         }
-        return new AiTextResult(text.ToString().Trim(), root.TryGetProperty("model", out var m) ? m.GetString() ?? model : model, inTok, outTok);
+        var servedModel = root.TryGetProperty("model", out var m) ? m.GetString() ?? model : model;
+        Foundation.CrmTelemetry.RecordAiUsage("text", servedModel, inTok ?? 0, outTok ?? 0);
+        return new AiTextResult(text.ToString().Trim(), servedModel, inTok, outTok);
     }
 
     private static string? TryError(string json)

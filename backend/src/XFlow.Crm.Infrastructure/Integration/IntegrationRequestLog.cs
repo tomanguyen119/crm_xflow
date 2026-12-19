@@ -5,6 +5,7 @@ using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Integration;
 using XFlow.Crm.Core.Security;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Foundation;
 
 namespace XFlow.Crm.Infrastructure.Integration;
 
@@ -40,6 +41,7 @@ public sealed class IntegrationRequestLog
     public async Task<long> LogRejectedAsync(long applicationId, string endpoint, string? clientKey, byte[] body, int httpStatus,
         string error, string? ip, string? userAgent, CancellationToken ct = default)
     {
+        CrmTelemetry.RecordIntegrationRequest(endpoint, IntegrationRequestStatuses.Rejected, httpStatus);
         await using var conn = await _db.OpenAsync(ct);
         return await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
 INSERT INTO intg.IntegrationRequests (ApplicationId, Endpoint, IdempotencyKey, ClientIdempotencyKey, RequestHash, PayloadJson, Status,
@@ -72,6 +74,7 @@ VALUES (@app, @endpoint, @key, @hash, @payload, 'PROCESSED', @httpStatus, @resul
             }, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition("UPDATE intg.IntegrationApplications SET LastRequestAt = @now WHERE Id = @app",
             new { now = _clock.UtcNow, app = caller.ApplicationId }, cancellationToken: ct));
+        CrmTelemetry.RecordIntegrationRequest(endpoint, IntegrationRequestStatuses.Processed, httpStatus);
         return id;
     }
 
@@ -93,7 +96,10 @@ WHERE ApplicationId = @app AND IdempotencyKey = @key", new { app = caller.Applic
                 if (!string.Equals(existing.RequestHash.Trim(), hash, StringComparison.OrdinalIgnoreCase) || existing.Endpoint != endpoint)
                     return new IdempotencyDecision.Conflict("Idempotency-Key was already used with a different request body.");
                 if (existing.Status == IntegrationRequestStatuses.Processed && existing.ResultJson is not null)
+                {
+                    CrmTelemetry.RecordIntegrationRequest(endpoint, "REPLAYED", existing.HttpStatus ?? 200);
                     return new IdempotencyDecision.Replay(existing.Id, existing.HttpStatus ?? 200, existing.ResultJson);
+                }
                 return new IdempotencyDecision.Conflict("A request with this Idempotency-Key is still being processed; retry later.");
             }
             try
@@ -123,20 +129,22 @@ VALUES (@app, @endpoint, @key, @key, @hash, @payload, 'ACCEPTED', @ip, @ua)",
         CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(ct);
-        await conn.ExecuteAsync(new CommandDefinition(@"
+        var endpoint = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(@"
 UPDATE intg.IntegrationRequests SET Status = 'PROCESSED', HttpStatus = @httpStatus, ResultJson = @resultJson, ResultEntityType = @entityType,
-    ResultEntityId = @entityId, IsDuplicateLead = @isDuplicateLead, ProcessedAt = @now WHERE Id = @requestId",
+    ResultEntityId = @entityId, IsDuplicateLead = @isDuplicateLead, ProcessedAt = @now OUTPUT INSERTED.Endpoint WHERE Id = @requestId",
             new { requestId, httpStatus, resultJson, entityType, entityId, isDuplicateLead, now = _clock.UtcNow }, cancellationToken: ct));
+        CrmTelemetry.RecordIntegrationRequest(endpoint ?? "", isDuplicateLead ? "DUPLICATE" : IntegrationRequestStatuses.Processed, httpStatus);
     }
 
     /// <summary>Marks the request REJECTED/FAILED and frees the idempotency key so that the website can retry with the same key.</summary>
     public async Task FailAsync(long requestId, string status, int httpStatus, string error, CancellationToken ct = default)
     {
         await using var conn = await _db.OpenAsync(CancellationToken.None);
-        await conn.ExecuteAsync(new CommandDefinition(@"
+        var endpoint = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(@"
 UPDATE intg.IntegrationRequests SET Status = @status, HttpStatus = @httpStatus, ErrorMessage = @error, IdempotencyKey = @freed, ProcessedAt = @now
-WHERE Id = @requestId",
+OUTPUT INSERTED.Endpoint WHERE Id = @requestId",
             new { requestId, status, httpStatus, error = Trunc(error, 2000), freed = Synthetic(status == IntegrationRequestStatuses.Rejected ? "rej" : "fail"), now = _clock.UtcNow },
             cancellationToken: CancellationToken.None));
+        CrmTelemetry.RecordIntegrationRequest(endpoint ?? "", status, httpStatus);
     }
 }

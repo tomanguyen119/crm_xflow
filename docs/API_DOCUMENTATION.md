@@ -1,6 +1,6 @@
 # API DOCUMENTATION — xFlow AI CRM
 
-> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **570 endpoint** trong 97 nhóm.
+> Danh mục endpoint được **sinh từ OpenAPI của API đang chạy** (`/swagger/v1/swagger.json`, bật bằng `Swagger:Enabled=true` hoặc môi trường Development; chạy lại `tools/gen-api-doc.py`). Tổng cộng **576 endpoint** trong 98 nhóm.
 > Hình dạng request/response chi tiết và quy tắc nghiệp vụ: `docs/API_CONTRACT.md` và `docs/modules/*.md`. Tích hợp website (API key + HMAC): `docs/INTEGRATION_GUIDE.md`. Swagger UI: `/swagger`.
 
 ## Quy ước chung
@@ -55,6 +55,17 @@
 | POST | `/api/v1/ai/conversations/{id}/messages` |  |
 | POST | `/api/v1/ai/conversations/{id}/messages/stream` |  |
 | POST | `/api/v1/ai/conversations/{id}/status` |  |
+
+## AiKnowledgeSources
+
+| Method | Path | Mô tả |
+|---|---|---|
+| GET | `/api/v1/ai/knowledge-sources` |  |
+| POST | `/api/v1/ai/knowledge-sources` |  |
+| GET | `/api/v1/ai/knowledge-sources/search` |  |
+| GET | `/api/v1/ai/knowledge-sources/{id}` |  |
+| PUT | `/api/v1/ai/knowledge-sources/{id}` |  |
+| DELETE | `/api/v1/ai/knowledge-sources/{id}` |  |
 
 ## AnalyticsReports
 

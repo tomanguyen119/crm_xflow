@@ -99,6 +99,7 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 builder.Services.AddHealthChecks();
+var telemetry = builder.Services.AddCrmTelemetry(cfg); // OpenTelemetry metrics/traces; no-op unless Telemetry:* is configured
 
 var app = builder.Build();
 FileScanningGuard.LogStartupWarning(fileScanning, app.Logger);
@@ -107,6 +108,7 @@ if (cfg.GetValue("Database:MigrateOnStartup", true))
     DatabaseMigrator.Migrate(connectionString, app.Logger, cfg.GetValue("Database:CreateIfMissing", false));
 
 app.UseExceptionHandler();
+app.UseCrmTelemetry(telemetry); // Prometheus scrape endpoint (port- and/or token-protected)
 if (app.Environment.IsDevelopment() || cfg.GetValue("Swagger:Enabled", false))
 {
     app.UseSwagger();

@@ -29,6 +29,7 @@ public static class AiModule
         services.AddScoped<AgentActionService>();
         services.AddScoped<AgentConversationService>();
         services.AddScoped<ManagementDigestService>();
+        services.AddScoped<KnowledgeSourceService>();
         services.AddScoped<IDomainEventHandler, AgentActionMessageHandler>();
 
         // tools (each runs as the calling user through the module services)

@@ -2226,6 +2226,21 @@ const en: Dict<typeof vi> = {
       days: '{{count}} days', minutes: '{{count}} minutes', seconds: '{{count}} seconds',
     },
   },
+  opsX: {
+    knowledge: {
+      title: 'AI knowledge sources', add: 'Add source', edit: 'Edit knowledge source', type: 'Source type', scope: 'Scope', agents: 'Agents',
+      enabled: 'Enabled', description: 'Description', productLine: 'Product line', allProductLines: 'All product lines', allAgents: 'Every agent with the knowledge tool',
+      hint: 'The search_kb tool of the AI agents only searches the enabled sources below. Project documents are returned only to users who can access the project.',
+      kbTag: 'Topic (article tag)', kbTagHint: 'Empty = every topic; e.g. timekeeping', publishedOnly: 'Published articles only',
+      publishedOnlyShort: 'published', includesDrafts: 'includes drafts', docType: 'Project document type', docTypeHint: 'e.g. User guide',
+      keywords: 'Keywords', keywordsHint: 'Topics this source answers, comma separated (required for a URL without a description)',
+      keywordsRequired: 'Enter keywords or a description so the AI can find this page', urlInvalid: 'Enter a public URL starting with http:// or https://',
+      agentsHint: 'None selected = every agent with the knowledge tool', empty: 'No knowledge source yet',
+      testTitle: 'Try a search as an agent', testPlaceholder: 'What to look for', test: 'Search',
+      testResult: 'Found {{articles}} articles, {{documents}} project documents, {{links}} links', noSourceForAgent: 'No source is enabled for this agent',
+      types: { KB_ARTICLES: 'Knowledge base articles', PROJECT_DOCUMENTS: 'Project documents', URL: 'Documentation page (URL)' },
+    },
+  },
 };
 
 export default en;

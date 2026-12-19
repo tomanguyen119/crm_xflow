@@ -278,13 +278,15 @@ WHERE x.MatchedKeywords > 0 ORDER BY x.MatchedKeywords DESC, COALESCE(x.Resolved
         string CustomerName, int MatchedKeywords, string? LastStaffComment);
 }
 
-/// <summary>search_kb → SupportService.SearchArticlesAsync.</summary>
+/// <summary>search_kb → KnowledgeSourceService.SearchAsync over the knowledge sources enabled in AI settings (ai.KnowledgeSources).</summary>
 public sealed class SearchKbTool : AgentToolBase
 {
-    private readonly SupportService _support;
-    public SearchKbTool(SupportService support) => _support = support;
+    private readonly KnowledgeSourceService _sources;
+    public SearchKbTool(KnowledgeSourceService sources) => _sources = sources;
     public override string Name => "search_kb";
-    public override string Description => "Search knowledge base articles by text and product line; returns title, excerpt, status and whether the article is public.";
+    public override string Description => "Search the knowledge sources enabled for this agent (knowledge base articles, project user guides / documents of " +
+        "projects the user can access, approved documentation URLs) by text and product line; returns articles (title, excerpt, status, public), " +
+        "documents (title, type, project) and links (title, url).";
     protected override string SchemaJson => """
     {"type":"object","properties":{"query":{"type":"string"},"productLine":{"type":"string","enum":["XFLOW","HRONLINE","CONBASE","LANDCORE","CUSTOM","SERVICE"]}},
      "required":["query"],"additionalProperties":false}
@@ -294,8 +296,11 @@ public sealed class SearchKbTool : AgentToolBase
 
     public override async Task<AgentToolResult> ExecuteAsync(ToolArgs a, AgentToolContext ctx, CancellationToken ct)
     {
-        var rows = (await _support.SearchArticlesAsync(a.RequiredString("query", 200), a.Code("productLine", ProductLines.All), ct)).Take(15).ToList();
-        return new AgentToolResult(new { count = rows.Count, articles = rows }, $"{rows.Count} KB articles",
-            rows.Select(r => new RecordRef("KB_ARTICLE", DynamicRow.Long((object)r, "Id"), null, DynamicRow.Str((object)r, "Title"))).ToList());
+        var r = await _sources.SearchAsync(a.RequiredString("query", 200), a.Code("productLine", ProductLines.All), ctx.AgentType, ct);
+        if (r.SourceCount == 0) return new AgentToolResult(new { count = 0, message = "No knowledge source is enabled for this agent (AI settings > Knowledge sources)." },
+            "no knowledge source enabled", Array.Empty<RecordRef>());
+        var count = r.Articles.Count + r.Documents.Count + r.Links.Count;
+        return new AgentToolResult(new { count, articles = r.Articles, documents = r.Documents, links = r.Links },
+            $"{r.Articles.Count} KB articles, {r.Documents.Count} documents, {r.Links.Count} links", r.Records);
     }
 }
