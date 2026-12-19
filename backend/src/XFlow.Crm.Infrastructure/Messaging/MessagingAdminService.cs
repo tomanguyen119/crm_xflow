@@ -81,14 +81,16 @@ public sealed class MessagingAdminService
     private readonly Ai.AiUsageLedger? _aiUsage;
     private readonly SmtpEmailProvider? _smtp;
     private readonly IEnumerable<Email.IEmailApiProvider> _emailApis;
+    private readonly IEnumerable<ISmsProviderAdapter> _smsAdapters;
     private readonly ILogger<MessagingAdminService> _log;
 
     public MessagingAdminService(IDbConnectionFactory db, IAuditWriter audit, ICurrentUser user, IProviderSettingsStore settings, IEmailProvider email,
         IZaloProvider zalo, ISmsProvider sms, IAiTextGenerator ai, EntityContextLoader loader, UnsubscribeKey unsubKey,
         ILogger<MessagingAdminService> log, Ai.AiUsageLedger? aiUsage = null, SmtpEmailProvider? smtp = null,
-        IEnumerable<Email.IEmailApiProvider>? emailApis = null)
+        IEnumerable<Email.IEmailApiProvider>? emailApis = null, IEnumerable<ISmsProviderAdapter>? smsAdapters = null)
     {
         _aiUsage = aiUsage; _log = log; _smtp = smtp; _emailApis = emailApis ?? Array.Empty<Email.IEmailApiProvider>();
+        _smsAdapters = smsAdapters ?? Array.Empty<ISmsProviderAdapter>();
         _db = db; _audit = audit; _user = user; _settings = settings; _email = email; _zalo = zalo; _sms = sms; _ai = ai; _loader = loader; _unsubKey = unsubKey;
     }
 
@@ -393,7 +395,10 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
         }
         var emailApi = _emailApis.FirstOrDefault(a => a.Schema == schema);
         if (ProviderSchemas.EmailApi.Contains(schema)) return await TestEmailApiAsync(schema, emailApi, input, ct);
-        var recipient = RecipientNormalizer.Normalize(schema.Channel, input.Recipient) ?? throw ValidationException.For("recipient", "Invalid recipient");
+        // each SMS provider card tests its own adapter (not the router), logged as channel SMS
+        var smsAdapter = ProviderSchemas.SmsProviders.Contains(schema) ? _smsAdapters.FirstOrDefault(a => a.Schema == schema) : null;
+        var logChannel = ProviderSchemas.SmsProviders.Contains(schema) ? Channels.Sms : schema.Channel;
+        var recipient = RecipientNormalizer.Normalize(logChannel, input.Recipient) ?? throw ValidationException.For("recipient", "Invalid recipient");
         const string subject = "xFlow AI CRM - kiểm tra kênh gửi";
         var text = input.Message ?? "Đây là tin nhắn kiểm tra cấu hình kênh gửi từ xFlow AI CRM.";
         if (schema == ProviderSchemas.Zalo && string.IsNullOrWhiteSpace(input.TemplateId))
@@ -403,16 +408,16 @@ OUTPUT INSERTED.Id VALUES (@channel, @recipient, @reason, @source)", new { chann
         var body = schema == ProviderSchemas.Zalo ? JsonSerializer.Serialize(input.TemplateData ?? new()) : schema == ProviderSchemas.Email ? $"<p>{System.Net.WebUtility.HtmlEncode(text)}</p>" : text;
         var logId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"INSERT INTO mkt.MessageDeliveryLogs (Channel, Purpose, Recipient, Subject, Body, Status, Error)
 OUTPUT INSERTED.Id VALUES (@ch, 'TRANSACTIONAL', @recipient, @subject, @body, 'QUEUED', @note)",
-            new { ch = schema.Channel, recipient, subject = schema == ProviderSchemas.Email ? subject : null, body, note = $"Provider test by user {_user.UserId}" }, cancellationToken: ct));
+            new { ch = logChannel, recipient, subject = schema == ProviderSchemas.Email ? subject : null, body, note = $"Provider test by user {_user.UserId}" }, cancellationToken: ct));
         ProviderTestResult result;
         try
         {
-            ProviderSendResult r = schema.Channel switch
+            ProviderSendResult r = logChannel switch
             {
                 // the SMTP card tests SMTP itself, whatever provider the default sending domain uses
                 Channels.Email => await (_smtp ?? _email).SendAsync(new EmailEnvelope(recipient, null, subject, body, new Dictionary<string, string>(), DeliveryLogId: logId), ct),
                 Channels.Zalo => await _zalo.SendAsync(new ZaloEnvelope(recipient, input.TemplateId!, input.TemplateData ?? new(), $"xflow-test-{logId}"), ct),
-                _ => await _sms.SendAsync(new SmsEnvelope(recipient, text, $"xflow-test-{logId}"), ct)
+                _ => await (smsAdapter ?? _sms).SendAsync(new SmsEnvelope(recipient, text, $"xflow-test-{logId}"), ct)
             };
             result = new ProviderTestResult(DeliveryStatuses.Sent, r.Provider, r.ProviderMessageId, null, logId);
         }

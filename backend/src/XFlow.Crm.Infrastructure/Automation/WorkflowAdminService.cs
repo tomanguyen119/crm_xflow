@@ -151,6 +151,9 @@ OUTPUT INSERTED.Id VALUES (@code, @name, @desc, @trigger, @triggerJson, @defJson
         var version = cur.VersionNo + 1;
         var canApprove = _user.Has(Permissions.AutomationApprove);
         var status = cur.Status == "ACTIVE" && !canApprove ? "DRAFT" : cur.Status;
+        // publishing straight to ACTIVE: Zalo ZNS templates that must be mapped are checked like on activation
+        if (status == "ACTIVE" && await Messaging.ZaloSms.ZaloNoticeWorkflowService.MappingErrorsAsync(conn, tx, WorkflowDefinition.Parse(defJson), ct) is { Count: > 0 } zaloErrors)
+            throw new ValidationException("Workflow definition is invalid", new Dictionary<string, string[]> { ["definition"] = zaloErrors.ToArray() });
         await conn.ExecuteAsync(new CommandDefinition(@"
 UPDATE wf.Workflows SET Code=@code, Name=@name, Description=@desc, TriggerEvent=@trigger, TriggerConfigJson=@triggerJson, DefinitionJson=@defJson, VersionNo=@version, Status=@status,
     MaxRunsPerEntityPerDay=@maxRuns, ApprovedBy=CASE WHEN @status='ACTIVE' THEN @uid ELSE NULL END,
@@ -186,7 +189,8 @@ UPDATE wf.WorkflowExecutions SET Status='CANCELLED', FinishedAt=SYSUTCDATETIME()
         {
             var def = WorkflowDefinition.Parse(cur.Definition.GetRawText());
             var errors = WorkflowConfigValidator.Validate(def, cur.TriggerEvent).Concat(await TemplateErrorsAsync(conn, tx, def, ct))
-                .Concat(TriggerConfig.Validate(cur.TriggerEvent, TriggerConfig.Parse(cur.TriggerConfig))).ToList();
+                .Concat(TriggerConfig.Validate(cur.TriggerEvent, TriggerConfig.Parse(cur.TriggerConfig)))
+                .Concat(await Messaging.ZaloSms.ZaloNoticeWorkflowService.MappingErrorsAsync(conn, tx, def, ct)).ToList();
             if (errors.Count > 0) throw new ValidationException("Workflow definition is invalid", new Dictionary<string, string[]> { ["definition"] = errors.ToArray() });
         }
         if (cur.Status == target) { await tx.RollbackAsync(ct); return cur; }

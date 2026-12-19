@@ -114,7 +114,8 @@ LEFT JOIN sec.Users pu ON pu.Id = v.PublishedBy LEFT JOIN sec.Users cu ON cu.Id 
         var errors = (ExtTriggers.IsKnown(src.TriggerEvent) ? Array.Empty<string>() : new[] { $"Unknown trigger event '{src.TriggerEvent}'" })
             .Concat(WorkflowConfigValidator.Validate(def, ExtTriggers.IsKnown(src.TriggerEvent) ? src.TriggerEvent : null))
             .Concat(await TemplateErrorsAsync(conn, tx, def, ct))
-            .Concat(TriggerConfig.Validate(src.TriggerEvent, TriggerConfig.Parse(src.TriggerConfigJson))).Distinct().ToArray();
+            .Concat(TriggerConfig.Validate(src.TriggerEvent, TriggerConfig.Parse(src.TriggerConfigJson)))
+            .Concat(await Messaging.ZaloSms.ZaloNoticeWorkflowService.MappingErrorsAsync(conn, tx, def, ct)).Distinct().ToArray();
         if (errors.Length > 0)
             throw new ValidationException($"Version {versionNo} no longer passes validation and cannot be published",
                 new Dictionary<string, string[]> { ["definition"] = errors });

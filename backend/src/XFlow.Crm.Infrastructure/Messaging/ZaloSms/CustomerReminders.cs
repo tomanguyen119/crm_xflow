@@ -3,6 +3,7 @@ using System.Globalization;
 using Dapper;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
+using XFlow.Crm.Core.Automation;
 using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Messaging;
@@ -18,6 +19,8 @@ namespace XFlow.Crm.Infrastructure.Messaging.ZaloSms;
 /// meetings / demos / consultations are reminded this many hours before the start (each value once). PaymentDueDays: unpaid installments
 /// of signed contracts are reminded this many Vietnamese calendar days before the due date (0 = on the due date). Only contacts that opted
 /// in (mkt.ContactReminderPreferences) receive reminders, on their chosen channel (Zalo ZNS, SMS, or Zalo with SMS fallback).
+/// The scanner only publishes <c>contact.appointment_reminder_due</c> / <c>contact.payment_reminder_due</c>; the messages are sent by the
+/// seeded system workflows CUSTOMER_APPOINTMENT_REMINDER_FLOW / CUSTOMER_PAYMENT_REMINDER_FLOW of the shared automation engine.
 /// </summary>
 public sealed record CustomerReminderSettings
 {
@@ -50,6 +53,8 @@ public sealed class ReminderPreferenceDto
     public long ContactId { get; set; }
     public bool AppointmentReminders { get; set; }
     public bool PaymentReminders { get; set; }
+    /// <summary>Service notices: contract signed, deployment milestones, support ticket updates, renewal and care messages.</summary>
+    public bool ServiceNotices { get; set; }
     public string Channel { get; set; } = ZaloSmsCodes.ReminderChannels.ZaloThenSms;
     public string? Phone { get; set; }
     public string? Source { get; set; }
@@ -62,9 +67,13 @@ public sealed class ReminderPreferenceInput
 {
     public bool AppointmentReminders { get; set; }
     public bool PaymentReminders { get; set; }
+    public bool ServiceNotices { get; set; }
     public string? Channel { get; set; }
+    public bool Any => AppointmentReminders || PaymentReminders || ServiceNotices;
 }
 
+/// <param name="AppointmentMessages">Appointment reminders handed to the automation engine (one per contact and reminder window).</param>
+/// <param name="PaymentMessages">Payment-due reminders handed to the automation engine.</param>
 public sealed record CustomerReminderRunResult(int AppointmentMessages, int PaymentMessages);
 
 public sealed record PortalPhoneState(string? VerifiedPhone, DateTime? VerifiedAt, bool ContactLinked, string? ContactName, ReminderPreferenceDto? Preferences);
@@ -80,13 +89,13 @@ public sealed class CustomerReminderService
     private readonly ICurrentUser _user;
     private readonly IAuditWriter _audit;
     private readonly IClock _clock;
-    private readonly IMessageService _messages;
+    private readonly IEventPublisher _events;
     private readonly OtpService _otp;
     private readonly ILogger<CustomerReminderService> _log;
 
-    public CustomerReminderService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, IMessageService messages, OtpService otp,
+    public CustomerReminderService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IClock clock, IEventPublisher events, OtpService otp,
         ILogger<CustomerReminderService> log)
-    { _db = db; _user = user; _audit = audit; _clock = clock; _messages = messages; _otp = otp; _log = log; }
+    { _db = db; _user = user; _audit = audit; _clock = clock; _events = events; _otp = otp; _log = log; }
 
     // ------------------------------------------------------------------ settings
     public async Task<SettingsEnvelope<CustomerReminderSettings>> GetSettingsAsync(CancellationToken ct)
@@ -122,7 +131,7 @@ JOIN crm.Customers cu ON cu.Id = ct.CustomerId WHERE ct.Id=@id AND ct.IsDeleted=
 
     private static async Task<ReminderPreferenceDto> LoadPreferenceAsync(IDbConnection conn, IDbTransaction? tx, long contactId, string? contactPhone, CancellationToken ct)
     {
-        var dto = await conn.QuerySingleOrDefaultAsync<ReminderPreferenceDto>(new CommandDefinition(@"SELECT ContactId, AppointmentReminders, PaymentReminders, Channel,
+        var dto = await conn.QuerySingleOrDefaultAsync<ReminderPreferenceDto>(new CommandDefinition(@"SELECT ContactId, AppointmentReminders, PaymentReminders, ServiceNotices, Channel,
     Phone, Source, OptInAt, UpdatedAt FROM mkt.ContactReminderPreferences WHERE ContactId=@contactId", new { contactId }, tx, cancellationToken: ct))
                   ?? new ReminderPreferenceDto { ContactId = contactId };
         dto.ContactPhone = contactPhone;
@@ -143,12 +152,13 @@ JOIN crm.Customers cu ON cu.Id = ct.CustomerId WHERE ct.Id=@id AND ct.IsDeleted=
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
         var c = await ScopedContactAsync(conn, tx, contactId, ct);
-        if ((input.AppointmentReminders || input.PaymentReminders) && RecipientNormalizer.NormalizeVnPhone(c.Phone ?? "") is null)
+        if (input.Any && RecipientNormalizer.NormalizeVnPhone(c.Phone ?? "") is null)
             throw new BusinessRuleException("reminder_phone_missing", "The contact has no valid Vietnamese mobile number.");
         var old = await LoadPreferenceAsync(conn, tx, contactId, c.Phone, ct);
         await UpsertAsync(conn, tx, contactId, input, channel, null, "STAFF", ct);
         await _audit.WriteAsync(conn, tx, "contact.reminder_preferences_updated", "CONTACT", contactId,
-            new { old.AppointmentReminders, old.PaymentReminders, old.Channel }, new { input.AppointmentReminders, input.PaymentReminders, channel, source = "STAFF" }, ct);
+            new { old.AppointmentReminders, old.PaymentReminders, old.ServiceNotices, old.Channel },
+            new { input.AppointmentReminders, input.PaymentReminders, input.ServiceNotices, channel, source = "STAFF" }, ct);
         await tx.CommitAsync(ct);
         return await LoadPreferenceAsync(conn, null, contactId, c.Phone, ct);
     }
@@ -163,14 +173,14 @@ JOIN crm.Customers cu ON cu.Id = ct.CustomerId WHERE ct.Id=@id AND ct.IsDeleted=
     private async Task UpsertAsync(IDbConnection conn, IDbTransaction tx, long contactId, ReminderPreferenceInput input, string channel, string? phone, string source,
         CancellationToken ct)
     {
-        var any = input.AppointmentReminders || input.PaymentReminders;
+        var any = input.Any;
         await conn.ExecuteAsync(new CommandDefinition(@"
 MERGE mkt.ContactReminderPreferences WITH (HOLDLOCK) AS t USING (SELECT @contactId AS ContactId) AS s ON t.ContactId = s.ContactId
-WHEN MATCHED THEN UPDATE SET AppointmentReminders=@appt, PaymentReminders=@pay, Channel=@channel, Phone=@phone, Source=@source,
+WHEN MATCHED THEN UPDATE SET AppointmentReminders=@appt, PaymentReminders=@pay, ServiceNotices=@service, Channel=@channel, Phone=@phone, Source=@source,
     OptInAt = CASE WHEN @any = 1 THEN COALESCE(t.OptInAt, @now) ELSE NULL END, UpdatedAt=@now, UpdatedBy=@uid
-WHEN NOT MATCHED THEN INSERT (ContactId, AppointmentReminders, PaymentReminders, Channel, Phone, Source, OptInAt, UpdatedAt, UpdatedBy)
-    VALUES (@contactId, @appt, @pay, @channel, @phone, @source, CASE WHEN @any = 1 THEN @now END, @now, @uid);",
-            new { contactId, appt = input.AppointmentReminders, pay = input.PaymentReminders, channel, phone, source, any, now = _clock.UtcNow, uid = _user.UserId },
+WHEN NOT MATCHED THEN INSERT (ContactId, AppointmentReminders, PaymentReminders, ServiceNotices, Channel, Phone, Source, OptInAt, UpdatedAt, UpdatedBy)
+    VALUES (@contactId, @appt, @pay, @service, @channel, @phone, @source, CASE WHEN @any = 1 THEN @now END, @now, @uid);",
+            new { contactId, appt = input.AppointmentReminders, pay = input.PaymentReminders, service = input.ServiceNotices, channel, phone, source, any, now = _clock.UtcNow, uid = _user.UserId },
             tx, cancellationToken: ct));
     }
 
@@ -234,18 +244,19 @@ WHERE Source='PORTAL' AND UpdatedBy=@uid;", new { uid, phone, now = _clock.UtcNo
                 throw new BusinessRuleException("portal_contact_not_linked", "Your account is not linked to a contact of your company. Please ask your account manager.");
             var phone = await conn.ExecuteScalarAsync<string?>(new CommandDefinition("SELECT Phone FROM mkt.PhoneVerifications WHERE UserId=@uid",
                 new { uid = u.UserId }, tx, cancellationToken: ct));
-            if ((input.AppointmentReminders || input.PaymentReminders) && phone is null)
+            if (input.Any && phone is null)
                 throw new BusinessRuleException("phone_not_verified", "Verify your phone number before turning reminders on.");
             var old = await LoadPreferenceAsync(conn, tx, contactId, null, ct);
             await UpsertAsync(conn, tx, contactId, input, channel, phone, "PORTAL", ct);
             await _audit.WriteAsync(conn, tx, "contact.reminder_preferences_updated", "CONTACT", contactId,
-                new { old.AppointmentReminders, old.PaymentReminders, old.Channel }, new { input.AppointmentReminders, input.PaymentReminders, channel, source = "PORTAL" }, ct);
+                new { old.AppointmentReminders, old.PaymentReminders, old.ServiceNotices, old.Channel },
+                new { input.AppointmentReminders, input.PaymentReminders, input.ServiceNotices, channel, source = "PORTAL" }, ct);
             await tx.CommitAsync(ct);
         }
         return await GetPortalStateAsync(ct);
     }
 
-    // ------------------------------------------------------------------ scanner
+    // ------------------------------------------------------------------ scanner (publishes events; the automation engine sends)
     private sealed class Recipient
     {
         public long ContactId { get; set; }
@@ -268,7 +279,12 @@ WHERE Source='PORTAL' AND UpdatedBy=@uid;", new { uid, phone, now = _clock.UtcNo
         public string? OwnerName { get; set; }
     }
 
-    /// <summary>Sends the due reminders (idempotent: every message carries a de-duplication key). Called by the workspace reminder worker.</summary>
+    /// <summary>
+    /// Publishes the due reminders as automation events (idempotent: one wf.ScheduledEventMarks row per contact and reminder window; a reminder
+    /// already sent directly before the move to the automation engine — delivery log with the former de-duplication key — is not repeated).
+    /// Nothing is published for a kind whose system workflow is not ACTIVE (pausing the workflow pauses the reminders). Called by the
+    /// workspace reminder worker and by "run now".
+    /// </summary>
     public async Task<CustomerReminderRunResult> RunAsync(DateTime now, CancellationToken ct = default)
     {
         CustomerReminderSettings s;
@@ -277,16 +293,25 @@ WHERE Source='PORTAL' AND UpdatedBy=@uid;", new { uid, phone, now = _clock.UtcNo
         if (!s.Enabled) return new CustomerReminderRunResult(0, 0);
         s = s.Normalized();
         var r = new CustomerReminderRunResult(await AppointmentsAsync(now, s, ct), await PaymentsAsync(now, s, ct));
-        if (r.AppointmentMessages + r.PaymentMessages > 0) _log.LogInformation("Customer reminders sent: {@Result}", r);
+        if (r.AppointmentMessages + r.PaymentMessages > 0) _log.LogInformation("Customer reminders queued for the automation engine: {@Result}", r);
         return r;
     }
 
     private const string RecipientSelect = @"SELECT ct.Id AS ContactId, ct.FullName, p.Phone, ct.Phone AS ContactPhone, p.Channel
 FROM mkt.ContactReminderPreferences p JOIN crm.Contacts ct ON ct.Id = p.ContactId AND ct.IsDeleted = 0";
 
+    private async Task<bool> WorkflowActiveAsync(string trigger, CancellationToken ct)
+    {
+        await using var conn = await _db.OpenAsync(ct);
+        var active = await conn.ExecuteScalarAsync<int>(new CommandDefinition(
+            "SELECT COUNT(*) FROM wf.Workflows WHERE TriggerEvent=@trigger AND Status='ACTIVE' AND IsDeleted=0", new { trigger }, cancellationToken: ct)) > 0;
+        if (!active) _log.LogInformation("Customer reminders for {Trigger} skipped: no ACTIVE workflow handles the event", trigger);
+        return active;
+    }
+
     private async Task<int> AppointmentsAsync(DateTime now, CustomerReminderSettings s, CancellationToken ct)
     {
-        if (s.AppointmentHoursBefore.Count == 0) return 0;
+        if (s.AppointmentHoursBefore.Count == 0 || !await WorkflowActiveAsync(ZaloSmsCodes.AppointmentReminderDue, ct)) return 0;
         var maxHours = s.AppointmentHoursBefore.Max();
         List<AppointmentRow> rows;
         await using (var conn = await _db.OpenAsync(ct))
@@ -311,13 +336,15 @@ WHERE p.AppointmentReminders = 1 AND (
             var local = VietnamTime.ToLocal(a.ActivityAt);
             foreach (var rc in recipients)
             {
-                var ctx = new Dictionary<string, object?>
+                var payload = new Dictionary<string, object?>
                 {
+                    ["kind"] = "APPOINTMENT", ["activityId"] = a.Id, ["window"] = window,
                     ["contactName"] = rc.FullName, ["subject"] = a.Subject, ["startAt"] = local.ToString("HH:mm dd/MM/yyyy", Vi),
                     ["startTime"] = local.ToString("HH:mm", Vi), ["startDate"] = local.ToString("dd/MM/yyyy", Vi), ["location"] = a.Location,
                     ["locationText"] = string.IsNullOrWhiteSpace(a.Location) ? "" : $" - {a.Location}", ["ownerName"] = a.OwnerName ?? "xFlow",
                 };
-                if (await SendAsync(rc, ZaloSmsCodes.AppointmentTemplate, s.Language, ctx, $"rem:appt:{a.Id}:{a.ActivityAt:yyyyMMddHHmm}:{window}:{rc.ContactId}", ct)) n++;
+                if (await PublishAsync(rc, ZaloSmsCodes.AppointmentReminderDue, $"appt:{a.Id}:{a.ActivityAt:yyyyMMddHHmm}:{window}",
+                        $"rem:appt:{a.Id}:{a.ActivityAt:yyyyMMddHHmm}:{window}:{rc.ContactId}", s.Language, payload, ct)) n++;
             }
         }
         return n;
@@ -325,7 +352,7 @@ WHERE p.AppointmentReminders = 1 AND (
 
     private async Task<int> PaymentsAsync(DateTime now, CustomerReminderSettings s, CancellationToken ct)
     {
-        if (s.PaymentDueDays.Count == 0) return 0;
+        if (s.PaymentDueDays.Count == 0 || !await WorkflowActiveAsync(ZaloSmsCodes.PaymentReminderDue, ct)) return 0;
         var today = VietnamTime.Today(now);
         List<(long PaymentScheduleId, long ContractId, string ContractCode, long CustomerId, string CustomerName, string? InstallmentName, DateTime DueDate, decimal RemainingAmount)> rows;
         await using (var conn = await _db.OpenAsync(ct))
@@ -344,43 +371,48 @@ WHERE Status IN ('PENDING','PARTIAL') AND RemainingAmount > 0 AND ContractStatus
                     new { r.CustomerId }, cancellationToken: ct))).ToList();
             foreach (var rc in recipients)
             {
-                var ctx = new Dictionary<string, object?>
+                var payload = new Dictionary<string, object?>
                 {
+                    ["kind"] = "PAYMENT", ["paymentScheduleId"] = r.PaymentScheduleId, ["contractId"] = r.ContractId, ["window"] = window,
                     ["contactName"] = rc.FullName, ["customerName"] = r.CustomerName, ["contractCode"] = r.ContractCode,
                     ["installmentName"] = r.InstallmentName ?? "", ["amount"] = r.RemainingAmount.ToString("N0", Vi), ["dueDate"] = r.DueDate.ToString("dd/MM/yyyy", Vi),
                     ["daysUntil"] = daysUntil,
                 };
-                if (await SendAsync(rc, ZaloSmsCodes.PaymentTemplate, s.Language, ctx, $"rem:pay:{r.PaymentScheduleId}:{r.DueDate:yyyyMMdd}:{window}:{rc.ContactId}", ct)) n++;
+                if (await PublishAsync(rc, ZaloSmsCodes.PaymentReminderDue, $"pay:{r.PaymentScheduleId}:{r.DueDate:yyyyMMdd}:{window}",
+                        $"rem:pay:{r.PaymentScheduleId}:{r.DueDate:yyyyMMdd}:{window}:{rc.ContactId}", s.Language, payload, ct)) n++;
             }
         }
         return n;
     }
 
-    /// <summary>A reminder already sent, or (Zalo with SMS fallback) already attempted on SMS.</summary>
-    private async Task<bool> AlreadyDoneAsync(string dedupe, string channel, CancellationToken ct)
-    {
-        await using var conn = await _db.OpenAsync(ct);
-        return await conn.ExecuteScalarAsync<int>(new CommandDefinition(@"SELECT COUNT(*) FROM mkt.MessageDeliveryLogs
-WHERE DedupeKey = @sms OR (DedupeKey = @zalo AND (@channel <> 'ZALO_THEN_SMS' OR Status IN ('SENT','DELIVERED')))",
-            new { sms = dedupe + ":SMS", zalo = dedupe + ":ZALO", channel }, cancellationToken: ct)) > 0;
-    }
-
-    /// <summary>Zalo first when chosen (falls back to SMS for ZALO_THEN_SMS when Zalo is blocked / fails / has no template). True when a message was sent.</summary>
-    private async Task<bool> SendAsync(Recipient rc, string template, string language, Dictionary<string, object?> ctx, string dedupe, CancellationToken ct)
+    /// <summary>
+    /// Marks (wf.ScheduledEventMarks: event, CONTACT, contact id, bucket) and publishes one reminder event in one transaction. The payload carries
+    /// the message data (flat keys used by the templates) and the recipient: reminderPhone (84…), reminderChannel, reminderLanguage.
+    /// False when already published, sent before the engine took over (legacy de-duplication key), or the contact has no valid mobile.
+    /// </summary>
+    private async Task<bool> PublishAsync(Recipient rc, string eventType, string bucket, string legacyDedupe, string language, Dictionary<string, object?> payload,
+        CancellationToken ct)
     {
         if (rc.PreferredPhone is not { } phone) return false;
-        if (await AlreadyDoneAsync(dedupe, rc.Channel, ct)) return false;
-        SendResult? zalo = null;
-        if (rc.Channel is ZaloSmsCodes.ReminderChannels.Zalo or ZaloSmsCodes.ReminderChannels.ZaloThenSms)
+        await using var conn = await _db.OpenAsync(ct);
+        if (await conn.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM mkt.MessageDeliveryLogs WHERE DedupeKey IN (@sms, @zalo)",
+                new { sms = legacyDedupe + ":SMS", zalo = legacyDedupe + ":ZALO" }, cancellationToken: ct)) > 0)
+            return false;
+        await using var tx = await conn.BeginTransactionAsync(ct);
+        if (!await MessagingAlerts.MarkOnceAsync(conn, tx, eventType, EntityTypes.Contact, rc.ContactId, bucket, ct))
         {
-            zalo = await _messages.SendAsync(new OutboundMessage(Channels.Zalo, MessagePurposes.Transactional, phone, template, language, ctx, "CONTACT", rc.ContactId,
-                null, dedupe + ":ZALO"), ct);
-            if (zalo.Status == DeliveryStatuses.Sent || rc.Channel == ZaloSmsCodes.ReminderChannels.Zalo) return zalo.Status == DeliveryStatuses.Sent;
+            await tx.RollbackAsync(ct);
+            return false;
         }
-        var sms = await _messages.SendAsync(new OutboundMessage(Channels.Sms, MessagePurposes.Transactional, phone, template, language, ctx, "CONTACT", rc.ContactId,
-            null, dedupe + ":SMS"), ct);
-        if (sms.Status != DeliveryStatuses.Sent)
-            _log.LogWarning("Customer reminder {Dedupe} to contact {ContactId} not sent: zalo {Zalo}, sms {Sms} {Reason}", dedupe, rc.ContactId, zalo?.Status, sms.Status, sms.BlockReason ?? sms.Error);
-        return sms.Status == DeliveryStatuses.Sent;
+        payload["contactId"] = rc.ContactId;
+        payload["reminderPhone"] = phone;
+        payload["reminderChannel"] = rc.Channel;
+        payload["reminderLanguage"] = language;
+        var eventId = await _events.PublishAsync(conn, tx, new DomainEventMessage(eventType, EntityTypes.Contact, rc.ContactId, payload), ct);
+        await conn.ExecuteAsync(new CommandDefinition(@"UPDATE wf.ScheduledEventMarks SET DomainEventId=@eventId
+WHERE EventType=@eventType AND EntityType=@entityType AND EntityId=@contactId AND Bucket=@bucket",
+            new { eventId, eventType, entityType = EntityTypes.Contact, contactId = rc.ContactId, bucket }, tx, cancellationToken: ct));
+        await tx.CommitAsync(ct);
+        return true;
     }
 }

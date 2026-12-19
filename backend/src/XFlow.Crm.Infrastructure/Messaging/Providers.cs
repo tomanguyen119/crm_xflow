@@ -144,8 +144,11 @@ public sealed class ZaloZnsProvider : IZaloProvider
 /// eSMS.vn brandname SMS (SendMultipleMessage_V4_post_json). Settings messaging.sms: apiKey, secretKey (encrypted), brandname,
 /// smsType (2 = brandname customer care), dailyLimit. CodeResult "100" means accepted.
 /// </summary>
-public sealed class EsmsSmsProvider : ISmsProvider
+public sealed class EsmsSmsProvider : ISmsProviderAdapter
 {
+    public string Code => SmsProviderCodes.Esms;
+    public ProviderSchema Schema => ProviderSchemas.Sms;
+
     public const string HttpClientName = "esms";
     private static readonly JsonSerializerOptions EsmsJson = new()
     {
