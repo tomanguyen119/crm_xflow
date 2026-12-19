@@ -1,0 +1,83 @@
+name: Performance (manual)
+
+# k6 load test (tools/perf/crm-perf.js) against an ephemeral API + SQL Server on the runner. Started manually only:
+# the numbers describe a 2-4 vCPU GitHub runner hosting SQL Server and the API together, compare runs with each other,
+# not with production sizing (see docs/TEST_REPORT.md "Performance").
+on:
+  workflow_dispatch:
+    inputs:
+      vus:
+        description: Virtual users per read scenario
+        default: "10"
+      intake_vus:
+        description: Virtual users posting leads
+        default: "3"
+      duration:
+        description: Duration per scenario (k6 syntax)
+        default: "60s"
+      seed_leads:
+        description: Leads created through the integration API before the run
+        default: "300"
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: "Ci_Passw0rd!2026"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci_Passw0rd!2026' -Q 'SELECT 1' -b"
+          --health-interval 10s --health-timeout 5s --health-retries 30 --health-start-period 20s
+    env:
+      PERF_EMAIL: "admin@perf.ci"
+      PERF_PASSWORD: "Perf-Admin-Passw0rd!2026"
+      PERF_BASE_URL: "http://localhost:5080"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish API
+        run: dotnet publish backend/src/XFlow.Crm.Api/XFlow.Crm.Api.csproj -c Release -o "$RUNNER_TEMP/api"
+      - name: Start API
+        working-directory: ${{ runner.temp }}/api
+        env:
+          ASPNETCORE_URLS: "http://127.0.0.1:5080"
+          ASPNETCORE_ENVIRONMENT: Production
+          ConnectionStrings__Crm: "Server=localhost,1433;Database=XFlowCrmPerf;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=true;Encrypt=false"
+          Database__CreateIfMissing: "true"
+          Workers__Enabled: "true"
+          Integration__RequireHttps: "false"   # plain HTTP on the runner's loopback only
+          Jwt__SigningKey: ci-perf-signing-key-0123456789-abcdefghijklm
+          Security__DataEncryptionKey: ci-perf-data-key-0123456789-abcdefghijklmno
+          Bootstrap__AdminEmail: ${{ env.PERF_EMAIL }}
+          Bootstrap__AdminPassword: ${{ env.PERF_PASSWORD }}
+          Storage__RootPath: ${{ runner.temp }}/storage
+          Logging__LogLevel__Default: Warning
+        run: |
+          nohup dotnet XFlow.Crm.Api.dll > "$RUNNER_TEMP/api.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:5080/health && exit 0; sleep 3; done
+          cat "$RUNNER_TEMP/api.log"; exit 1
+      - name: k6
+        env:
+          PERF_VUS: ${{ inputs.vus }}
+          PERF_INTAKE_VUS: ${{ inputs.intake_vus }}
+          PERF_DURATION: ${{ inputs.duration }}
+          PERF_SEED_LEADS: ${{ inputs.seed_leads }}
+        run: tools/perf/run.sh --quiet
+      - name: Upload k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: |
+            tools/perf/results
+            ${{ runner.temp }}/api.log
