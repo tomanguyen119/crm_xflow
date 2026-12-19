@@ -22,7 +22,7 @@ import { ConfirmDialog, Modal, PromptDialog } from '@/components/ui/Modal';
 import { Badge, BoolBadge, StatusBadge } from '@/components/ui/Badge';
 import { Tabs } from '@/components/ui/Tabs';
 import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
-import { ContractPicker, ProjectPicker, projectLabel, QuotationPicker, UserSelect } from '@/components/shared/pickers';
+import { ContractPicker, ProductSelect, ProjectPicker, projectLabel, QuotationPicker, UserSelect } from '@/components/shared/pickers';
 import { FilesPanel } from '@/components/shared/FilesPanel';
 import { TicketDiscussion } from '@/components/delivery/TicketDiscussion';
 import { SlaClock, useDuration } from '@/components/delivery/SlaClock';
@@ -32,6 +32,7 @@ import { TICKET_DRILL_KEYS, TicketGroupSelect } from '@/components/delivery/Dril
 import { AgreedDeadlineCard, AgreedDueInline, ConvertToOpportunityButton, SupportPackageBadge, SupportPackageSelect, TicketConversionsCard } from './sla/SupportSlaComponents';
 import { ChangeRequestKinds } from './sla/supportSla';
 import { AskAiButton } from '@/components/ai/AskAiButton';
+import { TicketBugsCard } from './bugs/TicketBugsCard';
 
 /** First response + resolution clocks of a ticket. */
 export function TicketSla({ t: tk, compact }: { t: TicketListItem; compact?: boolean }) {
@@ -253,6 +254,7 @@ export function TicketDetailPage() {
             </div>
           </Card>
           <AgreedDeadlineCard ticket={tk} />
+          <TicketBugsCard ticket={tk} />
           <TicketConversionsCard ticketId={id} />
           <Card title={t('common.details')}>
             <InfoGrid cols={1} items={[
@@ -399,19 +401,19 @@ export function SlaPoliciesPage() {
   const q = useQuery({ queryKey: ['sla-policies'], queryFn: () => api.get<SlaPolicy[]>('sla-policies') });
   const [editing, setEditing] = useState<SlaPolicy | null | 'new'>(null);
   const current = editing === 'new' ? null : editing;
-  const blank = { name: '', contractId: '', productLine: '', ticketType: '', priority: 'MEDIUM', firstResponseMinutes: '240', resolutionMinutes: '2880', businessHoursOnly: true, warningPercent: '80', isActive: true, supportPackage: '' };
+  const blank = { name: '', contractId: '', productLine: '', ticketType: '', priority: 'MEDIUM', firstResponseMinutes: '240', resolutionMinutes: '2880', businessHoursOnly: true, warningPercent: '80', isActive: true, supportPackage: '', productId: null as number | null };
   const [v, setV] = useState(blank);
   useEffect(() => {
     if (editing === null) return;
     setV(current ? { name: current.name, contractId: current.contractId?.toString() ?? '', productLine: current.productLine ?? '', ticketType: current.ticketType ?? '', priority: current.priority,
       firstResponseMinutes: String(current.firstResponseMinutes), resolutionMinutes: String(current.resolutionMinutes), businessHoursOnly: current.businessHoursOnly,
-      warningPercent: String(current.warningPercent), isActive: current.isActive, supportPackage: current.supportPackage ?? '' } : blank);
+      warningPercent: String(current.warningPercent), isActive: current.isActive, supportPackage: current.supportPackage ?? '', productId: current.productId ?? null } : blank);
   }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = useApiMutation({
     fn: () => {
       const body = { name: v.name.trim(), contractId: v.contractId ? Number(v.contractId) : null, productLine: v.productLine || null, ticketType: v.ticketType || null, priority: v.priority,
         firstResponseMinutes: Number(v.firstResponseMinutes), resolutionMinutes: Number(v.resolutionMinutes), businessHoursOnly: v.businessHoursOnly, warningPercent: Number(v.warningPercent), isActive: v.isActive,
-        supportPackage: v.supportPackage || null };
+        supportPackage: v.supportPackage || null, productId: v.productId };
       return current ? api.put(`sla-policies/${current.id}`, body) : api.post('sla-policies', body);
     },
     invalidate: [['sla-policies']],
@@ -438,6 +440,7 @@ export function SlaPoliciesPage() {
             <div className="flex flex-wrap gap-1 text-xs">
               {s.contractCode && <Badge tone="brand">{s.contractCode}</Badge>}
               <SupportPackageBadge code={s.supportPackage} />
+              {s.productName && <Badge tone="info">{s.productName}</Badge>}
               <Badge>{s.productLine ? label('productLine', s.productLine) : t('sla.anyValue')}</Badge>
               <Badge>{s.ticketType ? label('ticketType', s.ticketType) : t('sla.anyValue')}</Badge>
             </div>
@@ -460,6 +463,7 @@ export function SlaPoliciesPage() {
             onChange={(cid) => setV({ ...v, contractId: cid ? String(cid) : '' })} placeholder={t('sla.anyValue')} /></Field>
           <Field label={t('supportSla.package')} hint={t('supportSla.policyPackageHint')}><SupportPackageSelect value={v.supportPackage} placeholder={t('sla.anyValue')} onChange={(p) => setV({ ...v, supportPackage: p })} /></Field>
           <Field label={t('projects.productLine')}><EnumSelect group="productLine" codes={ProductLines} placeholder={t('sla.anyValue')} value={v.productLine} onChange={(e) => setV({ ...v, productLine: e.target.value })} /></Field>
+          <Field label={t('supportX.slaProduct')} hint={t('supportX.slaProductHint')}><ProductSelect value={v.productId} productLine={v.productLine || null} onChange={(pid) => setV({ ...v, productId: pid })} /></Field>
           <Field label={t('tickets.type')}><EnumSelect group="ticketType" codes={TicketTypes} placeholder={t('sla.anyValue')} value={v.ticketType} onChange={(e) => setV({ ...v, ticketType: e.target.value })} /></Field>
           <Field label={t('sla.firstResponse')} required hint={fr > 0 ? dur(fr) : undefined}><Input type="number" min={1} value={v.firstResponseMinutes} onChange={(e) => setV({ ...v, firstResponseMinutes: e.target.value })} /></Field>
           <Field label={t('sla.resolution')} required hint={rs > 0 ? dur(rs) : undefined} error={rs > 0 && fr > 0 && rs < fr ? t('validation.invalid') : undefined}><Input type="number" min={1} value={v.resolutionMinutes} onChange={(e) => setV({ ...v, resolutionMinutes: e.target.value })} /></Field>

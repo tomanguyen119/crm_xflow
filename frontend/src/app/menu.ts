@@ -2,7 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import {
   AtSign, BarChart3, Bell, CalendarDays, Boxes, Briefcase, Building2, CalendarRange, CheckSquare, ClipboardList, Contact, FileSignature, FileText, FolderKanban, Gauge,
   GitBranch, History, KeyRound, LayoutDashboard, LifeBuoy, ListChecks, Mail, MailX, Megaphone, Network, Radar, Receipt, ScrollText, Search, Send,
-  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle, MessageCircle, Smartphone,
+  Settings2, ShieldCheck, CalendarClock, SlidersHorizontal, Archive, Tags, Target, TrendingUp, UserCog, Users, Wallet, Webhook, Workflow, Globe, RefreshCcw, Database, Award, BookOpen, Filter, Tag, Bot, Inbox, Lightbulb, HeartPulse, Repeat, Shuffle, MessageCircle, Smartphone, Bug,
 } from 'lucide-react';
 import type { PermissionRequirement } from '@/lib/permissions';
 import { LeadNurturePerms, P } from '@/lib/permissions';
@@ -85,6 +85,7 @@ export const menu: MenuGroup[] = [
   {
     key: 'support', label: 'support', items: [
       { key: 'tickets', label: 'tickets', to: '/tickets', icon: LifeBuoy, perm: P.TicketsView },
+      { key: 'bugs', label: 'bugs', to: '/bugs', icon: Bug, perm: P.BugsView },
       { key: 'sla', label: 'slaPolicies', to: '/sla-policies', icon: Globe, perm: P.TicketsView },
       { key: 'kb', label: 'knowledgeBase', to: '/kb', icon: BookOpen, perm: P.TicketsView },
       { key: 'customerSuccess', label: 'customerSuccess', to: '/customer-success', icon: HeartPulse, perm: P.CustomerSuccessView },

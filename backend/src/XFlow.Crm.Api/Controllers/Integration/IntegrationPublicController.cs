@@ -58,4 +58,9 @@ public sealed class IntegrationPublicController : ControllerBase
     [HttpPost("licenses/verify")]
     [Consumes("application/json")]
     public async Task<IActionResult> VerifyLicense(CancellationToken ct) => ToResult(await _inbound.VerifyLicenseAsync(Caller, Body, ct));
+
+    /// <summary>Active users per installed product of a customer (scope usage.write); feeds customer health and upsell.</summary>
+    [HttpPost("usage")]
+    [Consumes("application/json")]
+    public async Task<IActionResult> ReportUsage(CancellationToken ct) => ToResult(await _inbound.ReportUsageAsync(Caller, Body, ct));
 }

@@ -15,7 +15,7 @@ public sealed record PublicEndpointInfo(string Method, string Path, string? Scop
 public static class IntegrationScopes
 {
     public const string LeadWrite = "lead.write", TrialWrite = "trial.write", EventsWrite = "events.write",
-        CustomerRead = "customer.read", LicenseRead = "license.read", LicenseActivate = "license.activate";
+        CustomerRead = "customer.read", LicenseRead = "license.read", LicenseActivate = "license.activate", UsageWrite = "usage.write";
 
     public static readonly IReadOnlyList<IntegrationScopeInfo> All = new[]
     {
@@ -26,6 +26,7 @@ public static class IntegrationScopes
         new IntegrationScopeInfo(CustomerRead, "Đọc trạng thái khách hàng", "Read the sync-safe status of a registration (lead status, trials, licences) of this application."),
         new IntegrationScopeInfo(LicenseRead, "Kiểm tra bản quyền", "Verify an activation key bound to an instance."),
         new IntegrationScopeInfo(LicenseActivate, "Kích hoạt bản quyền", "Activate a licence key on a domain / instance."),
+        new IntegrationScopeInfo(UsageWrite, "Gửi dữ liệu sử dụng sản phẩm", "Push active users per installed product of a customer (health score, upsell)."),
     };
 
     /// <summary>Scopes the four seeded websites had before scopes existed.</summary>
@@ -53,6 +54,7 @@ public static class IntegrationScopes
         new PublicEndpointInfo("GET", "customers/status", CustomerRead, "Trạng thái đăng ký theo externalRef / email (không dữ liệu nội bộ)."),
         new PublicEndpointInfo("POST", "licenses/activate", LicenseActivate, "Kích hoạt mã bản quyền trên domain / instance."),
         new PublicEndpointInfo("POST", "licenses/verify", LicenseRead, "Kiểm tra mã bản quyền đã kích hoạt."),
+        new PublicEndpointInfo("POST", "usage", UsageWrite, "Số người dùng hoạt động theo sản phẩm của khách hàng (theo mã số thuế / externalRef)."),
     };
 
     /// <summary>Scope required by a public endpoint (relative path, e.g. "trial-requests"); null = any authenticated application.</summary>

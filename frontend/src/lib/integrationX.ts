@@ -1,7 +1,7 @@
 import type { Tone } from '@/components/ui/Badge';
 
 /** Public API scopes (mirrors backend IntegrationScopes). */
-export const IntegrationScopeCodes = ['lead.write', 'trial.write', 'events.write', 'customer.read', 'license.read', 'license.activate'] as const;
+export const IntegrationScopeCodes = ['lead.write', 'trial.write', 'events.write', 'customer.read', 'license.read', 'license.activate', 'usage.write'] as const;
 export type IntegrationScope = (typeof IntegrationScopeCodes)[number];
 
 export const TrialStatusCodes = ['REQUESTED', 'ACTIVE', 'EXPIRED', 'CONVERTED', 'CANCELLED'] as const;

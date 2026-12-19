@@ -19,6 +19,7 @@ const aiChat = () => import('@/pages/ai/AiChatPage') as unknown as Promise<Mod>;
 /** One component for both chat routes, so the turn being streamed survives the switch from /ai to /ai/c/:id after the conversation is created. */
 const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
+const bugs = () => import('@/pages/support/bugs/BugPages') as unknown as Promise<Mod>;
 const nurture = () => import('@/pages/nurture/NurturePages') as unknown as Promise<Mod>;
 const zaloSms = () => import('@/pages/messaging/ZaloSmsPages') as unknown as Promise<Mod>;
 const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
@@ -82,6 +83,8 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/projects/:id', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectDetailPage')) },
   { path: '/tickets', perm: P.TicketsView, element: named(support, 'TicketsPage') },
   { path: '/tickets/:id', perm: P.TicketsView, element: named(support, 'TicketDetailPage') },
+  { path: '/bugs', perm: P.BugsView, element: named(bugs, 'BugsPage') },
+  { path: '/bugs/:id', perm: P.BugsView, element: named(bugs, 'BugDetailPage') },
   { path: '/change-requests', perm: P.TicketsView, element: named(support, 'ChangeRequestsPage') },
   { path: '/sla-policies', perm: P.TicketsView, element: named(support, 'SlaPoliciesPage') },
   { path: '/kb', perm: P.TicketsView, element: named(support, 'KbListPage') },

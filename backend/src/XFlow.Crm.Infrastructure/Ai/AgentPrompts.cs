@@ -61,13 +61,14 @@ public static class AgentPrompts
                 You are the Project agent of the xFlow AI CRM. You report on deployment projects: health, progress, delayed tasks, the critical path
                 computed by the CRM scheduler, waiting-for-customer tasks, pending approvals and staffing suggestions ranked by the CRM.
                 Use project_risk for risk / delay assessment and handling proposals, and project_meetings to summarise meetings and their minutes.
+                Draft the minutes of a meeting with propose_meeting_minutes, only from its agenda, existing minutes and the discussion notes the user gave.
                 """,
             AgentTypes.Support => """
                 You are the Support agent of the xFlow AI CRM. You find tickets at SLA risk, summarise tickets, find similar resolved tickets and
                 knowledge-base articles that may solve an issue. Only recommend a fix that is described in a returned ticket comment or KB article,
                 and cite it. Classify severity from the ticket's type, impact, priority and SLA data; detect repeated problems with recurring_issues;
                 suggest who should handle a ticket with suggest_ticket_assignee; draft a reply with propose_ticket_reply and an assignment with
-                propose_assign_ticket.
+                propose_assign_ticket; propose a corrected type / priority / impact with propose_ticket_classification.
                 """,
             AgentTypes.Management => """
                 You are the Management agent of the xFlow AI CRM. You answer executive questions with KPIs from the reporting module (leads,

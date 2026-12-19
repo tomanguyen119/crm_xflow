@@ -135,6 +135,8 @@ All tools call the existing module services (`LeadService`, `OpportunityService`
 | recurring_issues (repeated tickets by product/type, customer, keyword, reopened) | SUPPORT, MANAGEMENT | tickets.view |
 | suggest_ticket_assignee (skill, resolved share, open load of staff holding tickets.manage) | SUPPORT | tickets.view |
 | propose_ticket_reply, propose_assign_ticket | SUPPORT | ai.use (ticket loaded through `SupportService`) |
+| propose_ticket_classification (ticket type / priority / impact; refuses CLOSED tickets and an unchanged classification) | SUPPORT | ai.use (ticket loaded through `SupportService`) |
+| propose_meeting_minutes (minutes of a SCHEDULED / DONE project meeting) | PROJECT | ai.use + projects.view (meeting loaded through `ProjectMeetingService`) |
 | propose_quotation_draft | SALES | ai.use (customer/opportunity loaded within scope; prices from the price list) |
 | propose_campaign_draft | MARKETING | ai.use |
 | propose_template_draft (EMAIL/SMS) | MARKETING, SALES | ai.use |
@@ -184,6 +186,8 @@ and stores a row with status `PROPOSED`, payload, reason and entity reference. *
 | TEMPLATE_DRAFT | ai.actions.confirm + messaging.manage | `MessagingAdminService.CreateTemplateAsync` — an **inactive** EMAIL/SMS template (same validation as the admin screen) |
 | TICKET_REPLY | ai.actions.confirm + tickets.manage | `SupportService.AddCommentAsync` (public or internal comment) |
 | TICKET_ASSIGN | ai.actions.confirm + tickets.assign | `SupportService.AssignAsync` |
+| TICKET_CLASSIFY | ai.actions.confirm + tickets.manage | `SupportService.UpdateAsync` with the ticket's other fields unchanged. The payload keeps the type / priority / impact seen at proposal time; if the ticket changed since (or was closed) the action FAILS instead of overwriting (409 / 422 `ticket_closed`). SLA deadlines are recomputed by the normal update rules. |
+| MEETING_MINUTES | ai.actions.confirm + projects.view | `ProjectMeetingService.SaveMinutesAsync` — the confirming user must be able to edit the project's meetings (PM / project member rules, 403/404 otherwise); only SCHEDULED or DONE meetings (422 `meeting_cancelled`); the meeting status is not changed; audit `MINUTES` (source `ai-action:{id}`). |
 | SEND_MESSAGE (email / Zalo draft) | ai.actions.confirm + activities.manage | On confirm the action becomes `CONFIRMED` and an `ai.action_confirmed` outbox event is written in the same transaction; the `ai-action-message` handler sends through `IMessageService` (template, consent, unsubscribe and frequency rules, dedupe key `ai-action:{id}` so it is sent at most once) and marks the action `EXECUTED` or `FAILED`. |
 
 * List: `GET /api/v1/ai/actions?status=&agentType=&conversationId=&actionType=&mineOnly=&page=&pageSize=` — all filters and paging run in
@@ -270,7 +274,8 @@ a lead assignment unless the role also has leads.assign).
 content JSON, display text, in-context flag, stop reason, outcome COMPLETED/REFUSED/MAX_ITERATIONS/BUDGET_EXCEEDED/MAX_TOKENS/ERROR/WITHHELD/CANCELLED,
 refusal category, tokens, cost, citations, unverified numbers, unverified citations, withheld text) ·
 `ToolCalls` · `AgentActions` (code `AIA0000001`) · `Insights`. Migration `1070_AI_Agent_Draft_Actions.sql` extends
-`CK_AiAgentActions_Type` with QUOTATION_DRAFT, CAMPAIGN_DRAFT, TEMPLATE_DRAFT, TICKET_REPLY, TICKET_ASSIGN.
+`CK_AiAgentActions_Type` with QUOTATION_DRAFT, CAMPAIGN_DRAFT, TEMPLATE_DRAFT, TICKET_REPLY, TICKET_ASSIGN. Migration `1133_AI_Ticket_Classify_Meeting_Minutes.sql`
+adds TICKET_CLASSIFY and MEETING_MINUTES (tests: `tests/XFlow.Crm.Tests/Ai/AiClassificationMinutesTests.cs`).
 
 ## Tests
 

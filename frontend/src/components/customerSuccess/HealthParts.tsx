@@ -32,6 +32,7 @@ export function useFactorValue() {
       case 'OVERDUE_DEBT': return formatMoney(f.value);
       case 'INACTIVITY': return t('customerSuccess.days', { count: f.value });
       case 'LOW_CSAT': return `${formatNumber(f.value)} / 5`;
+      case 'LOW_USAGE': return `${formatNumber(f.value)}%`;
       default: return formatNumber(f.value);
     }
   };

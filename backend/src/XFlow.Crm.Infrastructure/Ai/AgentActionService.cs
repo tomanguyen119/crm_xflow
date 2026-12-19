@@ -79,6 +79,12 @@ public sealed record TemplateDraftPayload(string Code, string Channel, string Pu
     string? ProductLine);
 public sealed record TicketReplyPayload(long TicketId, string? TicketCode, string Body, bool IsInternal);
 public sealed record TicketAssignPayload(long TicketId, string? TicketCode, long? FromAssigneeUserId, string? FromAssigneeName, long AssigneeUserId, string AssigneeName);
+/// <summary>New classification of a ticket; From* is the classification when proposed (a later manual change makes the proposal stale).</summary>
+public sealed record TicketClassifyPayload(long TicketId, string? TicketCode, string FromTicketType, string FromPriority, string FromImpact,
+    string TicketType, string Priority, string Impact);
+/// <summary>Minutes drafted for a project meeting; CurrentMinutes is what the meeting held when proposed (shown to the human).</summary>
+public sealed record MeetingMinutesPayload(long ProjectId, string? ProjectCode, long MeetingId, string MeetingTitle, string MeetingStatus,
+    string? CurrentMinutes, string Minutes);
 
 /// <summary>
 /// Human-in-the-loop actions proposed by agents. Proposals change nothing; a user holding ai.actions.confirm AND the permission of the
@@ -103,15 +109,16 @@ public sealed class AgentActionService
     private readonly SupportService _support;
     private readonly CampaignService _campaigns;
     private readonly MessagingAdminService _messaging;
+    private readonly ProjectMeetingService _meetings;
     private readonly IClock _clock;
     private readonly ILogger<AgentActionService> _log;
 
     public AgentActionService(IDbConnectionFactory db, ICurrentUser user, IAuditWriter audit, IEventPublisher events, ITaskWriter taskWriter,
         LeadService leads, ContactService contacts, CustomerService customers, OpportunityService opportunities, ActivityService activities,
         IQuotationService quotations, ProjectService projects, SupportService support, CampaignService campaigns, MessagingAdminService messaging,
-        IClock clock, ILogger<AgentActionService> log)
+        ProjectMeetingService meetings, IClock clock, ILogger<AgentActionService> log)
     {
-        _campaigns = campaigns; _messaging = messaging;
+        _campaigns = campaigns; _messaging = messaging; _meetings = meetings;
         _db = db; _user = user; _audit = audit; _events = events; _taskWriter = taskWriter; _leads = leads; _contacts = contacts; _customers = customers;
         _opportunities = opportunities; _activities = activities; _quotations = quotations; _projects = projects; _support = support; _clock = clock; _log = log;
     }
@@ -129,6 +136,9 @@ public sealed class AgentActionService
         AgentActionTypes.TemplateDraft => new[] { AiPermissions.ActionsConfirm, Permissions.MessagingManage },
         AgentActionTypes.TicketReply => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsManage },
         AgentActionTypes.TicketAssign => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsAssign },
+        AgentActionTypes.TicketClassify => new[] { AiPermissions.ActionsConfirm, SupportPermissions.TicketsManage },
+        // writing minutes also requires being the PM or projects.manage (checked by ProjectMeetingService)
+        AgentActionTypes.MeetingMinutes => new[] { AiPermissions.ActionsConfirm, ProjectPermissions.View },
         _ => throw new ArgumentOutOfRangeException(nameof(actionType), actionType, "Unknown action type")
     };
 
@@ -297,6 +307,8 @@ WHERE Id=@id AND Status='PROPOSED'", new { id, me = _user.UserId, now = _clock.U
                 AgentActionTypes.TemplateDraft => await ExecTemplateDraftAsync(Payload<TemplateDraftPayload>(row), ct),
                 AgentActionTypes.TicketReply => await ExecTicketReplyAsync(Payload<TicketReplyPayload>(row), ct),
                 AgentActionTypes.TicketAssign => await ExecTicketAssignAsync(Payload<TicketAssignPayload>(row), ct),
+                AgentActionTypes.TicketClassify => await ExecTicketClassifyAsync(Payload<TicketClassifyPayload>(row), ct),
+                AgentActionTypes.MeetingMinutes => await ExecMeetingMinutesAsync(Payload<MeetingMinutesPayload>(row), row.Id, ct),
                 _ => throw new InvalidOperationException($"No executor for {row.ActionType}")
             };
             await CompleteAsync(id, result, ct);
@@ -431,6 +443,27 @@ UPDATE ai.AgentActions SET Status='FAILED', Error=@error, UpdatedAt=@now, Update
     {
         await _support.AssignAsync(p.TicketId, p.AssigneeUserId, ct);
         return new { ticketId = p.TicketId, assigneeUserId = p.AssigneeUserId, p.AssigneeName };
+    }
+
+    /// <summary>Applies the classification through SupportService.UpdateAsync (tickets.manage, SLA recalculated) keeping every other field.</summary>
+    private async Task<object> ExecTicketClassifyAsync(TicketClassifyPayload p, CancellationToken ct)
+    {
+        dynamic r = await _support.GetAsync(p.TicketId, ct);
+        var t = (IDictionary<string, object?>)r.ticket;
+        string? S(string k) => t[k]?.ToString();
+        if (S("TicketType") != p.FromTicketType || S("Priority") != p.FromPriority || S("Impact") != p.FromImpact)
+            throw new ConflictException($"Ticket {p.TicketCode} was reclassified after this proposal; ask the agent again.");
+        if (S("Status") == TicketStatuses.Closed)
+            throw new BusinessRuleException("ticket_closed", $"Ticket {p.TicketCode} is closed.");
+        await _support.UpdateAsync(p.TicketId, new UpdateTicketRequest(S("Title")!, S("Description") ?? "", p.TicketType, p.Impact, p.Priority,
+            t["ProductId"] as long?, S("SoftwareVersion"), t["ContractId"] as long?, t["ProjectId"] as long?, S("rowVersion")!), ct);
+        return new { ticketId = p.TicketId, p.TicketType, p.Priority, p.Impact };
+    }
+
+    private async Task<object> ExecMeetingMinutesAsync(MeetingMinutesPayload p, long actionId, CancellationToken ct)
+    {
+        await _meetings.SaveMinutesAsync(p.ProjectId, p.MeetingId, p.Minutes, $"ai-action:{actionId}", ct);
+        return new { projectId = p.ProjectId, meetingId = p.MeetingId, minutesLength = p.Minutes.Length };
     }
 
     private async Task<AgentActionDto> ConfirmTaskAsync(Row row, string? note, CancellationToken ct)

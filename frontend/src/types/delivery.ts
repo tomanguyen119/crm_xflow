@@ -79,6 +79,7 @@ export interface TicketDetail { ticket: Ticket; comments: Comment[]; history: Ti
 export interface SlaPolicy {
   id: number; name: string; contractId?: number | null; contractCode?: string | null; productLine?: string | null; ticketType?: string | null; priority: string;
   firstResponseMinutes: number; resolutionMinutes: number; businessHoursOnly: boolean; warningPercent: number; isActive: boolean; supportPackage?: string | null;
+  productId?: number | null; productCode?: string | null; productName?: string | null;
 }
 export interface KbArticle { id: number; title: string; body?: string; excerpt?: string; productLine?: string | null; tags?: string | null; isPublic: boolean; status: string; viewCount: number; createdAt?: string; updatedAt?: string | null }
 

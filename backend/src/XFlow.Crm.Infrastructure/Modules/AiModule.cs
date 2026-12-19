@@ -79,6 +79,8 @@ public static class AiModule
         services.AddScoped<IAgentTool, ProposeQuotationDraftTool>();
         services.AddScoped<IAgentTool, ProposeCampaignDraftTool>();
         services.AddScoped<IAgentTool, ProposeTemplateDraftTool>();
+        services.AddScoped<IAgentTool, ProposeTicketClassificationTool>();
+        services.AddScoped<IAgentTool, ProposeMeetingMinutesTool>();
         services.AddScoped<AgentToolRegistry>();
 
         services.AddActorOverride();

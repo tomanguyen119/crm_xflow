@@ -231,6 +231,7 @@ function OrgUsage({ budget }: { budget: AiBudget }) {
 
 const VALUE_GROUPS: Record<string, EnumGroup> = {
   status: 'leadStatus', priority: 'priority', activityType: 'activityType', channel: 'channel', quotationType: 'quotationType', purpose: 'purpose',
+  ticketType: 'ticketType', ticketPriority: 'ticketPriority', ticketImpact: 'ticketPriority',
 };
 
 function PreviewValue({ row, value }: { row: PreviewRow; value: unknown }) {
@@ -256,7 +257,7 @@ export function ActionPreview({ action }: { action: AgentAction }) {
     <dl className="grid grid-cols-[minmax(7rem,auto)_1fr] gap-x-3 gap-y-1 text-sm" data-testid="action-preview">
       {rows.map((r) => (
         <div key={r.label} className="contents">
-          <dt className="text-slate-500">{tx(`ai.preview.${r.label}`, { defaultValue: tx(`aiX.preview.${r.label}`, { defaultValue: r.label }) })}</dt>
+          <dt className="text-slate-500">{tx(`ai.preview.${r.label}`, { defaultValue: tx(`aiX.preview.${r.label}`, { defaultValue: tx(`supportX.aiPreview.${r.label}`, { defaultValue: r.label }) }) })}</dt>
           <dd className="min-w-0 text-slate-800">
             {'from' in r ? (
               r.multiline ? (

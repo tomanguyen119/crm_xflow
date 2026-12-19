@@ -26,6 +26,14 @@ PROJECT_MANAGER, SUPPORT, ACCOUNTANT), `customer_success.manage` (ADMIN, SALES_M
 - Worker quét định kỳ gọi `RefreshStatusesAsync` (chuyển ACTIVE → EXPIRED khi hết hạn, và ngược lại nếu gia hạn).
 - `PUT /customer-success/installed-products/{id}/usage` ghi nhận số người dùng thực tế (0..1.000.000 hoặc `null` để xoá, `rowVersion` tuỳ chọn → 409 khi xung đột). Audit `INSTALLED_PRODUCT_USAGE`. Hệ thống chưa có API đo lượng sử dụng từ sản phẩm nên số này do CS/triển khai nhập.
 
+### 2b. Dữ liệu sử dụng từ API (migration `1132_Customer_Product_Usage.sql`)
+- Sản phẩm / website của khách gửi số người dùng đang hoạt động qua API công khai `POST /api/integration/v1/usage` (scope `usage.write`, xem `docs/INTEGRATION_GUIDE.md` mục 14b; `Infrastructure/CustomerSuccess/ProductUsageService.cs`).
+- Khách hàng được xác định bằng mã số thuế và/hoặc `externalRef` mà **chính ứng dụng** đã đăng ký (lead hoặc dùng thử đã chuyển thành khách hàng); hai cách trỏ tới hai khách khác nhau, hoặc `externalRef` khớp nhiều khách → 422 `customer_mismatch`; không tìm thấy → 404.
+- Mỗi mục (`productCode`, `moduleCode` tuỳ chọn, `activeUsers` 0..1.000.000) gắn vào dòng installed base ACTIVE mới nhất của sản phẩm/phân hệ (ưu tiên LICENSE). Mọi lần đo được lưu ở `cs.CustomerProductUsage` (nguồn API/MANUAL, thời điểm đo, ứng dụng gửi; gửi lại đúng lần đo của cùng ứng dụng → `duplicate`, không ghi hai lần). Lần đo **mới nhất** cập nhật `cs.CustomerProducts.ActiveUsers` (+ `ActiveUsersSource`, `ActiveUsersMeasuredAt`); lần đo cũ hơn chỉ lưu lịch sử (`history_only`). Sản phẩm khách không dùng → `not_installed`.
+- Ghi nhận tay (`PUT installed-products/{id}/usage`) cũng ghi một dòng lịch sử nguồn MANUAL. Customer 360 hiển thị nhãn "API" khi số liệu đến từ API.
+- Có cập nhật → audit `CUSTOMER_USAGE_REPORTED` (entity `CUSTOMER`) và tính lại điểm sức khỏe; số liệu này dùng cho yếu tố `LOW_USAGE` và gợi ý bán thêm `NEAR_LICENCE_LIMIT`.
+- Kiểm thử: `tests/XFlow.Crm.Tests/CustomerSuccess/ProductUsageApiTests.cs`.
+
 ## 3. Điểm sức khỏe
 `Score = 100 − Σ(trọng số × mức độ)`, mức độ mỗi yếu tố 0..1, tổng trọng số phải = 100 (`HealthScorer`, thuần, có unit test).
 
@@ -37,6 +45,7 @@ PROJECT_MANAGER, SUPPORT, ACCOUNTANT), `customer_success.manage` (ADMIN, SALES_M
 | `LOW_CSAT` | 15 | CSAT trung bình trong `csatLookbackDays` (180) dưới `csatTarget` (4): (target − avg)/(target − 1). Không có đánh giá → 0. |
 | `LATE_PROJECTS` | 15 | Dự án trễ (`DeliveryFilters.ProjectLate`) hoặc RED → 1; chỉ AMBER → 0,5. |
 | `INACTIVITY` | 10 | Số ngày từ hoạt động gần nhất (`crm.Activities`, hoặc ngày tạo khách): tuyến tính từ `inactivityWarnDays` (30) đến `inactivityFullDays` (90). |
+| `LOW_USAGE` | 0 (tắt) | Tỷ lệ người dùng thực tế / số lượng bản quyền thấp nhất trong các dòng LICENSE đang hiệu lực (số lượng > 0) có số liệu cập nhật trong `usageLookbackDays` (90): dưới `lowUsageThresholdPercent` (30 %) → (ngưỡng − tỷ lệ)/ngưỡng. Không có số liệu → 0. Mặc định trọng số 0 để điểm của khách không đổi cho tới khi quản trị viên chủ động chia lại trọng số (tổng vẫn phải = 100). |
 | `EXPIRING_SERVICES` | 10 | Hợp đồng có bảo hành/bảo trì hết hạn trong `expiringWithinDays` (60) mà chưa có hợp đồng khác gia hạn → 1. |
 
 Mức: `HEALTHY` ≥ `healthyMinScore` (70), `AT_RISK` ≥ `atRiskMinScore` (40), còn lại `CRITICAL`. `licenceUsageThresholdPercent` (90) dùng cho gợi ý bán thêm.

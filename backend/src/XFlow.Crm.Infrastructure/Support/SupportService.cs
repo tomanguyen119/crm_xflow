@@ -29,14 +29,15 @@ public sealed record SatisfactionRequest(int Score, string? Note);
 public sealed record ConvertToChangeRequest(string? Title, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string? Kind = null);
 public sealed record ConvertToProjectTaskRequest(long ProjectId, long? PhaseId, long? AssigneeUserId, DateTime? DueDate);
 public sealed record SlaPolicyRequest(string Name, long? ContractId, string? ProductLine, string? TicketType, string Priority,
-    int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive, string? SupportPackage = null);
+    int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent, bool IsActive, string? SupportPackage = null,
+    long? ProductId = null);
 /// <summary>Full update of a change request. <paramref name="Reason"/> is mandatory for REJECTED/CANCELLED and for turning billable work into free work.</summary>
 public sealed record ChangeRequestUpdate(string Title, string? Description, decimal? EstimatedEffortDays, decimal? EstimatedCost, bool IsBillable, string Status,
     long? QuotationId, string? Reason = null);
 public sealed record KnowledgeArticleRequest(string Title, string Body, string? ProductLine, string? Tags, bool IsPublic, string Status);
 
 /// <summary>
-/// Support desk: tickets (portal + staff), SLA by contract/product/type/priority with business hours and pause while
+/// Support desk: tickets (portal + staff), SLA by contract/product/package/product line/type/priority with business hours and pause while
 /// waiting for the customer, comments, history, scope check against warranty/maintenance, change requests, knowledge base.
 /// Customer users only ever see their own company's tickets and never internal comments.
 /// </summary>
@@ -63,13 +64,13 @@ public sealed class SupportService
 
     private void RequireStaff(string permission) { if (IsCustomer || !_user.Has(permission)) throw new ForbiddenException(); }
 
-    private sealed record TicketRow(long Id, string Code, long CustomerId, long? ContractId, string? ProductLine, string TicketType, string Priority, string Status,
+    private sealed record TicketRow(long Id, string Code, long CustomerId, long? ContractId, long? ProductId, string? ProductLine, string TicketType, string Priority, string Status,
         long? AssigneeUserId, long? RequesterUserId, long? SlaPolicyId, DateTime CreatedAt, DateTime? FirstRespondedAt, DateTime? SlaPausedAt, int SlaPausedMinutes,
         DateTime? ResolutionDueAt, DateTime? FirstResponseDueAt, string Title, string ScopeDecision, DateTime? ResolvedAt, int? SlaResolutionRemainingMinutes);
 
     private async Task<TicketRow> LoadAsync(SqlConnection c, long id, IDbTransaction? tx = null, bool forUpdate = false)
     {
-        var t = await c.QuerySingleOrDefaultAsync<TicketRow>($@"SELECT Id, Code, CustomerId, ContractId, ProductLine, TicketType, Priority, Status, AssigneeUserId, RequesterUserId,
+        var t = await c.QuerySingleOrDefaultAsync<TicketRow>($@"SELECT Id, Code, CustomerId, ContractId, ProductId, ProductLine, TicketType, Priority, Status, AssigneeUserId, RequesterUserId,
 SlaPolicyId, CreatedAt, FirstRespondedAt, SlaPausedAt, SlaPausedMinutes, ResolutionDueAt, FirstResponseDueAt, Title, ScopeDecision, ResolvedAt,
 SlaResolutionRemainingMinutes
 FROM sup.Tickets {(forUpdate ? "WITH (UPDLOCK)" : "")} WHERE Id=@id AND IsDeleted=0", new { id }, tx);
@@ -173,7 +174,7 @@ ORDER BY ct.SignedAt DESC", new { customerId, r.ProductId }, tx);
 
         var now = _clock.UtcNow;
         var package = await SupportPackageResolver.ResolveAsync(c, tx, customerId, contractId, VietnamTime.Today(_clock));
-        var policy = await MatchPolicyAsync(c, tx, contractId, package, productLine, r.TicketType, priority);
+        var policy = await MatchPolicyAsync(c, tx, contractId, r.ProductId, package, productLine, r.TicketType, priority);
         var (respDue, resolDue) = policy is null ? ((DateTime?)null, (DateTime?)null)
             : (_sla.AddMinutes(now, policy.FirstResponseMinutes, policy.BusinessHoursOnly), _sla.AddMinutes(now, policy.ResolutionMinutes, policy.BusinessHoursOnly));
         var scope = await SuggestScopeAsync(c, tx, contractId, r.TicketType);
@@ -203,19 +204,20 @@ OUTPUT INSERTED.Id VALUES (@customerId, @contractId, @ProjectId, @ProductId, @pr
     private sealed record PolicyRow(long Id, int FirstResponseMinutes, int ResolutionMinutes, bool BusinessHoursOnly, int WarningPercent);
 
     /// <summary>
-    /// Most specific active policy for the priority: contract (16) &gt; support package (8) &gt; product line (4) &gt; ticket type (2); unset
-    /// fields match anything. A policy bound to a support package only applies to tickets whose customer has that package on an active
+    /// Most specific active policy for the priority: contract (32) &gt; product (16) &gt; support package (8) &gt; product line (4) &gt; ticket type (2);
+    /// unset fields match anything. A policy bound to a support package only applies to tickets whose customer has that package on an active
     /// contract (<see cref="SupportPackageResolver"/>); without a package the default (package-less) policies apply.
     /// </summary>
-    private static async Task<PolicyRow?> MatchPolicyAsync(SqlConnection c, IDbTransaction tx, long? contractId, string? package, string? productLine, string ticketType, string priority) =>
+    private static async Task<PolicyRow?> MatchPolicyAsync(SqlConnection c, IDbTransaction tx, long? contractId, long? productId, string? package, string? productLine,
+        string ticketType, string priority) =>
         await c.QueryFirstOrDefaultAsync<PolicyRow>(@"
 SELECT TOP 1 Id, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent FROM sup.SlaPolicies
 WHERE IsActive=1 AND Priority=@priority
-  AND (ContractId IS NULL OR ContractId=@contractId) AND (SupportPackage IS NULL OR SupportPackage=@package)
+  AND (ContractId IS NULL OR ContractId=@contractId) AND (ProductId IS NULL OR ProductId=@productId) AND (SupportPackage IS NULL OR SupportPackage=@package)
   AND (ProductLine IS NULL OR ProductLine=@productLine) AND (TicketType IS NULL OR TicketType=@ticketType)
-ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 16 ELSE 0 END + CASE WHEN SupportPackage IS NOT NULL THEN 8 ELSE 0 END
+ORDER BY (CASE WHEN ContractId IS NOT NULL THEN 32 ELSE 0 END + CASE WHEN ProductId IS NOT NULL THEN 16 ELSE 0 END + CASE WHEN SupportPackage IS NOT NULL THEN 8 ELSE 0 END
   + CASE WHEN ProductLine IS NOT NULL THEN 4 ELSE 0 END + CASE WHEN TicketType IS NOT NULL THEN 2 ELSE 0 END) DESC, Id",
-            new { contractId, package, productLine, ticketType, priority }, tx);
+            new { contractId, productId, package, productLine, ticketType, priority }, tx);
 
     /// <summary>
     /// Suggests (never decides) whether work is covered: defects under active warranty/maintenance are IN_SCOPE; change/feature/upgrade
@@ -263,10 +265,10 @@ ProductId=@ProductId, ProductLine=@productLine, SoftwareVersion=@SoftwareVersion
 WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType, r.Impact, r.Priority, r.ProductId, productLine, r.SoftwareVersion, r.ContractId, r.ProjectId,
             uid = _user.UserId, rv = Convert.FromBase64String(r.RowVersion) }, tx);
         if (n == 0) throw new ConflictException("The ticket was modified by someone else. Reload and try again.");
-        if (t.Priority != r.Priority || t.TicketType != r.TicketType)
+        if (t.Priority != r.Priority || t.TicketType != r.TicketType || t.ProductId != r.ProductId)
         {
             await History(c, tx, id, "Priority", t.Priority, r.Priority, "SLA recalculated");
-            await RecalculateSlaAsync(c, tx, id, t.CustomerId, r.ContractId, productLine, r.TicketType, r.Priority, t.CreatedAt, t.SlaPausedMinutes);
+            await RecalculateSlaAsync(c, tx, id, t.CustomerId, r.ContractId, r.ProductId, productLine, r.TicketType, r.Priority, t.CreatedAt, t.SlaPausedMinutes);
         }
         await _audit.WriteAsync(c, tx, "UPDATE", "TICKET", id, null, r with { RowVersion = "" }, ct);
         await tx.CommitAsync(ct);
@@ -279,10 +281,11 @@ WHERE Id=@id AND RowVersion=@rv", new { id, r.Title, r.Description, r.TicketType
     /// remaining minutes are cleared so that the resume uses the new deadline). The deadlines are based on the current holiday
     /// calendar version (SlaHolidayChangeId).
     /// </summary>
-    private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long customerId, long? contractId, string? productLine, string type, string priority, DateTime createdAt, int pausedMinutes)
+    private async Task RecalculateSlaAsync(SqlConnection c, IDbTransaction tx, long id, long customerId, long? contractId, long? productId, string? productLine, string type,
+        string priority, DateTime createdAt, int pausedMinutes)
     {
         var package = await SupportPackageResolver.ResolveAsync(c, tx, customerId, contractId, VietnamTime.Today(_clock));
-        var policy = await MatchPolicyAsync(c, tx, contractId, package, productLine, type, priority);
+        var policy = await MatchPolicyAsync(c, tx, contractId, productId, package, productLine, type, priority);
         DateTime? resp = null, resol = null;
         if (policy is not null)
         {
@@ -645,7 +648,8 @@ UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Title, r.D
     {
         RequireStaff(SupportPermissions.TicketsView);
         await using var c = await _db.OpenAsync(ct);
-        return await c.QueryAsync(@"SELECT s.*, ct.Code AS ContractCode FROM sup.SlaPolicies s LEFT JOIN sales.Contracts ct ON ct.Id=s.ContractId ORDER BY s.IsActive DESC, s.Priority, s.Id");
+        return await c.QueryAsync(@"SELECT s.*, ct.Code AS ContractCode, pr.Code AS ProductCode, pr.Name AS ProductName FROM sup.SlaPolicies s LEFT JOIN sales.Contracts ct ON ct.Id=s.ContractId
+LEFT JOIN crm.Products pr ON pr.Id=s.ProductId ORDER BY s.IsActive DESC, s.Priority, s.Id");
     }
 
     public async Task<long> SavePolicyAsync(long? id, SlaPolicyRequest r, CancellationToken ct = default)
@@ -659,16 +663,25 @@ UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Title, r.D
         Require(r.SupportPackage is null || SupportPackages.All.Contains(r.SupportPackage), "supportPackage", "Invalid support package.");
         await using var c = await _db.OpenAsync(ct);
         await using var tx = (SqlTransaction)await c.BeginTransactionAsync(ct);
+        if (r.ProductId is not null)
+        {
+            // a product policy is more specific than its product line: both may be set only when they agree
+            var product = await c.QuerySingleOrDefaultAsync<(long Id, string? ProductLine)>("SELECT Id, ProductLine FROM crm.Products WHERE Id=@ProductId AND IsDeleted=0",
+                new { r.ProductId }, tx);
+            if (product.Id == 0) throw ValidationException.For("productId", "Product not found.");
+            if (r.ProductLine is not null && product.ProductLine != r.ProductLine)
+                throw ValidationException.For("productLine", "The product does not belong to this product line.");
+        }
         long result;
         if (id is null)
-            result = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.SlaPolicies (Name, ContractId, ProductLine, TicketType, Priority, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent, IsActive, CreatedBy, SupportPackage)
-OUTPUT INSERTED.Id VALUES (@Name, @ContractId, @ProductLine, @TicketType, @Priority, @FirstResponseMinutes, @ResolutionMinutes, @BusinessHoursOnly, @WarningPercent, @IsActive, @uid, @SupportPackage)",
-                new { r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId, r.SupportPackage }, tx);
+            result = await c.ExecuteScalarAsync<long>(@"INSERT INTO sup.SlaPolicies (Name, ContractId, ProductLine, TicketType, Priority, FirstResponseMinutes, ResolutionMinutes, BusinessHoursOnly, WarningPercent, IsActive, CreatedBy, SupportPackage, ProductId)
+OUTPUT INSERTED.Id VALUES (@Name, @ContractId, @ProductLine, @TicketType, @Priority, @FirstResponseMinutes, @ResolutionMinutes, @BusinessHoursOnly, @WarningPercent, @IsActive, @uid, @SupportPackage, @ProductId)",
+                new { r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, uid = _user.UserId, r.SupportPackage, r.ProductId }, tx);
         else
         {
             var n = await c.ExecuteAsync(@"UPDATE sup.SlaPolicies SET Name=@Name, ContractId=@ContractId, ProductLine=@ProductLine, TicketType=@TicketType, Priority=@Priority,
 FirstResponseMinutes=@FirstResponseMinutes, ResolutionMinutes=@ResolutionMinutes, BusinessHoursOnly=@BusinessHoursOnly, WarningPercent=@WarningPercent, IsActive=@IsActive,
-SupportPackage=@SupportPackage, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, r.SupportPackage, uid = _user.UserId }, tx);
+SupportPackage=@SupportPackage, ProductId=@ProductId, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid WHERE Id=@id", new { id, r.Name, r.ContractId, r.ProductLine, r.TicketType, r.Priority, r.FirstResponseMinutes, r.ResolutionMinutes, r.BusinessHoursOnly, r.WarningPercent, r.IsActive, r.SupportPackage, r.ProductId, uid = _user.UserId }, tx);
             if (n == 0) throw new NotFoundException("SLA policy", id);
             result = id.Value;
         }

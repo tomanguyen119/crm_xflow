@@ -254,6 +254,7 @@ WHERE cu.IsDeleted = 0 AND {scope} GROUP BY h.Band", p, cancellationToken: ct));
         public DateTime? LastContactAt { get; set; }
         public int ExpiringServices { get; set; }
         public DateTime? NextServiceExpiry { get; set; }
+        public decimal? LowestUsagePercent { get; set; }
     }
 
     /// <summary>Per-contract service coverage end (maintenance follows warranty); counted as expiring when it falls in the window and no
@@ -287,12 +288,16 @@ SELECT cu.Id AS CustomerId, cu.CreatedAt,
      AND NOT {DeliveryFilters.ProjectLate}) AS AmberProjects,
   (SELECT MAX(a.ActivityAt) FROM crm.Activities a WHERE a.CustomerId = cu.Id AND a.IsDeleted = 0 AND a.ActivityAt <= @now) AS LastContactAt,
   (SELECT COUNT(*) {expiring}) AS ExpiringServices,
-  (SELECT MIN({ServiceEndSql}) {expiring}) AS NextServiceExpiry
+  (SELECT MIN({ServiceEndSql}) {expiring}) AS NextServiceExpiry,
+  (SELECT CAST(MIN(cp.ActiveUsers * 100.0 / cp.Quantity) AS DECIMAL(9,2)) FROM cs.CustomerProducts cp
+     WHERE cp.CustomerId = cu.Id AND cp.Status = 'ACTIVE' AND cp.ItemType = 'LICENSE' AND cp.Quantity > 0
+       AND cp.ActiveUsers IS NOT NULL AND cp.ActiveUsersUpdatedAt >= @usageSince) AS LowestUsagePercent
 FROM crm.Customers cu WHERE cu.Id IN @ids",
             new
             {
                 ids = customerIds, today = today.Date, expiryTo = today.Date.AddDays(s.ExpiringWithinDays), now,
-                slaSince = now.AddDays(-s.SlaLookbackDays), csatSince = now.AddDays(-s.CsatLookbackDays)
+                slaSince = now.AddDays(-s.SlaLookbackDays), csatSince = now.AddDays(-s.CsatLookbackDays),
+                usageSince = now.AddDays(-s.UsageLookbackDays)
             }, cancellationToken: ct, commandTimeout: 120));
         return rows.ToDictionary(r => r.CustomerId, r =>
         {
@@ -304,7 +309,7 @@ FROM crm.Customers cu WHERE cu.Id IN @ids",
                 OpenTickets = r.OpenTickets, SlaBreachedTickets = r.SlaBreachedTickets, CsatAverage = r.CsatAverage, CsatResponses = r.CsatResponses,
                 LateProjects = r.LateProjects, AmberProjects = r.AmberProjects,
                 DaysSinceLastContact = Math.Max(0, (today.Date - lastDay.Date).Days), LastContactAt = r.LastContactAt,
-                ExpiringServices = r.ExpiringServices, NextServiceExpiry = r.NextServiceExpiry,
+                ExpiringServices = r.ExpiringServices, NextServiceExpiry = r.NextServiceExpiry, LowestUsagePercent = r.LowestUsagePercent,
             };
         });
     }

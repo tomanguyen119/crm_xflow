@@ -33,7 +33,8 @@ describe('errorMessage', () => {
   it('has a translation for every business code the backend throws', () => {
     const codes = ['deployment_not_ready', 'change_request_closed', 'change_request_committed', 'billing_locked', 'quotation_not_approved', 'scope_not_confirmed',
       'invalid_status_transition', 'opportunity_has_contract', 'probability_locked', 'opportunity_lost', 'quotation_already_contracted', 'installment_amount_not_positive',
-      'stage_unchanged', 'file_not_customer_visible', 'lead_converted', 'validation_failed', 'not_found', 'endpoint_change_forbidden', 'duplicate_customer'];
+      'stage_unchanged', 'file_not_customer_visible', 'lead_converted', 'validation_failed', 'not_found', 'endpoint_change_forbidden', 'duplicate_customer',
+      'ticket_not_a_defect', 'ticket_already_linked', 'bug_closed', 'customer_mismatch', 'meeting_cancelled'];
     for (const c of codes) expect(codeMessage(c), c).not.toBeNull();
     for (const lng of ['vi', 'en']) for (const c of codes) expect(i18n.exists(`errors.codes.${c}`, { lng }), `${lng}:${c}`).toBe(true);
   });

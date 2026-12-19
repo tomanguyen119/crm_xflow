@@ -6,6 +6,7 @@ using XFlow.Crm.Core.Common;
 using XFlow.Crm.Core.Contracts;
 using XFlow.Crm.Core.Sales;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Sales;
 
 namespace XFlow.Crm.Infrastructure.Renewals;
 
@@ -15,7 +16,10 @@ public interface IRenewalSettingsService
     Task<RenewalSettingsDto> UpdateAsync(RenewalSettingsRequest r, CancellationToken ct = default);
 }
 
-/// <summary>The renewal reminder cycle, stored as core.Settings key <c>renewals.reminders</c> ({"daysBefore":[...],"daysAfter":[...]}).</summary>
+/// <summary>
+/// The renewal reminder cycle, stored as core.Settings key <c>renewals.reminders</c> ({"daysBefore":[...],"daysAfter":[...]}),
+/// and when new renewal cases extend the term, key <c>renewals.extension</c> ({"extendOn":"PAYMENT"|"ACCEPTANCE"}).
+/// </summary>
 public sealed class RenewalSettingsService : IRenewalSettingsService
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -64,28 +68,64 @@ public sealed class RenewalSettingsService : IRenewalSettingsService
         var row = await conn.QuerySingleOrDefaultAsync<SettingRow>(new CommandDefinition(
             "SELECT ValueJson, UpdatedAt, UpdatedBy FROM core.Settings WHERE [Key]=@k", new { k = RenewalReminderPolicy.SettingsKey }, tx, cancellationToken: ct));
         var policy = Parse(row?.ValueJson, _log);
-        return new RenewalSettingsDto(policy.DaysBefore, policy.DaysAfter, policy.WindowDays, policy.LookbackDays, row?.UpdatedAt, row?.UpdatedBy);
+        var ext = await conn.QuerySingleOrDefaultAsync<SettingRow>(new CommandDefinition(
+            "SELECT ValueJson, UpdatedAt, UpdatedBy FROM core.Settings WHERE [Key]=@k", new { k = RenewalExtendOn.SettingsKey }, tx, cancellationToken: ct));
+        var latest = ext is not null && (row is null || ext.UpdatedAt > row.UpdatedAt) ? ext : row;
+        return new RenewalSettingsDto(policy.DaysBefore, policy.DaysAfter, policy.WindowDays, policy.LookbackDays, latest?.UpdatedAt, latest?.UpdatedBy)
+        {
+            ExtendOn = RenewalEngine.ParseExtendOn(ext?.ValueJson, _log)
+        };
     }
 
+    /// <summary>
+    /// Saves the reminder cycle and / or the extension trigger. A request with only <c>extendOn</c> (no daysBefore / daysAfter) leaves
+    /// the reminder cycle unchanged.
+    /// </summary>
     public async Task<RenewalSettingsDto> UpdateAsync(RenewalSettingsRequest r, CancellationToken ct = default)
     {
-        var policy = RenewalReminderPolicy.Normalize(r.DaysBefore, r.DaysAfter);
-        var json = JsonSerializer.Serialize(new Stored(policy.DaysBefore.ToList(), policy.DaysAfter.ToList()), Json);
+        var extendOn = r.ExtendOn?.Trim().ToUpperInvariant();
+        new Validator().OneOf("extendOn", extendOn, RenewalExtendOn.All, required: false).ThrowIfInvalid();
+        var cycle = r.DaysBefore is not null || r.DaysAfter is not null || extendOn is null;
+        var policy = cycle ? RenewalReminderPolicy.Normalize(r.DaysBefore, r.DaysAfter) : null;
         await using var conn = await _db.OpenAsync(ct);
         await using var tx = await conn.BeginTransactionAsync(ct);
+        if (policy is not null)
+        {
+            var json = JsonSerializer.Serialize(new Stored(policy.DaysBefore.ToList(), policy.DaysAfter.ToList()), Json);
+            var before = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
+                "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = RenewalReminderPolicy.SettingsKey }, tx, cancellationToken: ct));
+            await conn.ExecuteAsync(new CommandDefinition(@"
+MERGE core.Settings AS t USING (SELECT @k AS [Key]) AS s ON t.[Key] = s.[Key]
+WHEN MATCHED THEN UPDATE SET ValueJson=@json, IsSecret=0, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
+WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 0, @uid);",
+                new { k = RenewalReminderPolicy.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
+            await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = RenewalReminderPolicy.SettingsKey, value = before },
+                new { key = RenewalReminderPolicy.SettingsKey, value = json }, ct);
+        }
+        if (extendOn is not null) await SaveExtendOnAsync(conn, tx, extendOn, ct);
+        var dto = await LoadDtoAsync(conn, tx, ct);
+        await tx.CommitAsync(ct);
+        if (policy is not null)
+            _log.LogInformation("Renewal reminder cycle changed by {UserId}: before {Before}, after {After}", _user.UserId,
+                string.Join(",", policy.DaysBefore), string.Join(",", policy.DaysAfter));
+        return dto;
+    }
+
+    /// <summary>Stores the extension trigger of new renewal cases (existing cases keep theirs). Audited when it changes.</summary>
+    private async Task SaveExtendOnAsync(IDbConnection conn, IDbTransaction tx, string extendOn, CancellationToken ct)
+    {
         var before = await conn.ExecuteScalarAsync<string?>(new CommandDefinition(
-            "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = RenewalReminderPolicy.SettingsKey }, tx, cancellationToken: ct));
+            "SELECT ValueJson FROM core.Settings WITH (UPDLOCK, HOLDLOCK) WHERE [Key]=@k", new { k = RenewalExtendOn.SettingsKey }, tx, cancellationToken: ct));
+        var previous = RenewalEngine.ParseExtendOn(before, _log);
+        if (before is not null && previous == extendOn) return;
+        var json = JsonSerializer.Serialize(new { extendOn }, Json);
         await conn.ExecuteAsync(new CommandDefinition(@"
 MERGE core.Settings AS t USING (SELECT @k AS [Key]) AS s ON t.[Key] = s.[Key]
 WHEN MATCHED THEN UPDATE SET ValueJson=@json, IsSecret=0, UpdatedAt=SYSUTCDATETIME(), UpdatedBy=@uid
 WHEN NOT MATCHED THEN INSERT ([Key], ValueJson, IsSecret, UpdatedBy) VALUES (@k, @json, 0, @uid);",
-            new { k = RenewalReminderPolicy.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
-        await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = RenewalReminderPolicy.SettingsKey, value = before },
-            new { key = RenewalReminderPolicy.SettingsKey, value = json }, ct);
-        var dto = await LoadDtoAsync(conn, tx, ct);
-        await tx.CommitAsync(ct);
-        _log.LogInformation("Renewal reminder cycle changed by {UserId}: before {Before}, after {After}", _user.UserId,
-            string.Join(",", policy.DaysBefore), string.Join(",", policy.DaysAfter));
-        return dto;
+            new { k = RenewalExtendOn.SettingsKey, json, uid = _user.UserId }, tx, cancellationToken: ct));
+        await _audit.WriteAsync(conn, tx, "SETTINGS_UPDATED", "SETTINGS", null, new { key = RenewalExtendOn.SettingsKey, value = before },
+            new { key = RenewalExtendOn.SettingsKey, value = json }, ct);
+        _log.LogInformation("Renewal extension trigger changed by {UserId}: {Before} -> {After}", _user.UserId, previous, extendOn);
     }
 }

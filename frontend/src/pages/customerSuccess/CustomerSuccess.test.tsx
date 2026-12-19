@@ -92,9 +92,9 @@ const c360 = (o: Partial<Customer360> = {}): Customer360 => ({
 });
 
 const settings: HealthSettings = {
-  weightOverdueDebt: 25, weightSlaBreaches: 15, weightOpenTickets: 10, weightLowCsat: 15, weightLateProjects: 15, weightInactivity: 10, weightExpiringServices: 10,
+  weightOverdueDebt: 25, weightSlaBreaches: 15, weightOpenTickets: 10, weightLowCsat: 15, weightLateProjects: 15, weightInactivity: 10, weightExpiringServices: 10, weightLowUsage: 0,
   overdueDaysForFullPenalty: 60, openTicketsForFullPenalty: 5, slaBreachesForFullPenalty: 3, slaLookbackDays: 90, csatTarget: 4, csatLookbackDays: 180,
-  inactivityWarnDays: 30, inactivityFullDays: 90, expiringWithinDays: 60, healthyMinScore: 70, atRiskMinScore: 40, licenceUsageThresholdPercent: 90,
+  inactivityWarnDays: 30, inactivityFullDays: 90, expiringWithinDays: 60, healthyMinScore: 70, atRiskMinScore: 40, licenceUsageThresholdPercent: 90, lowUsageThresholdPercent: 30, usageLookbackDays: 90,
 };
 
 const suggestion: UpsellSuggestion = {

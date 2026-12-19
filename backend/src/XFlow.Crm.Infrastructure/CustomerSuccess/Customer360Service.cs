@@ -29,6 +29,8 @@ public sealed class InstalledProductDto
     public string Unit { get; set; } = "";
     public int? ActiveUsers { get; set; }
     public DateTime? ActiveUsersUpdatedAt { get; set; }
+    /// <summary>API (pushed by the product through the usage API) or MANUAL.</summary>
+    public string? ActiveUsersSource { get; set; }
     public long ContractId { get; set; }
     public string ContractCode { get; set; } = "";
     public string ContractStatus { get; set; } = "";
@@ -85,7 +87,7 @@ public sealed class Customer360Service
 
     internal const string InstalledSelect = @"
 SELECT cp.Id, cp.CustomerId, cp.ProductId, p.Code AS ProductCode, p.Name AS ProductName, cp.ModuleId, m.Name AS ModuleName, cp.ProductLine, cp.LicenseType,
-       cp.ItemType, cp.Quantity, cp.Unit, cp.ActiveUsers, cp.ActiveUsersUpdatedAt, cp.ContractId, c.Code AS ContractCode, c.Status AS ContractStatus,
+       cp.ItemType, cp.Quantity, cp.Unit, cp.ActiveUsers, cp.ActiveUsersUpdatedAt, cp.ActiveUsersSource, cp.ContractId, c.Code AS ContractCode, c.Status AS ContractStatus,
        CAST(cp.StartDate AS DATETIME2) AS StartDate, CAST(cp.EndDate AS DATETIME2) AS EndDate, CAST(cp.GoLiveDate AS DATETIME2) AS GoLiveDate, cp.Status
 FROM cs.CustomerProducts cp
 JOIN crm.Products p ON p.Id = cp.ProductId
@@ -134,8 +136,11 @@ WHERE cu.Id = @id AND cu.IsDeleted = 0 AND {scope}", p, cancellationToken: ct)) 
             if (!rv.SequenceEqual(row.RowVersion)) throw new ConflictException("The installed product was changed by someone else; reload and try again.");
         }
         await conn.ExecuteAsync(new CommandDefinition(@"
-UPDATE cs.CustomerProducts SET ActiveUsers = @users, ActiveUsersUpdatedAt = SYSUTCDATETIME(), ActiveUsersUpdatedBy = @uid, UpdatedAt = SYSUTCDATETIME(), UpdatedBy = @uid
-WHERE Id = @id", new { id, users = input.ActiveUsers, uid = _user.UserId }, tx, cancellationToken: ct));
+UPDATE cs.CustomerProducts SET ActiveUsers = @users, ActiveUsersUpdatedAt = SYSUTCDATETIME(), ActiveUsersUpdatedBy = @uid, ActiveUsersSource = 'MANUAL',
+  ActiveUsersMeasuredAt = SYSUTCDATETIME(), UpdatedAt = SYSUTCDATETIME(), UpdatedBy = @uid
+WHERE Id = @id;
+INSERT INTO cs.CustomerProductUsage (CustomerProductId, ActiveUsers, MeasuredAt, Source, RecordedBy) VALUES (@id, @users, SYSUTCDATETIME(), 'MANUAL', @uid);",
+            new { id, users = input.ActiveUsers, uid = _user.UserId }, tx, cancellationToken: ct));
         await _audit.WriteAsync(conn, tx, "INSTALLED_PRODUCT_USAGE", "CUSTOMER", row.CustomerId, new { installedProductId = id, activeUsers = row.ActiveUsers },
             new { installedProductId = id, activeUsers = input.ActiveUsers }, ct);
         await tx.CommitAsync(ct);

@@ -126,6 +126,7 @@ export function Customer360Panel({ customerId }: { customerId: number }) {
               { key: 'activeUsers', header: t('customerSuccess.activeUsers'), align: 'right', render: (r) => (
                 <span className="inline-flex items-center gap-1">
                   {r.activeUsers ?? '—'}
+                  {r.activeUsersSource === 'API' && <Badge tone="info">{t('supportX.usageFromApi')}</Badge>}
                   {can(P.CustomerSuccessManage) && r.status === 'ACTIVE' && (
                     <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-brand-700" aria-label={t('customerSuccess.editUsage')} onClick={() => setUsageFor(r)}>
                       <Pencil className="h-3.5 w-3.5" />

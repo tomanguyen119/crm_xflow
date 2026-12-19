@@ -38,7 +38,7 @@ public sealed class TermRow
 /// WON (term extension + renewal.succeeded), expiry (renewal.expired) and the terms generated from contract dates.
 /// Every method runs inside the caller's transaction.
 /// </summary>
-public sealed class RenewalEngine
+public sealed partial class RenewalEngine
 {
     internal const string ActiveContractStatuses = "('SIGNED','IN_PROGRESS','COMPLETED')";
 
@@ -128,9 +128,10 @@ VALUES (@caseId, @logType, @channel, @response, @fromStatus, @toStatus, @note, @
         if (existing is not null) return (existing.Value, false);
         var owner = await DefaultOwnerAsync(conn, tx, t, ct);
         var caseId = await conn.ExecuteScalarAsync<long>(new CommandDefinition(@"
-INSERT INTO sales.RenewalCases (ServiceTermId, ContractId, CustomerId, CaseType, TermEndDate, Status, OwnerUserId, CreatedBy)
-OUTPUT INSERTED.Id VALUES (@Id, @ContractId, @CustomerId, @TermType, @EndDate, 'OPEN', @owner, @uid)",
-            new { t.Id, t.ContractId, t.CustomerId, t.TermType, t.EndDate, owner, uid = _user.UserId }, tx, cancellationToken: ct));
+INSERT INTO sales.RenewalCases (ServiceTermId, ContractId, CustomerId, CaseType, TermEndDate, Status, OwnerUserId, ExtendOn, CreatedBy)
+OUTPUT INSERTED.Id VALUES (@Id, @ContractId, @CustomerId, @TermType, @EndDate, 'OPEN', @owner, @extendOn, @uid)",
+            new { t.Id, t.ContractId, t.CustomerId, t.TermType, t.EndDate, owner, extendOn = await LoadExtendOnAsync(conn, tx, ct, _log), uid = _user.UserId },
+            tx, cancellationToken: ct));
         var code = await conn.ExecuteScalarAsync<string>(new CommandDefinition("SELECT Code FROM sales.RenewalCases WHERE Id=@caseId", new { caseId }, tx, cancellationToken: ct));
         await LogAsync(conn, tx, caseId, RenewalLogTypes.Created, reason, null, RenewalStatuses.Open, ct: ct);
         await _audit.WriteAsync(conn, tx, "RENEWAL_CASE_CREATED", RenewalEntityTypes.RenewalCase, caseId, null,

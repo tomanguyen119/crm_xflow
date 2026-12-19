@@ -14,6 +14,7 @@ public static class CustomerSuccessModule
     {
         services.AddSingleton(configuration.GetSection("CustomerSuccess").Get<CustomerSuccessOptions>() ?? new CustomerSuccessOptions());
         services.AddScoped<CustomerHealthService>();
+        services.AddScoped<ProductUsageService>();
         services.AddScoped<Customer360Service>();
         services.AddScoped<UpsellService>();
         services.AddScoped<IDomainEventHandler, InstalledBaseSyncHandler>();

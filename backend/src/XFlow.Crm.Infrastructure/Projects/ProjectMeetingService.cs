@@ -17,7 +17,7 @@ namespace XFlow.Crm.Infrastructure.Projects;
 /// member); editing needs projects.manage or being the project manager. Portal users only ever see customer-visible meetings of
 /// their own company, without internal fields. Completed trainings form the customer's training history.
 /// </summary>
-public sealed class ProjectMeetingService
+public sealed partial class ProjectMeetingService
 {
     public const string EntityType = "PROJECT_MEETING";
     private const int MaxAttendees = 200, MaxMinutes = 50_000;

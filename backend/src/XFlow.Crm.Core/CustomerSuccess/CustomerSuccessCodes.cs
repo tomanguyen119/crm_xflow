@@ -33,8 +33,10 @@ public static class CustomerSuccessEvents
 public static class HealthFactorCodes
 {
     public const string OverdueDebt = "OVERDUE_DEBT", SlaBreaches = "SLA_BREACHES", OpenTickets = "OPEN_TICKETS", LowCsat = "LOW_CSAT",
-        LateProjects = "LATE_PROJECTS", Inactivity = "INACTIVITY", ExpiringServices = "EXPIRING_SERVICES";
-    public static readonly string[] All = { OverdueDebt, SlaBreaches, OpenTickets, LowCsat, LateProjects, Inactivity, ExpiringServices };
+        LateProjects = "LATE_PROJECTS", Inactivity = "INACTIVITY", ExpiringServices = "EXPIRING_SERVICES",
+        /// <summary>Recorded active users (usage API / manual) far below the licensed quantity.</summary>
+        LowUsage = "LOW_USAGE";
+    public static readonly string[] All = { OverdueDebt, SlaBreaches, OpenTickets, LowCsat, LateProjects, Inactivity, ExpiringServices, LowUsage };
 }
 
 public static class UpsellKinds
@@ -61,6 +63,8 @@ public sealed record HealthSettings
     public int WeightLateProjects { get; init; } = 15;
     public int WeightInactivity { get; init; } = 10;
     public int WeightExpiringServices { get; init; } = 10;
+    /// <summary>Low usage weight; 0 by default so existing settings (summing to 100 without it) stay valid.</summary>
+    public int WeightLowUsage { get; init; } = 0;
 
     /// <summary>Overdue debt: severity grows with the oldest overdue installment, full at this many days (at least 25% once anything is overdue).</summary>
     public int OverdueDaysForFullPenalty { get; init; } = 60;
@@ -81,6 +85,10 @@ public sealed record HealthSettings
     public int AtRiskMinScore { get; init; } = 40;
     /// <summary>Upsell: recorded active users ≥ this percent of the licensed quantity.</summary>
     public int LicenceUsageThresholdPercent { get; init; } = 90;
+    /// <summary>Low usage: lowest active users / licensed quantity below this percent; full penalty at 0%.</summary>
+    public int LowUsageThresholdPercent { get; init; } = 30;
+    /// <summary>Low usage: only usage figures recorded within this many days count.</summary>
+    public int UsageLookbackDays { get; init; } = 90;
 
     public int Weight(string factor) => factor switch
     {
@@ -91,6 +99,7 @@ public sealed record HealthSettings
         HealthFactorCodes.LateProjects => WeightLateProjects,
         HealthFactorCodes.Inactivity => WeightInactivity,
         HealthFactorCodes.ExpiringServices => WeightExpiringServices,
+        HealthFactorCodes.LowUsage => WeightLowUsage,
         _ => 0
     };
 
@@ -111,6 +120,7 @@ public sealed record HealthSettings
         Range("weightLateProjects", WeightLateProjects, 0, 100);
         Range("weightInactivity", WeightInactivity, 0, 100);
         Range("weightExpiringServices", WeightExpiringServices, 0, 100);
+        Range("weightLowUsage", WeightLowUsage, 0, 100);
         if (TotalWeight != 100) e["weights"] = new[] { $"The weights must add up to 100 (currently {TotalWeight})." };
         Range("overdueDaysForFullPenalty", OverdueDaysForFullPenalty, 1, 3650);
         Range("openTicketsForFullPenalty", OpenTicketsForFullPenalty, 1, 1000);
@@ -126,6 +136,8 @@ public sealed record HealthSettings
         Range("atRiskMinScore", AtRiskMinScore, 0, 99);
         if (AtRiskMinScore >= HealthyMinScore) e["atRiskMinScore"] = new[] { "atRiskMinScore must be lower than healthyMinScore." };
         Range("licenceUsageThresholdPercent", LicenceUsageThresholdPercent, 1, 100);
+        Range("lowUsageThresholdPercent", LowUsageThresholdPercent, 1, 100);
+        Range("usageLookbackDays", UsageLookbackDays, 1, 3650);
         if (e.Count > 0) throw new ValidationException("Invalid customer health settings.", e);
     }
 }
@@ -147,6 +159,8 @@ public sealed record HealthMetrics
     public DateTime? LastContactAt { get; init; }
     public int ExpiringServices { get; init; }
     public DateTime? NextServiceExpiry { get; init; }
+    /// <summary>Lowest active users / licensed quantity (%) among active licensed products with usage recorded in the look-back window.</summary>
+    public decimal? LowestUsagePercent { get; init; }
 }
 
 /// <summary>One factor of a score: its weight, the points it took off (0..weight), the observed value and the severity (0..1).</summary>
@@ -170,6 +184,8 @@ public static class HealthScorer
             F(HealthFactorCodes.Inactivity, s, m.DaysSinceLastContact <= s.InactivityWarnDays ? 0
                 : Clamp((decimal)(m.DaysSinceLastContact - s.InactivityWarnDays) / (s.InactivityFullDays - s.InactivityWarnDays)), m.DaysSinceLastContact),
             F(HealthFactorCodes.ExpiringServices, s, m.ExpiringServices > 0 ? 1m : 0, m.ExpiringServices),
+            F(HealthFactorCodes.LowUsage, s, m.LowestUsagePercent is { } pct && pct < s.LowUsageThresholdPercent
+                ? Clamp((s.LowUsageThresholdPercent - pct) / s.LowUsageThresholdPercent) : 0, m.LowestUsagePercent),
         };
         var score = (int)Math.Clamp(Math.Round(100m - factors.Sum(f => f.Penalty), MidpointRounding.AwayFromZero), 0, 100);
         return new HealthResult(score, BandOf(score, s), factors.OrderByDescending(f => f.Penalty).ThenBy(f => Array.IndexOf(HealthFactorCodes.All, f.Code)).ToList());
