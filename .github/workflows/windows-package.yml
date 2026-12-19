@@ -99,8 +99,9 @@ jobs:
           $login = curl.exe -s -D headers.txt -H 'Content-Type: application/json' --data-binary '@login.json' "https://$env:DOMAIN/api/v1/auth/login"
           Check ($login -match 'accessToken') 'admin login through the proxy'
           Check ((Get-Content headers.txt -Raw) -match 'xflow_rt=.*secure.*httponly') 'refresh cookie is Secure + HttpOnly'
-          $nf = curl.exe -s "https://$env:DOMAIN/api/v1/no-such-endpoint"
-          Check ($nf -notmatch 'IIS') 'API error bodies are passed through (no IIS error page)'
+          $nf = (curl.exe -s -w "`n%{http_code}" "https://$env:DOMAIN/api/v1/no-such-endpoint") -join "`n"
+          Write-Host "unknown API path -> $nf"
+          Check ($nf -notmatch 'IIS|<html') 'API error bodies are passed through (no IIS error page)'
       - uses: actions/setup-node@v4
         with:
           node-version: 22
