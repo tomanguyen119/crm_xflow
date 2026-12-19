@@ -1,15 +1,18 @@
-import { NavLink } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import clsx from 'clsx';
 import { ChevronsLeft, ChevronsRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { menu, visibleMenuGroups } from '@/app/menu';
+import { activeMenuKey, menu, visibleMenuGroups } from '@/app/menu';
 import { useAuth } from '@/lib/auth';
 import { tx } from '@/lib/i18n-helpers';
 
 export function Sidebar({ collapsed, onToggle, mobileOpen, onNavigate }: { collapsed: boolean; onToggle: () => void; mobileOpen: boolean; onNavigate: () => void }) {
   const { t } = useTranslation();
   const { can } = useAuth();
+  const { pathname, search } = useLocation();
   const groups = visibleMenuGroups(menu, can);
+  // one highlighted entry even when several share a path (e.g. /tickets and /tickets?status=CLOSED)
+  const active = activeMenuKey(groups, pathname, search);
   return (
     <aside
       className={clsx(
@@ -30,34 +33,19 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onNavigate }: { colla
               {g.items.map((item) => {
                 const Icon = item.icon;
                 const text = tx(`nav.${item.label}`);
-                if (item.comingSoon || !item.to)
-                  return (
-                    <li key={item.key}>
-                      <span title={`${text} — ${t('common.comingSoon')}`} aria-disabled="true" className="flex cursor-not-allowed items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-brand-300/40">
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {!collapsed && (
-                          <>
-                            <span className="truncate">{text}</span>
-                            <span className="ml-auto rounded bg-white/5 px-1.5 py-0.5 text-[10px] uppercase">{t('common.comingSoon')}</span>
-                          </>
-                        )}
-                      </span>
-                    </li>
-                  );
+                const isActive = active === `${g.key}:${item.key}`;
                 return (
                   <li key={item.key}>
-                    <NavLink
+                    <Link
                       to={item.to}
-                      end={item.to === '/'}
                       onClick={onNavigate}
                       title={collapsed ? text : undefined}
-                      className={({ isActive }) =>
-                        clsx('flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-brand-700 text-white' : 'text-brand-100/80 hover:bg-white/5 hover:text-white')
-                      }
+                      aria-current={isActive ? 'page' : undefined}
+                      className={clsx('flex items-center gap-2.5 rounded-md px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-brand-700 text-white' : 'text-brand-100/80 hover:bg-white/5 hover:text-white')}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
                       {!collapsed && <span className="truncate">{text}</span>}
-                    </NavLink>
+                    </Link>
                   </li>
                 );
               })}

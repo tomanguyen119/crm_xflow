@@ -2,6 +2,7 @@ import { lazy, type ComponentType } from 'react';
 import { LeadNurturePerms, P } from '@/lib/permissions';
 import type { AppRoute } from './App';
 import { DISCOVERY_VIEW } from './menu';
+import { keyedBySearch } from './keyedBySearch';
 
 type Mod = Record<string, ComponentType>;
 /** Lazy-load a named export from a page module. */
@@ -21,6 +22,7 @@ const AiChat = named(aiChat, 'AiChatPage');
 const support = () => import('@/pages/support/SupportPages') as unknown as Promise<Mod>;
 const nurture = () => import('@/pages/nurture/NurturePages') as unknown as Promise<Mod>;
 const zaloSms = () => import('@/pages/messaging/ZaloSmsPages') as unknown as Promise<Mod>;
+const menuPages = () => import('@/pages/menu/MenuPages') as unknown as Promise<Mod>;
 const deliveryDash = () => import('@/pages/dashboard/DeliveryDashboardPages') as unknown as Promise<Mod>;
 
 export const appRoutesExtra: AppRoute[] = [
@@ -29,6 +31,12 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/integration/requests', perm: P.IntegrationManage, element: named(integrationLogs, 'RequestsPage') },
   { path: '/integration/sync-logs', perm: P.IntegrationManage, element: named(integrationLogs, 'SyncLogsPage') },
   { path: '/integration/webhook-events', perm: P.IntegrationManage, element: named(integrationLogs, 'WebhookEventsPage') },
+  // menu entries without a page of their own before (spec PHẦN XIV)
+  { path: '/integration/webhooks', perm: P.IntegrationManage, element: named(menuPages, 'WebhookManagementPage') },
+  { path: '/products/modules', perm: P.ProductsView, element: named(menuPages, 'ModulesPage') },
+  { path: '/contracts/appendices', perm: P.ContractsView, element: named(menuPages, 'ContractAppendicesPage') },
+  { path: '/system/payment-settings', perm: P.SettingsManage, element: named(menuPages, 'PaymentSettingsPage') },
+  { path: '/automation/settings', perm: P.AutomationView, element: named(menuPages, 'AutomationSettingsPage') },
   { path: '/integration/docs', perm: P.IntegrationManage, element: page(() => import('@/pages/integration/ApiDocsPage')) },
   { path: '/automation/workflows', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowsPage')) },
   { path: '/automation/workflows/:id', perm: P.AutomationView, element: page(() => import('@/pages/automation/WorkflowBuilderPage')) },
@@ -45,7 +53,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/messaging/sms', perm: P.MessagingManage, element: named(zaloSms, 'SmsPage') },
   { path: '/discovery/campaigns', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignsPage') },
   { path: '/discovery/campaigns/:id', perm: DISCOVERY_VIEW, element: named(discovery, 'CampaignDetailPage') },
-  { path: '/discovery/results', perm: DISCOVERY_VIEW, element: named(discovery, 'ResultsPage') },
+  { path: '/discovery/results', perm: DISCOVERY_VIEW, element: keyedBySearch(named(discovery, 'ResultsPage')) },
   { path: '/discovery/sources', perm: P.DiscoveryManage, element: named(discovery, 'SourcesPage') },
   { path: '/marketing/campaigns', perm: P.CampaignsView, element: named(campaigns, 'CampaignsPage') },
   { path: '/marketing/campaigns/:id', perm: P.CampaignsView, element: named(campaigns, 'CampaignDetailPage') },
@@ -62,7 +70,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/ai/settings', perm: [P.AiUse, P.AiSettingsManage], element: named(aiPages, 'AiSettingsPage') },
   { path: '/renewals', perm: P.RenewalsView, element: page(() => import('@/pages/renewals/RenewalsPage')) },
   { path: '/reports', perm: { anyOf: [P.DashboardView, P.ReceivablesView, P.ProjectsView, P.TicketsView, P.ContractsView] }, element: page(() => import('@/pages/reports/ReportsPage')) },
-  { path: '/system/users', perm: P.UsersView, element: page(() => import('@/pages/system/UsersPage')) },
+  { path: '/system/users', perm: P.UsersView, element: keyedBySearch(page(() => import('@/pages/system/UsersPage'))) },
   { path: '/system/roles', perm: P.RolesManage, element: page(() => import('@/pages/system/RolesPage')) },
   { path: '/system/departments', perm: P.UsersView, element: page(() => import('@/pages/system/DepartmentsPage')) },
   { path: '/system/holidays', perm: P.SettingsManage, element: page(() => import('@/pages/system/HolidaysPage')) },
@@ -80,7 +88,7 @@ export const appRoutesExtra: AppRoute[] = [
   { path: '/projects', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectsPage')) },
   { path: '/projects/checklist-templates', perm: P.ProjectsTemplatesManage, element: page(() => import('@/pages/projects/ChecklistTemplatesPage')) },
   { path: '/projects/:id', perm: P.ProjectsView, element: page(() => import('@/pages/projects/ProjectDetailPage')) },
-  { path: '/tickets', perm: P.TicketsView, element: named(support, 'TicketsPage') },
+  { path: '/tickets', perm: P.TicketsView, element: keyedBySearch(named(support, 'TicketsPage')) },
   { path: '/tickets/:id', perm: P.TicketsView, element: named(support, 'TicketDetailPage') },
   { path: '/change-requests', perm: P.TicketsView, element: named(support, 'ChangeRequestsPage') },
   { path: '/sla-policies', perm: P.TicketsView, element: named(support, 'SlaPoliciesPage') },

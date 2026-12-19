@@ -29,10 +29,12 @@ export const sectionLabel = (key: string, fallback: string) => tx(`reportsX.sect
 const STATUS_GROUP: Record<string, EnumGroup> = {
   byCampaign: 'campaignStatus', leads: 'leadStatus', 'campaign-leads': 'leadStatus', byStatus: 'projectStatus', projects: 'projectStatus',
   'overdue-tasks': 'projectTaskStatus', acceptance: 'approvalStatus', tickets: 'ticketStatus', messages: 'messageStatus',
+  // dashboard drill-down kinds (lib/dashboardDrill.ts)
+  customers: 'customerStatus', opportunities: 'stage', contracts: 'contractStatus', payments: 'paymentStatus', quotations: 'quotationStatus', tasks: 'taskStatus',
 };
 const COLUMN_GROUP: Record<string, EnumGroup> = {
   sourceChannel: 'sourceChannel', channel: 'channel', productLine: 'productLine', ticketType: 'ticketType', priority: 'ticketPriority',
-  approvalType: 'approvalType', entityType: 'entityType',
+  approvalType: 'approvalType', entityType: 'entityType', grade: 'grade',
 };
 /** Codes translated in the reportsX namespace. */
 const LOCAL_GROUP: Record<string, string> = { stage: 'stage', outcome: 'outcome', kind: 'serviceKind', category: 'costCategory', slaBreached: 'yesNo' };
@@ -47,6 +49,7 @@ export function formatCell(value: unknown, type: string, column: string, context
   if (column === 'status' && STATUS_GROUP[context]) return enumLabel(STATUS_GROUP[context], s);
   if (COLUMN_GROUP[column]) return enumLabel(COLUMN_GROUP[column], s);
   if (LOCAL_GROUP[column]) return tx(`reportsX.${LOCAL_GROUP[column]}.${s}`, { defaultValue: s });
+  if (column === 'termType') return tx(`renewals.termType.${s}`, { defaultValue: s });
   return s;
 }
 

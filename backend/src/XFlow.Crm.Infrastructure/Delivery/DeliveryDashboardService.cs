@@ -19,14 +19,31 @@ public sealed record WorkloadRow(long? UserId, string? FullName, int OpenTasks, 
 public sealed record ProjectDashboardKpis(
     int InProgress, int Late, decimal? AverageProgress, int Completed, int CompletedOnTime, decimal? OnTimeRate,
     int AcceptanceApproved, int AcceptanceDecided, decimal? AcceptanceRate, int PendingAcceptance,
-    IReadOnlyList<CountByKey> ByStatus, IReadOnlyList<CountByKey> ByProductLine, IReadOnlyList<WorkloadRow> Workload);
+    IReadOnlyList<CountByKey> ByStatus, IReadOnlyList<CountByKey> ByProductLine, IReadOnlyList<WorkloadRow> Workload)
+{
+    /// <summary>Implementation cost (budget vs actual) of the projects in scope that are not completed / cancelled; null without projects.costs.view.</summary>
+    public ProjectCostKpis? Costs { get; init; }
+}
+
+/// <summary>
+/// Budget vs actual cost of the open projects in scope (status not COMPLETED / CANCELLED). Budget = Σ prj.Projects.Budget of the projects that have one
+/// (null when none is configured); ActualCost = Σ prj.ProjectCostEntries of all of them; variance / utilisation over the budgeted projects only.
+/// </summary>
+public sealed record ProjectCostKpis(int Projects, int BudgetedProjects, decimal? Budget, decimal ActualCost, decimal BudgetedActualCost, decimal? Variance,
+    decimal? BudgetUsedPercent, int OverBudgetProjects);
 
 /// <summary>Support KPIs (tickets.view). <see cref="ScopeAssigneeUserId"/> is set when the caller only sees tickets assigned to them,
 /// so drill-down links add the same assignee filter to the ticket list.</summary>
 public sealed record SupportDashboardKpis(
     int New, int Processing, int SlaOverdue, int Open, decimal? AverageFirstResponseHoursLast30Days, decimal? AverageResolutionHoursLast30Days,
     decimal? AverageCsatLast90Days, int CsatResponsesLast90Days, IReadOnlyList<CountByKey> OpenByProductLine, IReadOnlyList<CountByKey> OpenByType,
-    IReadOnlyList<CountByKey> OpenByPriority, long? ScopeAssigneeUserId);
+    IReadOnlyList<CountByKey> OpenByPriority, long? ScopeAssigneeUserId)
+{
+    /// <summary>Tickets resolved in the last 30 days without a resolution SLA breach / all resolved (percentage, null when none was resolved).</summary>
+    public decimal? OnTimeResolutionRateLast30Days { get; init; }
+    public int ResolvedOnTimeLast30Days { get; init; }
+    public int ResolvedLast30Days { get; init; }
+}
 
 public sealed record DeliveryDashboard(
     int ActiveProjects, IReadOnlyList<CountByKey> ProjectsByStatus, IReadOnlyList<CountByKey> ProjectsByHealth, IReadOnlyList<DelayedProject> DelayedProjects,
@@ -131,10 +148,26 @@ GROUP BY t.AssigneeUserId, u.FullName ORDER BY COUNT(*) DESC;";
         var acc = await g.ReadSingleAsync<(int Approved, int Decided, int Pending)>();
         var byLine = (await g.ReadAsync<CountByKey>()).AsList();
         var workload = (await g.ReadAsync<WorkloadRow>()).AsList();
+        g.Dispose();
         var kpis = new ProjectDashboardKpis(k.InProgress, k.Late, Round1(k.AverageProgress),
             k.Completed, k.CompletedOnTime, Rate(k.CompletedOnTime, k.Completed), acc.Approved, acc.Decided, Rate(acc.Approved, acc.Decided), acc.Pending,
-            byStatus.OrderBy(s => Array.IndexOf(ProjectStatuses.All, s.Key)).ToList(), byLine, workload);
+            byStatus.OrderBy(s => Array.IndexOf(ProjectStatuses.All, s.Key)).ToList(), byLine, workload)
+        {
+            Costs = _user.Has(ProjectCostPermissions.View) ? await CostsAsync(c, scope, p, ct) : null
+        };
         return new ProjectPart(kpis, byStatus, byHealth, delayed, approvals, reviews);
+    }
+
+    private static async Task<ProjectCostKpis> CostsAsync(SqlConnection c, string scope, DynamicParameters p, CancellationToken ct)
+    {
+        var r = await c.QuerySingleAsync<(int Projects, int Budgeted, decimal? Budget, decimal Actual, decimal BudgetedActual, int Over)>(new CommandDefinition($@"
+SELECT COUNT(*), ISNULL(SUM(CASE WHEN x.Budget IS NOT NULL THEN 1 ELSE 0 END),0), SUM(x.Budget), ISNULL(SUM(x.Actual),0),
+       ISNULL(SUM(CASE WHEN x.Budget IS NOT NULL THEN x.Actual ELSE 0 END),0), ISNULL(SUM(CASE WHEN x.Budget IS NOT NULL AND x.Actual > x.Budget THEN 1 ELSE 0 END),0)
+FROM (SELECT p.Budget, ISNULL((SELECT SUM(e.Amount) FROM prj.ProjectCostEntries e WHERE e.ProjectId=p.Id AND e.IsDeleted=0),0) AS Actual
+      FROM prj.Projects p WHERE p.IsDeleted=0 AND p.Status NOT IN ('COMPLETED','CANCELLED') AND {scope}) x", p, cancellationToken: ct));
+        var variance = r.Budget is null ? (decimal?)null : r.BudgetedActual - r.Budget.Value;
+        var used = r.Budget is null or 0 ? (decimal?)null : Math.Round(100m * r.BudgetedActual / r.Budget.Value, 1);
+        return new ProjectCostKpis(r.Projects, r.Budgeted, r.Budget, r.Actual, r.BudgetedActual, variance, used, r.Over);
     }
 
     private sealed record SupportPart(SupportDashboardKpis Kpis, int AtRisk, int Resolved, int Breached, decimal? Compliance);
@@ -162,7 +195,9 @@ FROM sup.Tickets t WHERE t.IsDeleted=0 AND {scope};
 SELECT AVG(CAST(DATEDIFF(MINUTE, t.CreatedAt, t.FirstRespondedAt) AS DECIMAL(18,2)) / 60)
 FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.FirstRespondedAt >= DATEADD(DAY,-30,SYSUTCDATETIME()) AND {scope};
 SELECT t.ProductLine AS [Key], COUNT(*) AS [Count] FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND {scope} GROUP BY t.ProductLine ORDER BY COUNT(*) DESC;
-SELECT t.TicketType AS [Key], COUNT(*) AS [Count] FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND {scope} GROUP BY t.TicketType ORDER BY COUNT(*) DESC;";
+SELECT t.TicketType AS [Key], COUNT(*) AS [Count] FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.Status<>'CLOSED' AND {scope} GROUP BY t.TicketType ORDER BY COUNT(*) DESC;
+SELECT COUNT(*) AS Resolved, ISNULL(SUM(CASE WHEN t.ResolutionBreached=0 THEN 1 ELSE 0 END),0) AS OnTime
+FROM sup.Tickets t WHERE t.IsDeleted=0 AND t.ResolvedAt >= DATEADD(DAY,-30,SYSUTCDATETIME()) AND {scope};";
         using var g = await c.QueryMultipleAsync(new CommandDefinition(sql, p, cancellationToken: ct));
         var byPriority = (await g.ReadAsync<CountByKey>()).AsList();
         var atRisk = await g.ReadSingleAsync<int>();
@@ -172,9 +207,13 @@ SELECT t.TicketType AS [Key], COUNT(*) AS [Count] FROM sup.Tickets t WHERE t.IsD
         var firstResponse = await g.ReadSingleAsync<decimal?>();
         var byLine = (await g.ReadAsync<CountByKey>()).AsList();
         var byType = (await g.ReadAsync<CountByKey>()).AsList();
+        var onTime = await g.ReadSingleAsync<(int Resolved, int OnTime)>();
         var kpis = new SupportDashboardKpis(counts.New, counts.Processing, counts.SlaOverdue, byPriority.Sum(x => x.Count),
             Round1(firstResponse), Round1(resolved.AvgHours), csat.Avg is null ? null : Math.Round(csat.Avg.Value, 2), csat.Responses,
-            byLine, byType, byPriority, all ? null : _user.UserId);
+            byLine, byType, byPriority, all ? null : _user.UserId)
+        {
+            OnTimeResolutionRateLast30Days = Rate(onTime.OnTime, onTime.Resolved), ResolvedOnTimeLast30Days = onTime.OnTime, ResolvedLast30Days = onTime.Resolved
+        };
         return new SupportPart(kpis, atRisk, resolved.Resolved, resolved.Breached, Rate(resolved.Resolved - resolved.Breached, resolved.Resolved));
     }
 

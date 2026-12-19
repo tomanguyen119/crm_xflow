@@ -53,7 +53,7 @@ public sealed class ReportsController : ControllerBase
     [HasPermission(Permissions.ReceivablesView)]
     public Task<IActionResult> Receivables([FromQuery] ReportQuery q, CancellationToken ct) => Render(ReportNames.Receivables, q, ct);
 
-    /// <summary>sales-by-owner, sales-by-product, revenue-by-month, leads-by-source, pipeline. format=json (default) or xlsx.</summary>
+    /// <summary>sales-by-owner, sales-by-product, revenue-by-month, leads-by-source, pipeline. format=json (default), xlsx or pdf.</summary>
     [HttpGet("{name}")]
     [HasPermission(Permissions.DashboardView)]
     public Task<IActionResult> Get(string name, [FromQuery] ReportQuery q, CancellationToken ct) => Render(name, q, ct);
@@ -61,10 +61,12 @@ public sealed class ReportsController : ControllerBase
     private async Task<IActionResult> Render(string name, ReportQuery q, CancellationToken ct)
     {
         var format = (q.Format ?? "json").Trim().ToLowerInvariant();
-        if (format is not ("json" or "xlsx")) throw ValidationException.For("format", "format must be json or xlsx.");
+        if (format is not ("json" or "xlsx" or "pdf")) throw ValidationException.For("format", "format must be json, xlsx or pdf.");
         var table = await _svc.GetReportAsync(name, q.ToFilter(), ct);
         if (format == "json") return Ok(table);
-        var bytes = XlsxReportWriter.Write(table);
-        return File(bytes, XlsxReportWriter.ContentType, $"{name}_{table.From:yyyyMMdd}_{table.To.AddTicks(-1):yyyyMMdd}.xlsx");
+        var file = $"{name}_{table.From:yyyyMMdd}_{table.To.AddTicks(-1):yyyyMMdd}.{format}";
+        return format == "xlsx"
+            ? File(XlsxReportWriter.Write(table), XlsxReportWriter.ContentType, file)
+            : File(PdfReportWriter.Write(table), PdfReportWriter.ContentType, file);
     }
 }

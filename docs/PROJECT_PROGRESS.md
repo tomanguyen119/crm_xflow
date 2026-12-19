@@ -22,6 +22,15 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 | 14 | Dashboard, báo cáo (marketing, dự án, ticket, gia hạn; drill-down; Excel/PDF), RBAC 16 vai trò + phạm vi dữ liệu, lịch hoạt động, trang thông báo, quản lý phiên đăng nhập, tìm kiếm toàn cục, cấu hình chấm điểm lead, chính sách lưu trữ dữ liệu, giao diện vi/en | ✅ | |
 | 15 | Tài liệu ARCHITECTURE, DATABASE_DESIGN, API_DOCUMENTATION, INTEGRATION_GUIDE, AUTOMATION_GUIDE, DEPLOYMENT_GUIDE, TEST_REPORT, PROJECT_PROGRESS | ✅ | DATABASE_DESIGN và API_DOCUMENTATION sinh tự động từ hệ thống thật |
 
+### Menu theo đặc tả (PHẦN XIV) và báo cáo
+
+- Sidebar 10 nhóm đúng thứ tự đặc tả; mục nào là bộ lọc thì mở thẳng danh sách đã lọc (lead chờ xác minh, lịch tư vấn, demo, pipeline,
+  lịch sử hỗ trợ, quản lý bug, cổng khách hàng, 7 báo cáo). Trang mới: danh mục module, phụ lục hợp đồng, quản lý webhook, cấu hình thanh toán,
+  cấu hình automation. Bỏ cơ chế "sắp ra mắt". Chi tiết: `docs/modules/frontend.md`, `docs/modules/reports.md`.
+- Dashboard điều hành/kinh doanh/marketing có bộ lọc kỳ, phụ trách, dòng sản phẩm; bấm chỉ số/cột để xem bản ghi; xuất Excel/PDF. Báo cáo dạng bảng xuất PDF.
+  KPI mới: chi phí triển khai (ngân sách và thực tế), tỷ lệ xử lý ticket đúng hạn, hợp đồng sắp gia hạn tính theo mọi điều khoản dịch vụ.
+- Chưa có: trang riêng cho AI Lead Discovery (mở bằng chiến dịch tìm kiếm), mục menu riêng cho từng phần của dự án (Gantt, giai đoạn, UAT… nằm trong trang chi tiết dự án).
+
 ## Số liệu
 
 - Backend có 51 migration, 144 bảng và 570 endpoint API.

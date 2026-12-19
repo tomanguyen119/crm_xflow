@@ -139,7 +139,7 @@ INSERT INTO ai.Insights (InsightType, UserId, ForDate, Title, Body, DataJson) OU
             sb.AppendLine($"• Công nợ: còn phải thu {N(r.Outstanding)}, quá hạn {N(r.Overdue)} ({I(r.OverdueInstallments)} đợt)");
         sb.AppendLine($"• Báo giá chờ phản hồi: {I(k.QuotationsAwaitingResponse.Count)} ({N(k.QuotationsAwaitingResponse.Amount)}); hợp đồng chờ ký: {I(k.ContractsAwaitingSignature.Count)} ({N(k.ContractsAwaitingSignature.Amount)})");
         sb.AppendLine($"• Công việc: đang mở {I(k.Tasks.Open)}, quá hạn {I(k.Tasks.Overdue)}");
-        sb.Append($"• Hợp đồng bảo trì hết hạn trong 90 ngày: {I(k.MaintenanceExpiringIn90Days)}");
+        sb.Append($"• Hợp đồng sắp gia hạn (dịch vụ hết hạn trong 90 ngày): {I(k.ContractsUpForRenewal)}");
         return ($"Bản tin quản trị {date:dd/MM/yyyy}", sb.ToString());
     }
 

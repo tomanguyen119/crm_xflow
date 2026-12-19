@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Columns3, List, Plus } from 'lucide-react';
 import clsx from 'clsx';
 import { useTranslation } from 'react-i18next';
@@ -26,13 +26,21 @@ export default function OpportunitiesPage() {
   const { can } = useAuth();
   const nav = useNavigate();
   const userName = useUserName();
-  const [view, setView] = useState<'kanban' | 'list'>(() => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'kanban'));
+  // ?view=kanban|list (menu "Pipeline" / "Opportunities") wins over the last view remembered in this browser
+  const [params, setParams] = useSearchParams();
+  const urlView = params.get('view');
+  const view: 'kanban' | 'list' = urlView === 'list' || urlView === 'kanban' ? urlView : localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'kanban';
   const lp = useListParams({ sortBy: 'createdAt' });
   const list = usePaged<Opportunity>('opportunities', lp.query, view === 'list');
   const [creating, setCreating] = useState(false);
   const f = lp.params.filters;
   const pick = (k: string) => (f[k] ? Number(f[k]) : null);
-  const switchView = (v: 'kanban' | 'list') => { setView(v); localStorage.setItem(VIEW_KEY, v); };
+  const switchView = (v: 'kanban' | 'list') => {
+    localStorage.setItem(VIEW_KEY, v);
+    const next = new URLSearchParams(params);
+    next.set('view', v);
+    setParams(next, { replace: true });
+  };
   return (
     <div>
       <PageHeader

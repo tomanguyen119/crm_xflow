@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useLocation } from 'react-router-dom';
 import { KeyRound, MonitorSmartphone, Pencil, Plus, Power, Shield } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { api, type Paged } from '@/lib/api';
@@ -9,6 +10,7 @@ import { formatDateTime } from '@/lib/format';
 import { normalizePaged, useApiMutation, useListParams, usePaged } from '@/lib/hooks';
 import { P } from '@/lib/permissions';
 import { serverFieldErrors } from '@/lib/errors';
+import { filtersFromSearch } from '@/lib/drilldown';
 import { enumLabel } from '@/lib/i18n-helpers';
 import { departmentScopeWithoutDepartment, keepRolesFor, rolesForUserType, strongPassword, USER_TYPES, validateUserForm, type UserType } from '@/lib/users';
 import { CustomerSelect } from '@/components/shared/pickers';
@@ -156,7 +158,8 @@ export default function UsersPage() {
   const { can } = useAuth();
   const roles = useRoles();
   const depts = useDepartments();
-  const lp = useListParams();
+  // ?userType=CUSTOMER: menu "Customer portal" = the portal accounts of customers
+  const lp = useListParams({ filters: filtersFromSearch(useLocation().search, ['userType', 'roleCode', 'departmentId', 'isActive']) });
   const list = usePaged<User>('users', lp.query);
   const [editing, setEditing] = useState<User | null | 'new'>(null);
   const [rolesFor, setRolesFor] = useState<User | null>(null);

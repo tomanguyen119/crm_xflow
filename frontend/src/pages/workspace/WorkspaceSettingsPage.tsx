@@ -30,7 +30,7 @@ export default function WorkspaceSettingsPage() {
   );
 }
 
-function RemindersCard() {
+export function RemindersCard() {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: ['settings', 'reminders'], queryFn: () => api.get<SettingsEnvelope<ReminderSettings>>('settings/reminders') });
   const [days, setDays] = useState('');

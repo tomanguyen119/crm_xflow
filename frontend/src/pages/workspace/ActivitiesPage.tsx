@@ -47,7 +47,11 @@ export default function ActivitiesPage() {
   const [mine, setMine] = useState(true);
   const [showTasks, setShowTasks] = useState(canTasks);
   const [status, setStatus] = useState('');
-  const [activityType, setActivityType] = useState('');
+  // deep link from the menu: /activities?type=CONSULT (consultation calendar) or ?type=DEMO
+  const typeParam = params.get('type');
+  const linkedType = typeParam && (ActivityTypes as readonly string[]).includes(typeParam) ? typeParam : '';
+  const [activityType, setActivityType] = useState(linkedType);
+  useEffect(() => { setActivityType(linkedType); }, [linkedType]);
   const [editing, setEditing] = useState<CalendarActivity | null | 'new'>(null);
   const [newAt, setNewAt] = useState('');
   const [task, setTask] = useState<Task | null>(null);

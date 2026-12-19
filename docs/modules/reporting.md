@@ -7,15 +7,18 @@ All numbers are computed live from `crm.*`, `sales.*` and `mkt.*` – nothing is
 
 | Endpoint | Permission | Filters |
 |---|---|---|
-| `GET /api/v1/dashboard/executive` | `dashboard.view` | `from`, `to`, `ownerUserId` |
+| `GET /api/v1/dashboard/executive` | `dashboard.view` | `from`, `to`, `ownerUserId`, `productLine` |
 | `GET /api/v1/dashboard/sales` | `dashboard.view` | `from`, `to`, `ownerUserId`, `productLine` |
 | `GET /api/v1/dashboard/marketing` | `dashboard.view` | `from`, `to`, `ownerUserId`, `productLine` |
-| `GET /api/v1/reports/{name}?format=json|xlsx` | `dashboard.view` | `from`, `to`, `ownerUserId`, `productLine` |
-| `GET /api/v1/reports/receivables?format=json|xlsx` | `receivables.view` | same |
+| `GET /api/v1/reports/{name}?format=json|xlsx|pdf` | `dashboard.view` | `from`, `to`, `ownerUserId`, `productLine` |
+| `GET /api/v1/reports/receivables?format=json|xlsx|pdf` | `receivables.view` | same |
+| `GET /api/v1/dashboard/drill?kind=…&format=json|xlsx|pdf` | `dashboard.view` (+ the kind's module permission) | same as the dashboard |
+| `GET /api/v1/dashboard/{executive|sales|marketing}/export?format=xlsx|pdf` | `dashboard.view` | same as the dashboard |
 
 Report names: `sales-by-owner`, `sales-by-product`, `revenue-by-month`, `leads-by-source`, `receivables`, `pipeline`.
 JSON shape: `{ name, title, from, to, columns: [{key,title,type}], rows: [{...}], totals: {...} }`. `xlsx` returns
-`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (title, period, header row with auto-filter, totals row).
+`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (title, period, header row with auto-filter, totals row); `pdf` an A4
+landscape QuestPDF table (`PdfReportWriter`). Drill-down and dashboard export: see [reports.md](reports.md#dashboards-filters-drill-down-and-export).
 
 ## Period & filters
 * `from`/`to` are dates (UTC). `to` is inclusive when given without a time. Default period: first day of the current month → today.
@@ -45,10 +48,11 @@ to ALL-scope users (`messageDelivery: null` otherwise). The executive dashboard 
 | Quotations awaiting response | `Status = SENT` |
 | Contracts awaiting signature | `Status = PENDING_SIGNATURE` |
 | Tasks | open = OPEN/IN_PROGRESS; overdue = open with `DueAt` < now |
-| Maintenance expiring | signed contracts with `MaintenanceEndDate` within the next 90 days |
+| Contracts up for renewal | signed contracts (SIGNED / IN_PROGRESS / COMPLETED) with at least one ACTIVE `sales.ServiceTerms` row (license maintenance, hosting, support, warranty, …) ending within the next 90 Vietnam days; `renewalTermsExpiringIn90Days` counts the terms themselves |
 | Month buckets | calendar months of the UTC timestamp |
 
-Project and ticket KPIs are not part of the dashboard until those modules exist (they are omitted, not reported as zeros).
+The executive `delivery` group (projects in progress, late projects, open tickets) is returned with `projects.view` / `tickets.view`; owner = project
+manager / ticket assignee, product line = the project's / ticket's line.
 
 ## Performance
 Each dashboard is a single round-trip (multi-statement batch read with `QueryMultiple`). Migration `0700_Reporting_Discovery.sql` adds the

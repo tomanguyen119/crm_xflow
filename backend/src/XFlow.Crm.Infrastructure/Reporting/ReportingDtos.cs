@@ -13,10 +13,14 @@ public sealed class TaskKpis { public int Open { get; set; } public int Overdue 
 /// <summary>Delivery figures on the executive dashboard; a field is null when the caller lacks projects.view / tickets.view.</summary>
 public sealed class DeliveryKpis { public int? ProjectsInProgress { get; set; } public int? LateProjects { get; set; } public int? OpenTickets { get; set; } }
 
+/// <summary>
+/// Executive dashboard. <c>ContractsUpForRenewal</c> = signed contracts with at least one ACTIVE renewable service term
+/// (sales.ServiceTerms: licence maintenance, hosting, support, warranty) ending within 90 days; <c>RenewalTermsExpiringIn90Days</c> = those terms.
+/// </summary>
 public sealed record ExecutiveDashboard(
     PeriodDto Period, LeadKpis Leads, CustomerKpis Customers, OpportunityKpis Opportunities, RevenueKpis Revenue,
     ReceivableKpis? Receivables, CountAmount QuotationsAwaitingResponse, CountAmount ContractsAwaitingSignature, TaskKpis Tasks,
-    int MaintenanceExpiringIn90Days, DeliveryKpis? Delivery = null);
+    int ContractsUpForRenewal, int RenewalTermsExpiringIn90Days, DeliveryKpis? Delivery = null);
 
 public sealed class OwnerRevenueRow
 {
