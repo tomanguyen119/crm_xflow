@@ -271,6 +271,10 @@ public class DiscoveryConnectorQuotaTests : IClassFixture<ConnectorsApiFactory>
     {
         var (_, admin) = await _f.LoginAsAsync("ADMIN");
         await ConnectorApi.ConfigureAsync(admin, "BUSINESS_REGISTRY", true, ConnectorApi.D(("provider", "VIETQR"), ("baseUrl", "https://api.vietqr.io/v2")), rateLimit: 1);
+        // The limit uses fixed clock-minute windows and a caller waits up to MaxRateLimitWait for the next one: make both calls
+        // land well inside the same minute, otherwise the second one is (correctly) served in the next window.
+        var intoMinute = TimeSpan.FromTicks(DateTime.UtcNow.Ticks % TimeSpan.TicksPerMinute);
+        if (intoMinute > TimeSpan.FromSeconds(40)) await Task.Delay(TimeSpan.FromMinutes(1) - intoMinute + TimeSpan.FromMilliseconds(200));
         (await ConnectorApi.Ok(await admin.PostAsJsonAsync("/api/v1/discovery/sources/BUSINESS_REGISTRY/test", new { input = "0312345001" })))
             .GetProperty("success").GetBoolean().Should().BeTrue();
         var res = await admin.PostAsJsonAsync("/api/v1/discovery/sources/BUSINESS_REGISTRY/test", new { input = "0312345002" });
