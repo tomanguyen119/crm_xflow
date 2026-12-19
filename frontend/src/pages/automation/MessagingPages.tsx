@@ -8,7 +8,8 @@ import { useCan } from '@/lib/auth';
 import { P } from '@/lib/permissions';
 import { Languages, MessageChannels, MessagePurposes, MessageStatuses, ProductLines } from '@/lib/codes';
 import { formatDateTime, formatMoney } from '@/lib/format';
-import { useApiMutation, useListParams, usePaged } from '@/lib/hooks';
+import { useApiMutation, useApiQuery, useListParams, usePaged } from '@/lib/hooks';
+import { sampleContext, usedFields, type MergeField } from '@/lib/emailX';
 import { tx, useEnumLabel } from '@/lib/i18n-helpers';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
@@ -29,7 +30,10 @@ function TemplateDialog({ open, onClose, tpl }: { open: boolean; onClose: () => 
   const empty = { code: '', channel: 'EMAIL', purpose: 'TRANSACTIONAL', language: 'vi', name: '', subject: '', body: '', providerTemplateId: '', productLine: '', isActive: true };
   const [v, setV] = useState(empty);
   const [touched, setTouched] = useState(false);
-  const [ctx, setCtx] = useState('{\n  "fullName": "Nguyễn Văn A"\n}');
+  const can = useCan();
+  // merge-field catalogue: the preview context is built from the fields the template uses, each filled with its own label
+  const catalogue = useApiQuery<MergeField[]>(['email/merge-fields'], 'email/merge-fields', undefined, open && can(P.MessagingManage));
+  const [ctx, setCtx] = useState('{}');
   const [preview, setPreview] = useState<{ subject?: string; body?: string } | null>(null);
   useEffect(() => {
     if (open) {
@@ -37,6 +41,9 @@ function TemplateDialog({ open, onClose, tpl }: { open: boolean; onClose: () => 
       setV(tpl ? { code: tpl.code, channel: tpl.channel, purpose: tpl.purpose, language: tpl.language, name: tpl.name, subject: tpl.subject ?? '', body: tpl.body, providerTemplateId: tpl.providerTemplateId ?? '', productLine: tpl.productLine ?? '', isActive: tpl.isActive } : empty);
     }
   }, [open, tpl]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (open) setCtx(JSON.stringify(sampleContext(usedFields(`${tpl?.subject ?? ''}\n${tpl?.body ?? ''}`), catalogue.data ?? [], tpl?.language ?? 'vi'), null, 2));
+  }, [open, tpl, catalogue.data]);
   const save = useApiMutation({
     fn: () => {
       const body = { ...v, subject: v.subject || null, providerTemplateId: v.providerTemplateId || null, productLine: v.productLine || null, rowVersion: tpl?.rowVersion };
