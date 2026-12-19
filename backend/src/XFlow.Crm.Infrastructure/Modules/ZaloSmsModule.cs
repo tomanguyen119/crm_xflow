@@ -25,6 +25,7 @@ public static class ZaloSmsModule
         services.AddScoped<MessagingCallbackService>();
         services.AddScoped<OtpService>();
         services.AddScoped<CustomerReminderService>();
+        services.AddScoped<ZaloNoticeWorkflowService>();
         // OAuth / template endpoints are administrator-configurable: connect-time public-address guard, no redirects
         services.AddHttpClient(ZaloOaService.HttpClientName, c => c.Timeout = TimeSpan.FromSeconds(30))
             .ConfigurePrimaryHttpMessageHandler(sp => PublicNetworkGuard.CreateHandler(sp, NetworkPurposes.Messaging));

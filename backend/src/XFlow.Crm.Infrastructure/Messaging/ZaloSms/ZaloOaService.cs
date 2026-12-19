@@ -56,6 +56,16 @@ public sealed class ZaloSmsKeys
         return Pkce.B64Url(h.ComputeHash(Encoding.UTF8.GetBytes("esms|" + requestId)));
     }
 
+    /// <summary>Token of the SpeedSMS delivery-report URL (one URL configured in the SpeedSMS dashboard, so not per message).</summary>
+    public string SpeedSmsCallbackToken()
+    {
+        using var h = new HMACSHA256(SmsCallback);
+        return Pkce.B64Url(h.ComputeHash(Encoding.UTF8.GetBytes("speedsms|delivery-report")));
+    }
+
+    public bool VerifySpeedSmsCallbackToken(string? token) =>
+        !string.IsNullOrEmpty(token) && CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(SpeedSmsCallbackToken()), Encoding.ASCII.GetBytes(token));
+
     public bool VerifySmsCallbackToken(string? requestId, string? token) =>
         !string.IsNullOrEmpty(requestId) && !string.IsNullOrEmpty(token) &&
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(SmsCallbackToken(requestId)), Encoding.ASCII.GetBytes(token));

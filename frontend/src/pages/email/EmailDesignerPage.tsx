@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDown, ArrowUp, Bot, Monitor, Plus, Save, Send, Smartphone, Trash2 } from 'lucide-react';
+import { Bot, Monitor, Save, Send, Smartphone, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '@/lib/api';
@@ -9,7 +9,7 @@ import { errorMessage } from '@/lib/errors';
 import { useApiMutation, useApiQuery, useDebounced } from '@/lib/hooks';
 import { tx } from '@/lib/i18n-helpers';
 import {
-  addBlock, applyTexts, BlockTypes, collectTexts, ColumnBlockTypes, designFields, emptyDesign, insertMergeField, moveBlock, newBlock, parseDesign, removeBlock,
+  applyTexts, collectTexts, ColumnBlockTypes, designFields, emptyDesign, insertMergeField, newBlock, parseDesign,
   sampleContext, updateBlock,
   type AiAction, type AiResult, type AiStatus, type Align, type Block, type BlockType, type Design, type EmailTemplate, type MergeField, type TestResult,
 } from '@/lib/emailX';
@@ -19,6 +19,7 @@ import { Card, PageHeader } from '@/components/ui/Card';
 import { Checkbox, EnumSelect, Field, Input, Select, Textarea } from '@/components/ui/form';
 import { Modal } from '@/components/ui/Modal';
 import { ErrorState, LoadingState } from '@/components/ui/states';
+import { DesignerBlockList } from './DesignerBlockList';
 
 interface Meta { code: string; name: string; language: string; purpose: string; productLine: string; subject: string; isActive: boolean }
 
@@ -327,30 +328,8 @@ export default function EmailDesignerPage() {
             </div>
           </Card>
           <Card title={t('emailX.designer.blocks')}>
-            <div className="space-y-3">
-              {design.blocks.map((b, i) => (
-                <div key={i} className="rounded-md border border-slate-200 p-3" data-block={b.type}>
-                  <div className="mb-2 flex items-center justify-between">
-                    <span className="text-sm font-semibold text-slate-700">{i + 1}. {t(`emailX.block.${b.type}`)}
-                      {b.type === 'footer' && <span className="ml-2 text-xs font-normal text-slate-500">{t('emailX.designer.footerLocked')}</span>}</span>
-                    {b.type !== 'footer' && (
-                      <div className="flex gap-1">
-                        <Button size="sm" variant="ghost" icon={<ArrowUp className="h-4 w-4" />} disabled={i === 0} onClick={() => edit(moveBlock(design, i, -1))} aria-label={t('emailX.designer.moveUp')} />
-                        <Button size="sm" variant="ghost" icon={<ArrowDown className="h-4 w-4" />} onClick={() => edit(moveBlock(design, i, 1))} aria-label={t('emailX.designer.moveDown')} />
-                        <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4 text-red-500" />} onClick={() => edit(removeBlock(design, i))} aria-label={t('common.delete')} />
-                      </div>
-                    )}
-                  </div>
-                  <BlockEditor block={b} lang={meta.language} fields={fields} errors={blockErrors.get(i) ?? []} onChange={(nb) => edit(updateBlock(design, i, nb))} />
-                </div>
-              ))}
-            </div>
-            <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-              <span className="self-center text-xs text-slate-500">{t('emailX.designer.addBlock')}:</span>
-              {BlockTypes.filter((x) => x !== 'footer' || !design.blocks.some((b) => b.type === 'footer')).map((bt) => (
-                <Button key={bt} size="sm" variant="secondary" icon={<Plus className="h-3.5 w-3.5" />} onClick={() => edit(addBlock(design, bt, meta.language))}>{t(`emailX.block.${bt}`)}</Button>
-              ))}
-            </div>
+            <DesignerBlockList design={design} lang={meta.language} onChange={edit}
+              renderBlock={(b, i) => <BlockEditor block={b} lang={meta.language} fields={fields} errors={blockErrors.get(i) ?? []} onChange={(nb) => edit(updateBlock(design, i, nb))} />} />
           </Card>
         </div>
         <div className="space-y-4 2xl:col-span-2">

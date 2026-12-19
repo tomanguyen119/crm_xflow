@@ -7,6 +7,7 @@ using XFlow.Crm.Core.Messaging;
 using XFlow.Crm.Core.Reporting;
 using XFlow.Crm.Infrastructure.Crm;
 using XFlow.Crm.Infrastructure.Data;
+using XFlow.Crm.Infrastructure.Foundation;
 using XFlow.Crm.Infrastructure.Reporting;
 
 namespace XFlow.Crm.Infrastructure.Ai.Tools;
@@ -136,9 +137,26 @@ SELECT TOP 100 Id, Code, Channel, Purpose, Language, Name, Subject, LEFT(COALESC
 FROM mkt.MessageTemplates WHERE IsDeleted = 0 AND IsActive = 1 AND Channel IN ('EMAIL','ZALO')
   AND (@channel IS NULL OR Channel = @channel) AND (@lang IS NULL OR Language = @lang) ORDER BY Channel, Code, Language",
             new { channel, lang }, cancellationToken: ct))).ToList();
-        return new AgentToolResult(new { count = rows.Count, templates = rows }, $"{rows.Count} templates",
-            rows.Select(r => new RecordRef("MESSAGE_TEMPLATE", r.Id, r.Code, r.Name)).ToList());
+        // Keep the result inside the agent's tool-result budget so it stays valid JSON: shorten bodies first, then list fewer templates.
+        var bodyChars = 1500;
+        var shown = rows;
+        while (JsonDefaults.Serialize(shown).Length > ResultBudgetChars && bodyChars > 200)
+        {
+            bodyChars /= 2;
+            shown = rows.Select(r => r.Body.Length > bodyChars ? r with { Body = r.Body[..bodyChars] + "…" } : r).ToList();
+        }
+        while (shown.Count > 1 && JsonDefaults.Serialize(shown).Length > ResultBudgetChars) shown = shown.Take(shown.Count * 3 / 4).ToList();
+        var shortened = bodyChars < 1500 || shown.Count < rows.Count;
+        return new AgentToolResult(new
+            {
+                count = rows.Count, shown = shown.Count, templates = shown,
+                note = shortened ? "Bodies shortened / list cut to fit; call again with channel and language to see full bodies." : null,
+            }, $"{rows.Count} templates",
+            shown.Select(r => new RecordRef("MESSAGE_TEMPLATE", r.Id, r.Code, r.Name)).ToList());
     }
+
+    /// <summary>Below the agent's default tool-result limit (24,000 characters) with room for the envelope.</summary>
+    private const int ResultBudgetChars = 20_000;
 
     private sealed record TemplateRow(long Id, string Code, string Channel, string Purpose, string Language, string Name, string? Subject, string Body, bool HasProviderTemplate);
 }

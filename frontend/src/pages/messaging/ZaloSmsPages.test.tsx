@@ -183,9 +183,10 @@ describe('ContactReminderDialog', () => {
     await render(<ContactReminderDialog contactId={3} contactName="Chị Lan" canEdit onClose={onClose} />);
     await waitFor(() => !!dialog()?.querySelector('input[type="checkbox"]'));
     await click(dialog()!.querySelector('input[type="checkbox"]'));
+    await click(dialog()!.querySelectorAll('input[type="checkbox"]')[2]); // service notices (contract, deployment, support, renewal)
     put.mockResolvedValue({});
     await click(button('Lưu'));
-    expect(put).toHaveBeenCalledWith('contacts/3/reminder-preferences', { appointmentReminders: true, paymentReminders: true, channel: 'SMS' });
+    expect(put).toHaveBeenCalledWith('contacts/3/reminder-preferences', { appointmentReminders: true, paymentReminders: true, serviceNotices: true, channel: 'SMS' });
     await waitFor(() => onClose.mock.calls.length > 0);
   });
 });
@@ -222,7 +223,7 @@ describe('PortalPhoneCard', () => {
     await waitFor(() => body().textContent!.includes('Đã xác minh'));
     put.mockResolvedValue(state);
     await click(button('Lưu'));
-    expect(put).toHaveBeenCalledWith('portal/phone/reminders', { appointmentReminders: true, paymentReminders: false, channel: 'ZALO_THEN_SMS' });
+    expect(put).toHaveBeenCalledWith('portal/phone/reminders', { appointmentReminders: true, paymentReminders: false, serviceNotices: false, channel: 'ZALO_THEN_SMS' });
   });
 
   it('explains when the portal account has no linked contact', async () => {

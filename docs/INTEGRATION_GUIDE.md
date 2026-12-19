@@ -688,7 +688,7 @@ Màn hình: **Tự động hóa → Zalo OA** (`/messaging/zalo`, quyền `messa
 - `user_send_*` → lưu `mkt.InboundMessages`, tìm người gửi (tin Zalo gần nhất gửi tới user/số đó, kể cả người nhận chiến dịch; sau đó liên hệ, rồi lead theo SĐT),
   ghi **hoạt động ZALO** trên lead/khách hàng và phát sự kiện **`message.replied`** (dùng làm trigger trong quy trình tự động). Không xác định được người gửi thì vẫn lưu, hiển thị ở tab *Tin khách trả lời*.
 
-# Phụ lục B. SMS (eSMS.vn): brandname, callback trạng thái, ngân sách, OTP
+# Phụ lục B. SMS (eSMS.vn, SpeedSMS): brandname, callback trạng thái, ngân sách, OTP
 
 ## B.1 Cấu hình
 `messaging.sms`: `apiKey`*, `secretKey`*, `brandname` (CSKH), `smsType` (2 = CSKH), `marketingBrandname` + `marketingSmsType` (mặc định 1 = quảng cáo),
@@ -717,3 +717,20 @@ Hồ sơ cổng khách hàng có thẻ *Số điện thoại & nhắc lịch*: `
 - Bộ quét nhắc lịch của workspace chạy kèm: lịch hẹn loại APPOINTMENT/MEETING/DEMO/CONSULT có liên hệ đã đồng ý; đợt thanh toán còn nợ của hợp đồng
   gửi cho mọi liên hệ của khách hàng đã bật nhắc hạn thanh toán. Mẫu: `CUSTOMER_APPOINTMENT_REMINDER`, `CUSTOMER_PAYMENT_REMINDER` (SMS có sẵn; Zalo cần ánh xạ mẫu ZNS cùng mã).
   Mỗi mốc chỉ gửi một lần (khóa chống trùng); Zalo lỗi/chưa cấu hình thì gửi SMS khi kênh là `ZALO_THEN_SMS`.
+- Từ bản này bộ quét chỉ phát sự kiện `contact.appointment_reminder_due` / `contact.payment_reminder_due`; workflow hệ thống `CUSTOMER_APPOINTMENT_REMINDER_FLOW` /
+  `CUSTOMER_PAYMENT_REMINDER_FLOW` gửi tin (xem AUTOMATION_GUIDE mục 10). Liên hệ có thêm lựa chọn **Thông báo dịch vụ** (`serviceNotices`) — đồng ý nhận Zalo/SMS về
+  hợp đồng đã ký, tiến độ triển khai, ticket hỗ trợ, gia hạn và chăm sóc khách hàng; dùng trong workflow qua `optIn.service`.
+
+## B.6 Nhà cung cấp SMS thứ hai (SpeedSMS) và định tuyến
+- Mọi tin SMS đi qua `SmsProviderRouter` (`ISmsProvider`), chọn adapter theo cài đặt `messaging.sms.routing` (`{"provider":"ESMS"|"SPEEDSMS"}`, mặc định ESMS).
+  Màn hình **Kênh gửi** có thẻ *Nhà cung cấp SMS đang dùng*: `GET /api/v1/messaging/sms/providers` (trạng thái từng nhà cung cấp, URL callback SpeedSMS),
+  `PUT /api/v1/messaging/sms/providers/active {provider}` (quyền `messaging.manage`; mã lạ → 400; nhà cung cấp chưa cấu hình → 422 `sms_provider_not_configured`; ghi audit `messaging.sms_provider_changed`).
+- Cấu hình SpeedSMS (`PUT /api/v1/messaging/providers/sms_speedsms`, khóa `messaging.sms.speedsms`): `accessToken`* (mã hóa), `sender` (brandname / đầu số),
+  `smsType` (2 = CSKH, 3 = brandname, 4 = số cố định, 5 = app Android, 6 = số 10 chữ số), `marketingSender` (brandname cho tin MARKETING), `dailyLimit` (500), `apiUrl`
+  (mặc định `https://api.speedsms.vn/index.php/sms/send`, chỉ https, đổi địa chỉ cần quyền `settings.manage`). Nút *Gửi thử* gửi một tin thật qua đúng SpeedSMS.
+- Gọi API: `POST apiUrl`, Basic auth `accessToken:x`, body `{"to":["84…"],"content","sms_type","sender"}`. Thành công `{"status":"success","data":{"tranId","totalPrice","invalidPhone":[]}}`
+  → log `SENT`, `Provider=SPEEDSMS`, `ProviderMessageId=tranId`, chi phí = `totalPrice` (hoặc ước tính theo ngân sách). `status=error` / số không hợp lệ / 401-403 → `FAILED` (không thử lại);
+  lỗi mạng / 5xx → thử lại theo cơ chế chung.
+- Báo cáo trạng thái: khai báo trong trang quản trị SpeedSMS URL `{PublicBaseUrl}/api/public/messaging/speedsms/callback?t=<token HMAC>` (hiển thị trên thẻ định tuyến).
+  Body JSON `{"type":"report","tranId","phone","status"}`: `status=0` → `DELIVERED`, khác 0 → `FAILED`. Token sai → 401; JSON lỗi → 400; trùng payload → `DUPLICATE`;
+  không tìm thấy tin (Channel SMS, Provider SPEEDSMS, `tranId` + số) → `UNMATCHED`. Callback ghi vào `mkt.ProviderCallbacks` (Provider `SPEEDSMS`).

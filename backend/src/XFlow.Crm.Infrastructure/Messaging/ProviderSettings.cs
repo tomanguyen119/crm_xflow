@@ -44,6 +44,14 @@ public static class ProviderSchemas
         new("dailyLimit", false, false, "500"), new("marketingBrandname", false, false), new("marketingSmsType", false, false, "1"),
         new("apiUrl", false, false, "https://rest.esms.vn/MainService.svc/json/SendMultipleMessage_V4_post_json/", Endpoint: true),
     });
+    /// <summary>SpeedSMS.vn (second SMS provider, see <see cref="SpeedSmsProvider"/>): accessToken (HTTP Basic user), sender = registered brandname
+    /// (sms_type 3) or empty, marketingSender = advertising brandname, dailyLimit, apiUrl. The active provider is chosen in messaging.sms.routing.</summary>
+    public static readonly ProviderSchema SmsSpeedSms = new("SMS_SPEEDSMS", "messaging.sms.speedsms", "SPEEDSMS", new ProviderField[]
+    {
+        new("accessToken", true, true), new("sender", false, false), new("smsType", false, false, "2"), new("marketingSender", false, false),
+        new("dailyLimit", false, false, "500"),
+        new("apiUrl", false, false, "https://api.speedsms.vn/index.php/sms/send", Endpoint: true),
+    });
     public static readonly ProviderSchema Ai = new("AI", "ai", "ANTHROPIC", new ProviderField[]
     {
         new("apiKey", true, true), new("model", false, false, "claude-sonnet-5-5"), new("baseUrl", false, false, "https://api.anthropic.com", Endpoint: true),
@@ -54,7 +62,9 @@ public static class ProviderSchemas
         new("secret", true, true),
     });
 
-    public static readonly ProviderSchema[] All = { Email, Zalo, Sms, Ai, Webhook };
+    public static readonly ProviderSchema[] All = { Email, Zalo, Sms, SmsSpeedSms, Ai, Webhook };
+    /// <summary>Schemas of the SMS provider adapters (tested and logged as channel SMS).</summary>
+    public static readonly ProviderSchema[] SmsProviders = { Sms, SmsSpeedSms };
 
     // ---- email API providers (configured on the Email platform page; chosen per sending domain) ----
     /// <summary>SendGrid v3 Mail Send; webhookVerificationKey = the Event Webhook's ECDSA public key (signed event webhook).</summary>

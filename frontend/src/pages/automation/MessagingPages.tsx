@@ -18,6 +18,8 @@ import { Checkbox, EnumSelect, Field, Input, Textarea } from '@/components/ui/fo
 import { ConfirmDialog, Modal } from '@/components/ui/Modal';
 import { BoolBadge, Badge, StatusBadge } from '@/components/ui/Badge';
 import { ErrorState, LoadingState } from '@/components/ui/states';
+import { smsProviderTitle, speedSmsFieldLabel } from '@/lib/messagingX';
+import { SmsRoutingCard } from '@/pages/messaging/SmsRoutingCard';
 
 interface Template {
   id: number; code: string; channel: string; purpose: string; language: string; name: string; subject?: string | null; body: string;
@@ -278,7 +280,8 @@ export function ProvidersPage() {
       <PageHeader title={t('automation.providers')} />
       {q.isLoading ? <LoadingState /> : q.error ? <ErrorState error={q.error} onRetry={() => void q.refetch()} /> : (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {(q.data ?? []).map((p) => <ProviderCard key={`${p.channel}-${q.dataUpdatedAt}`} data={p} />)}
+          <SmsRoutingCard />
+          {(q.data ?? []).map((p) => <ProviderCard key={`${p.channel}-${q.dataUpdatedAt}`} data={p} title={smsProviderTitle(p.channel)} fieldLabel={p.channel === 'sms_speedsms' ? speedSmsFieldLabel : undefined} />)}
         </div>
       )}
     </div>

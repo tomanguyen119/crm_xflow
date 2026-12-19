@@ -81,7 +81,8 @@ public static class EventTypes
         "customer.health_changed",
         CampaignSent, CampaignLinkClicked,
         "renewal.succeeded", "renewal.expired", "contract.service_expiring",
-        Messaging.ZaloSmsCodes.MessageReplied
+        Messaging.ZaloSmsCodes.MessageReplied,
+        Messaging.ZaloSmsCodes.AppointmentReminderDue, Messaging.ZaloSmsCodes.PaymentReminderDue
     };
 }
 

@@ -29,6 +29,17 @@ public static class ZaloSmsCodes
     }
 
     public const string AppointmentTemplate = "CUSTOMER_APPOINTMENT_REMINDER", PaymentTemplate = "CUSTOMER_PAYMENT_REMINDER", OtpTemplate = "OTP_VERIFY";
+
+    /// <summary>Published by the customer reminder scanner once per (appointment / installment, window, opted-in contact); the seeded system
+    /// workflows CUSTOMER_APPOINTMENT_REMINDER_FLOW / CUSTOMER_PAYMENT_REMINDER_FLOW send the Zalo / SMS message. Entity: CONTACT.</summary>
+    public const string AppointmentReminderDue = "contact.appointment_reminder_due", PaymentReminderDue = "contact.payment_reminder_due";
+}
+
+/// <summary>SMS provider adapters behind <see cref="ISmsProvider"/> (the active one is chosen in core.Settings messaging.sms.routing).</summary>
+public static class SmsProviderCodes
+{
+    public const string Esms = "ESMS", SpeedSms = "SPEEDSMS";
+    public static readonly string[] All = { Esms, SpeedSms };
 }
 
 /// <summary>OAuth 2.0 PKCE helpers (RFC 7636, S256) as required by the Zalo OA v4 permission flow.</summary>

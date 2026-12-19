@@ -80,6 +80,7 @@ const en: Dict<typeof vi> = {
       otp_expired: 'The verification code has expired. Please request a new one.',
       otp_attempts_exceeded: 'Too many wrong attempts. Please request a new code.',
       reminder_phone_missing: 'The contact has no valid Vietnamese mobile number for reminders.',
+      sms_provider_not_configured: 'This SMS provider is not configured; enter its connection settings before making it active.',
       portal_contact_not_linked: 'Your account is not linked to a contact record yet. Please contact your account manager.',
       phone_not_verified: 'Please verify your phone number before turning reminders on.',
       quotation_not_shareable: 'Only approved, sent or accepted quotations can be shared.',
@@ -2143,6 +2144,29 @@ const en: Dict<typeof vi> = {
     configKey: {
       url: 'Feed URL (may use {query}, {page}, {pageSize}, {offset}, {cursor})', method: 'Method (GET/POST)', bodyTemplate: 'JSON body template (POST)',
       authHeader: 'Auth header', authPrefix: 'Key prefix (e.g. Bearer)', paginationMode: 'Pagination (PAGE/OFFSET/CURSOR)', nextCursorPath: 'JSON path of the next cursor',
+    },
+  },
+  messagingX: {
+    serviceNotices: 'Service notices (contract, deployment, support, renewal, care)',
+    reminders: { queued: 'Queued {{appointments}} appointment and {{payments}} payment reminders; the customer reminder workflows will send them.' },
+    dnd: {
+      handle: 'Drag to reorder', dropHere: 'Drop block here', hint: 'Drag a block to where you want it, or click to add it just above the footer. The up / down buttons reorder blocks with the keyboard.',
+      added: 'Added {{block}} block at position {{position}}', moved: 'Moved {{block}} block to position {{position}}',
+    },
+    sms: {
+      routingTitle: 'Active SMS provider', routingHint: 'Every SMS (workflows, reminders, OTP, renewal notices) is sent through the active provider. Only configured providers can be selected.',
+      activeProvider: 'Send SMS via', active: 'Active', activeSaved: 'SMS provider changed', cardTitle: 'SMS ({{provider}})',
+      provider: { ESMS: 'eSMS', SPEEDSMS: 'SpeedSMS' },
+      callbackUrl: 'SpeedSMS delivery report URL', callbackHint: 'Enter this URL in the SpeedSMS dashboard (webhook / delivery report) so delivered statuses are updated.',
+      copy: 'Copy', updatedAt: 'Last changed: {{at}}',
+      field: { sender: 'Sender / brandname', smsType: 'Message type (2 = customer care, 3 = brandname, 4 = fixed number…)', marketingSender: 'Marketing brandname' },
+    },
+    zalo: {
+      tab: 'Automatic notices', title: 'Events that send Zalo (ZNS) notices',
+      hint: 'Zalo notices are sent by workflows of the automation engine, only to contacts who opted in (contact reminder settings or the customer portal). Workflows that need an approved ZNS template can only be activated once the template is mapped on the ZNS templates tab.',
+      empty: 'No workflow sends Zalo messages yet.', event: 'Event', workflow: 'Workflow', templates: 'ZNS templates', system: 'System',
+      state: { ready: 'Mapped', fallback: 'Not mapped – SMS / email fallback', unmapped: 'Not mapped – cannot be activated', notApproved: 'ZNS template not approved', missingTemplate: 'Template missing' },
+      optIn: { service: 'Recipient: service notice opt-in', payment: 'Recipient: payment reminder opt-in', appointment: 'Recipient: appointment reminder opt-in', reminder: 'Recipient: reminder contact' },
     },
   },
   comingSoon: { title: 'Coming soon', text: 'This feature will be available in an upcoming release.' },

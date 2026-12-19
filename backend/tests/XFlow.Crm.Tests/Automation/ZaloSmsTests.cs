@@ -393,6 +393,13 @@ INSERT INTO mkt.MessageTemplates (Code, Channel, Purpose, Language, Name, Body) 
         finally { Gate.Release(); }
     }
 
+    private async Task DispatchAsync()
+    {
+        await using var scope = _f.Scope();
+        var dispatcher = scope.ServiceProvider.GetRequiredService<IEventDispatcher>();
+        for (var i = 0; i < 10 && await dispatcher.DispatchPendingAsync() > 0; i++) { }
+    }
+
     private async Task<(long CustomerId, long ContactId, HttpClient Portal, long PortalUserId)> PortalCustomerAsync(string? contactPhone = null)
     {
         var email = $"kh-{Guid.NewGuid():N}@kh.vn";
@@ -496,6 +503,9 @@ VALUES ('CONTACT', @contactId, @customerId, 'APPOINTMENT', N'Tư vấn triển k
             var run = await (await admin.PostAsync("/api/v1/messaging/customer-reminders/run", null)).Content.ReadFromJsonAsync<JsonElement>();
             run.GetProperty("appointmentMessages").GetInt32().Should().Be(1);
             run.GetProperty("paymentMessages").GetInt32().Should().Be(1);
+            // the scanner only publishes events; the seeded system workflows of the automation engine send the messages
+            _f.Http.Requests.Should().NotContain(r => r.Uri.Host == "rest.esms.vn");
+            await DispatchAsync();
             var sms = _f.Http.Requests.Where(r => r.Uri.Host == "rest.esms.vn").Select(r => JsonDocument.Parse(r.Body).RootElement).ToList();
             sms.Should().HaveCount(2).And.OnlyContain(p => p.GetProperty("Phone").GetString() == "0977000555");
             sms.Should().Contain(p => p.GetProperty("Content").GetString()!.Contains("2.500.000"));
@@ -504,6 +514,12 @@ VALUES ('CONTACT', @contactId, @customerId, 'APPOINTMENT', N'Tư vấn triển k
             var second = await (await admin.PostAsync("/api/v1/messaging/customer-reminders/run", null)).Content.ReadFromJsonAsync<JsonElement>();
             second.GetProperty("appointmentMessages").GetInt32().Should().Be(0);
             second.GetProperty("paymentMessages").GetInt32().Should().Be(0);
+            await DispatchAsync();
+            _f.Http.Requests.Count(r => r.Uri.Host == "rest.esms.vn").Should().Be(2, "each reminder is sent once");
+            await using (var c = await _f.OpenAsync())
+                (await c.ExecuteScalarAsync<int>(@"SELECT COUNT(*) FROM mkt.MessageDeliveryLogs l JOIN wf.WorkflowExecutions e ON e.Id = l.WorkflowExecutionId
+JOIN wf.Workflows w ON w.Id = e.WorkflowId WHERE w.Code IN ('CUSTOMER_APPOINTMENT_REMINDER_FLOW','CUSTOMER_PAYMENT_REMINDER_FLOW') AND l.Recipient='84977000555'"))
+                    .Should().Be(2, "the messages are logged against the workflow executions");
             var (_, sales) = await _f.LoginAsAsync("SALES_STAFF");
             (await sales.PostAsync("/api/v1/messaging/customer-reminders/run", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         }
