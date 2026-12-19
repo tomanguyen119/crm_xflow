@@ -381,6 +381,8 @@ $apiWebConfig = @"
         </requestFiltering>
       </security>
       <httpProtocol><customHeaders><remove name="X-Powered-By" /></customHeaders></httpProtocol>
+      <!-- API status codes and bodies (JSON errors, empty 404) go to the client as they are, never IIS error pages -->
+      <httpErrors existingResponse="PassThrough" />
 $appInitXml
     </system.webServer>
   </location>
