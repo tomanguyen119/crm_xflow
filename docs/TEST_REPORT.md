@@ -11,6 +11,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 | Frontend unit | Vitest | **491 / 491 pass** (71 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |
 | E2E trên hệ thống chạy thật (API + SQL Server + bản build frontend) | Playwright | **6 / 6 pass** (dữ liệu tự tạo qua API trong `global-setup`, chạy cả trong CI — mục 6) — 34 màn hình nhân viên (gồm trình tạo workflow, ngày nghỉ lễ, nhà cung cấp tin nhắn), Kanban 12 giai đoạn, Gantt dự án, cổng khách hàng |
+| Gói cài Windows Server / IIS (`deploy/windows`, workflow *Windows Server package*) | GitHub Actions `windows-2022`, PowerShell 5.1, SQL Server 2022 Express | **pass**. `install.ps1` cài IIS, Hosting Bundle, URL Rewrite, ARR và tạo database. Đã kiểm: HTTPS, chuyển http→https, header bảo mật, đăng nhập và cookie Secure/HttpOnly qua ARR, **E2E 6/6 qua IIS**, sao lưu full/diff/log/file chạy bằng SYSTEM, khôi phục thử kèm DBCC CHECKDB, nâng cấp tại chỗ giữ khoá và dữ liệu. Chưa thử trên máy Windows Server 2016 thật. |
 | Kiểm tra thủ công có chủ đích trên hệ thống chạy thật | curl / Python | xem mục 4 |
 | CI GitHub Actions (`.github/workflows/ci.yml`, Node 22) | GitHub | **3 / 3 job xanh** (backend, frontend, Docker image + compose) |
 
