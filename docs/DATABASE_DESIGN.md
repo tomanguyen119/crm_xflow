@@ -4,7 +4,7 @@
 
 ## Nguyên tắc thiết kế
 
-- SQL Server 2022; migration DbUp nhúng (journal `dbo.SchemaVersions`), chạy khi khởi động (`Database:MigrateOnStartup`). Dải số migration theo module: 0001–0099 nền tảng, 01xx identity, 02xx CRM, 03xx sales, 04xx integration, 05xx automation, 06xx marketing, 07xx reporting/discovery, 08xx delivery (dự án/hỗ trợ), 09xx AI.
+- SQL Server 2022; migration DbUp nhúng (journal `dbo.SchemaVersions`), chạy khi khởi động (`Database:MigrateOnStartup`). Dải số migration theo module: 0001–0099 nền tảng, 01xx identity, 02xx CRM, 03xx sales, 04xx integration, 05xx automation, 06xx marketing, 07xx reporting/discovery, 08xx delivery (dự án/hỗ trợ), 0900–0920 AI; sau đó số tăng dần theo gói mở rộng (09xx–10xx renewals, customer success, SLA, email/Zalo/SMS, integration hub…, 11xx vận hành/AI knowledge sources). Sơ đồ ER (Mermaid) mỗi schema sinh từ khoá ngoại thật.
 - Khoá chính `BIGINT IDENTITY`; mã nghiệp vụ là cột tính toán PERSISTED (KH000001, LD0000001, DA000001, TK0000001…).
 - Soft delete bằng `IsDeleted`; index lọc `WHERE IsDeleted = 0` cho truy vấn nóng.
 - Kiểm soát đồng thời bằng `ROWVERSION` (API trả/nhận `rowVersion` base64).
@@ -12,14 +12,127 @@
 - Mọi thay đổi quan trọng ghi `core.AuditLogs`; sự kiện miền ghi cùng transaction vào outbox `wf.DomainEvents`.
 - Bí mật (API key nhà cung cấp, secret tích hợp) mã hoá AES-256-GCM trước khi lưu; API key website chỉ lưu hash.
 
-**Tổng số bảng:** 144 trong 12 schema. **View:** `sales.vReceivables`
+**Tổng số bảng:** 145 trong 12 schema. **View:** `sales.vReceivables`
+
+## Ánh xạ bảng theo đặc tả (PHẦN XV) → triển khai
+
+Danh sách bảng trong đặc tả là định hướng; bảng thực tế được chuẩn hoá lại (gộp bảng hoạt động dùng chung, tách phiên bản, dùng view cho số liệu tính toán).
+
+### Integration
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| IntegrationSources | intg.IntegrationApplications | Mỗi website/đối tác là một ứng dụng tích hợp (Code, Website, ProductLine, DefaultOwnerUserId); lead ghi nguồn ở crm.Leads.SourceApplicationId/SourceWebsite |
+| IntegrationApplications | intg.IntegrationApplications | scope, rate limit, IP allowlist, callback URL/secret, đồng bộ |
+| IntegrationApiKeys | intg.IntegrationApiKeys | chỉ lưu hash + prefix; xoay vòng có thời gian chồng lấn |
+| IntegrationRequests | intg.IntegrationRequests | mọi request vào (cả bị từ chối), idempotency key, payload đã lọc bí mật |
+| IntegrationWebhookEvents | intg.WebhookEvents, intg.WebhookSubscriptions | webhook ra (sự kiện CRM → website), đăng ký theo sự kiện |
+| IntegrationSyncLogs | intg.IntegrationSyncLogs | đồng bộ hai chiều, retry/dead-letter |
+
+### Lead & Customer
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| Leads | crm.Leads |  |
+| LeadSources | crm.Leads.SourceChannel / SourceApplicationId / SourceWebsite / LandingPage / Utm* | nguồn là thuộc tính của lead (không cần bảng riêng); báo cáo `leads-by-source` |
+| LeadActivities | crm.Activities (EntityType = LEAD) | bảng hoạt động dùng chung cho lead / khách hàng / cơ hội / báo giá / hợp đồng |
+| LeadScores | crm.Leads.Score / Grade / ScoreReasonsJson / ScoredAt, crm.LeadEnrichmentLogs | điểm hiện tại + lý do; lịch sử làm giàu dữ liệu |
+| LeadCampaigns | crm.Leads.UtmCampaign, mkt.CampaignRecipients, mkt.NurtureEnrollments, discovery.Campaigns | lead từ chiến dịch quảng cáo / chăm sóc / tìm kiếm khách hàng |
+| Customers | crm.Customers |  |
+| CustomerContacts | crm.Contacts |  |
+| CustomerAddresses | crm.Customers.Address / Province / Country | một địa chỉ giao dịch cho mỗi khách hàng doanh nghiệp |
+| CustomerProducts | cs.CustomerProducts | sản phẩm/module khách đang dùng, hạn bảo trì |
+| CustomerInteractions | crm.Activities, mkt.MessageDeliveryLogs, mkt.InboundMessages, mkt.MessageReplies | cuộc gọi/gặp/ghi chú + tin email/Zalo/SMS gửi và nhận |
+
+### Marketing
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| MarketingCampaigns | mkt.Campaigns, mkt.CampaignVariants, mkt.CampaignLinks, mkt.CampaignEvents | A/B, tracking link, sự kiện mở/click |
+| MarketingSegments | mkt.Segments | điều kiện phân khúc (JSON) |
+| MarketingTemplates | mkt.MessageTemplates, mkt.ZnsTemplates | mẫu email (có DesignJson)/Zalo/SMS; mẫu ZNS đồng bộ từ Zalo |
+| MarketingMessages | mkt.CampaignRecipients, mkt.MessageDeliveryLogs | mỗi người nhận của chiến dịch → một bản ghi gửi |
+| EmailAccounts | core.Settings (messaging.email*), mkt.EmailSendingDomains, mkt.EmailDomainDnsRecords | cấu hình SMTP/SendGrid/SES/Mailgun (bí mật mã hoá) + tên miền gửi |
+| ZaloAccounts | mkt.ZaloOaConnections, mkt.ZaloUsers, core.Settings (messaging.zalo) | OA kết nối OAuth, người theo dõi |
+| SmsProviders | core.Settings (messaging.sms) | nhà cung cấp SMS + ngân sách |
+| MessageDeliveryLogs | mkt.MessageDeliveryLogs, mkt.EmailProviderEvents, mkt.ProviderCallbacks |  |
+| UnsubscribeRecords | mkt.UnsubscribeRecords, mkt.EmailSuppressions | huỷ đăng ký theo kênh + suppression bounce/complaint |
+
+### Sales
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| Opportunities | crm.Opportunities |  |
+| OpportunityActivities | crm.Activities (EntityType = OPPORTUNITY), crm.OpportunityStageHistory |  |
+| Products | crm.Products, crm.ProductPackages, crm.ProductPackageVersions |  |
+| ProductModules | crm.ProductModules, crm.ProductPackageVersionModules |  |
+| PriceLists | crm.PriceLists, crm.PriceListItems |  |
+| Quotations | sales.Quotations, sales.QuotationShareLinks, sales.QuotationViews, sales.QuotationEmails | phiên bản báo giá, link chia sẻ |
+| QuotationDetails | sales.QuotationItems |  |
+| Contracts | sales.Contracts, sales.ContractESignRequests, sales.ServiceTerms |  |
+| ContractDetails | sales.ContractItems, sales.ContractAppendices, sales.ContractAppendixItems |  |
+| ContractRenewals | sales.RenewalCases, sales.RenewalCaseLogs |  |
+| PaymentSchedules | sales.PaymentSchedules |  |
+| Payments | sales.Payments, sales.PaymentAllocations, sales.PaymentRefunds, sales.PaymentProofs, sales.BankTransactions |  |
+| Receivables | view sales.vReceivables | công nợ tính từ lịch thanh toán − thanh toán đã xác nhận (không lưu trùng) |
+
+### Project
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| Projects | prj.Projects |  |
+| ProjectPhases | prj.ProjectPhases |  |
+| ProjectTasks | prj.ProjectTasks, prj.ProjectTaskHistory |  |
+| ProjectTaskDependencies | prj.ProjectTaskDependencies | FS/SS/FF/SF + độ trễ |
+| ProjectMembers | prj.ProjectMembers |  |
+| EmployeeSkills | sec.EmployeeSkills |  |
+| ProjectDocuments | prj.ProjectDocuments (+ core.Files) | phân loại, phiên bản, chia sẻ cho khách |
+| ProjectComments | prj.ProjectComments | nội bộ/khách hàng, mention |
+| ProjectMilestones | prj.ProjectTasks.IsMilestone | mốc là công việc có IsMilestone = 1 |
+| ProjectApprovals | prj.ProjectApprovals |  |
+| ProjectUAT | prj.ProjectApprovals (ApprovalType = UAT / TEST_RESULT), prj.DataSubmissions |  |
+| ProjectAcceptance | prj.ProjectApprovals (ApprovalType = ACCEPTANCE / HANDOVER), prj.ProjectDocuments (DocType = ACCEPTANCE) |  |
+
+### Support
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| SupportTickets | sup.Tickets |  |
+| TicketComments | sup.TicketComments |  |
+| TicketAttachments | core.Files (EntityType = TICKET) | kho tệp dùng chung, quét virus |
+| TicketAssignments | sup.Tickets.AssigneeUserId, sup.TicketHistory | người xử lý hiện tại + lịch sử phân công |
+| TicketSLA | sup.SlaPolicies, sup.Tickets (…DueAt, …Breached), sup.TicketSlaAlerts, sup.SlaHolidayRecalculations |  |
+| TicketHistory | sup.TicketHistory |  |
+| ChangeRequests | sup.ChangeRequests |  |
+| KnowledgeArticles | sup.KnowledgeArticles |  |
+
+### Automation
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| AutomationWorkflows | wf.Workflows, wf.WorkflowVersions |  |
+| AutomationNodes | wf.WorkflowVersions.DefinitionJson | các node/cạnh của workflow là JSON có phiên bản (thay đổi nguyên khối khi publish) |
+| AutomationTriggers | wf.Workflows.TriggerEvent / TriggerConfigJson, wf.DomainEvents | sự kiện miền từ outbox kích hoạt workflow |
+| AutomationExecutions | wf.WorkflowExecutions, wf.WorkflowActionResults |  |
+| AutomationExecutionLogs | wf.WorkflowExecutionLogs |  |
+| AutomationSchedules | wf.Workflows (TriggerEvent = schedule.fired, TriggerConfigJson cron), wf.ScheduledEventMarks, wf.WorkflowReminders |  |
+
+### AI
+
+| Đặc tả | Triển khai (schema.bảng / cột / view / cấu hình) | Ghi chú |
+|---|---|---|
+| AIAgents | mã nguồn (AgentTypes: SALES, MARKETING, PROJECT, SUPPORT, MANAGEMENT) + ai.Conversations.AgentType | agent là cấu hình trong code (prompt + bộ tool), không phải dữ liệu |
+| AITasks | ai.AgentActions | hành động agent đề xuất, cần người xác nhận |
+| AIExecutionLogs | ai.Messages, ai.ToolCalls, ai.UsageLedger | từng lượt, lời gọi tool, token/chi phí |
+| AIConfigurations | core.Settings (ai, ai.agents) | khoá API (mã hoá), model, ngân sách token, chế độ kiểm chứng |
+| AIKnowledgeSources | ai.KnowledgeSources | nguồn tri thức search_kb được dùng |
 
 ## Mục lục
 
-- **ai** (6 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
+- **ai** (7 bảng) — AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight, sổ token, nguồn tri thức.
 - **core** (7 bảng) — Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
 - **crm** (18 bảng) — CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
-- **cs** (3 bảng) — 
+- **cs** (3 bảng) — Customer success: sản phẩm khách đang dùng, điểm sức khoẻ khách hàng và lịch sử.
 - **discovery** (6 bảng) — Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
 - **intg** (6 bảng) — Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
 - **mkt** (31 bảng) — Marketing: mẫu tin, nhật ký gửi, huỷ đăng ký, phân khúc, chiến dịch, người nhận, tracking, tag.
@@ -31,7 +144,56 @@
 
 ## Schema `ai`
 
-AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight.
+AI Agent Center: hội thoại, tin nhắn, lời gọi tool, hành động đề xuất (cần xác nhận), insight, sổ token, nguồn tri thức.
+
+```mermaid
+erDiagram
+    ai_AgentActions {
+        bigint Id PK
+        bigint ConversationId FK
+        bigint ToolCallId FK
+        bigint ProposedBy FK
+        bigint DecidedBy FK
+    }
+    ai_Conversations {
+        bigint Id PK
+        bigint UserId FK
+    }
+    ai_Insights {
+        bigint Id PK
+        bigint UserId FK
+    }
+    ai_KnowledgeSources {
+        bigint Id PK
+        bigint CreatedBy FK
+        bigint UpdatedBy FK
+    }
+    ai_Messages {
+        bigint Id PK
+        bigint ConversationId FK
+    }
+    ai_ToolCalls {
+        bigint Id PK
+        bigint ConversationId FK
+        bigint MessageId FK
+    }
+    ai_UsageLedger {
+        bigint Id PK
+        bigint UserId FK
+    }
+    ai_Conversations ||--o{ ai_AgentActions : "ConversationId"
+    sec_Users |o--o{ ai_AgentActions : "DecidedBy"
+    sec_Users ||--o{ ai_AgentActions : "ProposedBy"
+    ai_ToolCalls |o--o{ ai_AgentActions : "ToolCallId"
+    sec_Users ||--o{ ai_Conversations : "UserId"
+    sec_Users ||--o{ ai_Insights : "UserId"
+    sec_Users |o--o{ ai_KnowledgeSources : "CreatedBy"
+    sec_Users |o--o{ ai_KnowledgeSources : "UpdatedBy"
+    ai_Conversations ||--o{ ai_Messages : "ConversationId"
+    ai_Conversations ||--o{ ai_ToolCalls : "ConversationId"
+    ai_Messages ||--o{ ai_ToolCalls : "MessageId"
+    sec_Users |o--o{ ai_UsageLedger : "UserId"
+```
 
 ### ai.AgentActions
 
@@ -103,6 +265,31 @@ Index: `IX_AiConversations_User` (UserId, LastMessageAt) WHERE ([IsDeleted]=(0))
 | CreatedAt | datetime2 | NOT NULL |  |  |  |
 
 Index: `UX_AiInsights` (InsightType, UserId, ForDate) UNIQUE
+
+### ai.KnowledgeSources
+
+| Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
+|---|---|---|---|---|---|
+| Id | bigint | NOT NULL | PK |  | identity |
+| SourceType | varchar(30) | NOT NULL |  |  |  |
+| Name | nvarchar(200) | NOT NULL |  |  |  |
+| Description | nvarchar(1000) | NULL |  |  |  |
+| ProductLine | varchar(20) | NULL |  |  |  |
+| KbTag | nvarchar(100) | NULL |  |  |  |
+| PublishedOnly | bit | NOT NULL |  |  |  |
+| DocType | varchar(30) | NULL |  |  |  |
+| Url | nvarchar(1000) | NULL |  |  |  |
+| Keywords | nvarchar(1000) | NULL |  |  |  |
+| AgentTypes | varchar(200) | NULL |  |  |  |
+| IsEnabled | bit | NOT NULL |  |  |  |
+| IsDeleted | bit | NOT NULL |  |  |  |
+| CreatedAt | datetime2 | NOT NULL |  |  |  |
+| CreatedBy | bigint | NULL |  | sec.Users |  |
+| UpdatedAt | datetime2 | NULL |  |  |  |
+| UpdatedBy | bigint | NULL |  | sec.Users |  |
+| RowVersion | timestamp | NOT NULL |  |  |  |
+
+Index: `IX_AiKnowledgeSources_Enabled` (SourceType) WHERE ([IsDeleted]=(0) AND [IsEnabled]=(1))
 
 ### ai.Messages
 
@@ -176,6 +363,37 @@ Index: `IX_AiUsageLedger_Day` (CreatedAt)
 ## Schema `core`
 
 Dịch vụ dùng chung: audit log, thông báo, tệp đính kèm (quét virus), cấu hình (bí mật mã hoá AES-GCM).
+
+```mermaid
+erDiagram
+    core_AuditLogs {
+        bigint Id PK
+    }
+    core_Files {
+        bigint Id PK
+        bigint PreviousFileId FK
+    }
+    core_HolidayChanges {
+        bigint Id PK
+    }
+    core_NotificationPreferences {
+        bigint UserId PK
+        varchar Type PK
+    }
+    core_Notifications {
+        bigint Id PK
+        bigint UserId FK
+    }
+    core_PublicHolidays {
+        bigint Id PK
+    }
+    core_Settings {
+        bigint Id PK
+    }
+    core_Files |o--o{ core_Files : "PreviousFileId"
+    sec_Users ||--o{ core_NotificationPreferences : "UserId"
+    sec_Users ||--o{ core_Notifications : "UserId"
+```
 
 ### core.AuditLogs
 
@@ -292,6 +510,138 @@ Index: `UQ_Settings_Key` (Key) UNIQUE
 ## Schema `crm`
 
 CRM: sản phẩm/module/bảng giá, khách hàng, người liên hệ, lead, cơ hội (12 giai đoạn), hoạt động, công việc.
+
+```mermaid
+erDiagram
+    crm_Activities {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint UserId FK
+    }
+    crm_Contacts {
+        bigint Id PK
+        bigint CustomerId FK
+    }
+    crm_Customers {
+        bigint Id PK
+        bigint OwnerUserId FK
+    }
+    crm_LeadAssignmentRuleMembers {
+        bigint RuleId PK
+        bigint UserId PK
+    }
+    crm_LeadAssignmentRules {
+        bigint Id PK
+        bigint LastAssignedUserId FK
+    }
+    crm_LeadEnrichmentLogs {
+        bigint Id PK
+        bigint LeadId FK
+    }
+    crm_Leads {
+        bigint Id PK
+        bigint ProductId FK
+        bigint SourceApplicationId FK
+        bigint OwnerUserId FK
+        bigint CustomerId FK
+        bigint ContactId FK
+        bigint DuplicateOfLeadId FK
+        bigint ConvertedOpportunityId FK
+        bigint AssignmentRuleId FK
+        bigint MergedIntoLeadId FK
+    }
+    crm_Opportunities {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint ContactId FK
+        bigint LeadId FK
+        bigint ProductId FK
+        bigint OwnerUserId FK
+    }
+    crm_OpportunityStageHistory {
+        bigint Id PK
+        bigint OpportunityId FK
+    }
+    crm_PriceListItems {
+        bigint Id PK
+        bigint PriceListId FK
+        bigint ProductId FK
+        bigint ModuleId FK
+    }
+    crm_PriceLists {
+        bigint Id PK
+    }
+    crm_ProductModules {
+        bigint Id PK
+        bigint ProductId FK
+    }
+    crm_ProductPackages {
+        bigint Id PK
+        bigint ProductId FK
+    }
+    crm_ProductPackageVersionModules {
+        bigint VersionId PK
+        bigint ModuleId PK
+    }
+    crm_ProductPackageVersions {
+        bigint Id PK
+        bigint PackageId FK
+    }
+    crm_Products {
+        bigint Id PK
+    }
+    crm_ProductTrials {
+        bigint Id PK
+        bigint ApplicationId FK
+        bigint RequestId FK
+        bigint LeadId FK
+        bigint CustomerId FK
+        bigint ProductId FK
+        bigint ConvertedContractId FK
+    }
+    crm_Tasks {
+        bigint Id PK
+        bigint AssigneeUserId FK
+    }
+    crm_Customers |o--o{ crm_Activities : "CustomerId"
+    sec_Users |o--o{ crm_Activities : "UserId"
+    crm_Customers |o--o{ crm_Contacts : "CustomerId"
+    sec_Users |o--o{ crm_Customers : "OwnerUserId"
+    crm_LeadAssignmentRules ||--o{ crm_LeadAssignmentRuleMembers : "RuleId"
+    sec_Users ||--o{ crm_LeadAssignmentRuleMembers : "UserId"
+    sec_Users |o--o{ crm_LeadAssignmentRules : "LastAssignedUserId"
+    crm_Leads ||--o{ crm_LeadEnrichmentLogs : "LeadId"
+    crm_LeadAssignmentRules |o--o{ crm_Leads : "AssignmentRuleId"
+    crm_Contacts |o--o{ crm_Leads : "ContactId"
+    crm_Opportunities |o--o{ crm_Leads : "ConvertedOpportunityId"
+    crm_Customers |o--o{ crm_Leads : "CustomerId"
+    crm_Leads |o--o{ crm_Leads : "DuplicateOfLeadId"
+    crm_Leads |o--o{ crm_Leads : "MergedIntoLeadId"
+    sec_Users |o--o{ crm_Leads : "OwnerUserId"
+    crm_Products |o--o{ crm_Leads : "ProductId"
+    intg_IntegrationApplications |o--o{ crm_Leads : "SourceApplicationId"
+    crm_Contacts |o--o{ crm_Opportunities : "ContactId"
+    crm_Customers ||--o{ crm_Opportunities : "CustomerId"
+    crm_Leads |o--o{ crm_Opportunities : "LeadId"
+    sec_Users |o--o{ crm_Opportunities : "OwnerUserId"
+    crm_Products |o--o{ crm_Opportunities : "ProductId"
+    crm_Opportunities ||--o{ crm_OpportunityStageHistory : "OpportunityId"
+    crm_ProductModules |o--o{ crm_PriceListItems : "ModuleId"
+    crm_PriceLists ||--o{ crm_PriceListItems : "PriceListId"
+    crm_Products ||--o{ crm_PriceListItems : "ProductId"
+    crm_Products ||--o{ crm_ProductModules : "ProductId"
+    crm_Products ||--o{ crm_ProductPackages : "ProductId"
+    crm_ProductModules ||--o{ crm_ProductPackageVersionModules : "ModuleId"
+    crm_ProductPackageVersions ||--o{ crm_ProductPackageVersionModules : "VersionId"
+    crm_ProductPackages ||--o{ crm_ProductPackageVersions : "PackageId"
+    intg_IntegrationApplications |o--o{ crm_ProductTrials : "ApplicationId"
+    sales_Contracts |o--o{ crm_ProductTrials : "ConvertedContractId"
+    crm_Customers |o--o{ crm_ProductTrials : "CustomerId"
+    crm_Leads |o--o{ crm_ProductTrials : "LeadId"
+    crm_Products |o--o{ crm_ProductTrials : "ProductId"
+    intg_IntegrationRequests |o--o{ crm_ProductTrials : "RequestId"
+    sec_Users |o--o{ crm_Tasks : "AssigneeUserId"
+```
 
 ### crm.Activities
 
@@ -731,7 +1081,35 @@ Index: `IX_Tasks_Assignee` (AssigneeUserId, Status, DueAt) WHERE ([IsDeleted]=(0
 
 ## Schema `cs`
 
+Customer success: sản phẩm khách đang dùng, điểm sức khoẻ khách hàng và lịch sử.
 
+```mermaid
+erDiagram
+    cs_CustomerHealth {
+        bigint CustomerId PK
+    }
+    cs_CustomerHealthHistory {
+        bigint Id PK
+        bigint CustomerId FK
+    }
+    cs_CustomerProducts {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint ProductId FK
+        bigint ModuleId FK
+        bigint ContractId FK
+        bigint ContractItemId FK
+        bigint ActiveUsersUpdatedBy FK
+    }
+    crm_Customers ||--o{ cs_CustomerHealth : "CustomerId"
+    crm_Customers ||--o{ cs_CustomerHealthHistory : "CustomerId"
+    sec_Users |o--o{ cs_CustomerProducts : "ActiveUsersUpdatedBy"
+    sales_Contracts ||--o{ cs_CustomerProducts : "ContractId"
+    sales_ContractItems ||--o{ cs_CustomerProducts : "ContractItemId"
+    crm_Customers ||--o{ cs_CustomerProducts : "CustomerId"
+    crm_ProductModules |o--o{ cs_CustomerProducts : "ModuleId"
+    crm_Products ||--o{ cs_CustomerProducts : "ProductId"
+```
 
 ### cs.CustomerHealth
 
@@ -803,6 +1181,46 @@ Index: `IX_CustomerProducts_Contract` (ContractId); `IX_CustomerProducts_Custome
 ## Schema `discovery`
 
 Tìm kiếm khách hàng tiềm năng (AI Lead Discovery): nguồn, chiến dịch, lần chạy, kết quả.
+
+```mermaid
+erDiagram
+    discovery_CampaignRuns {
+        bigint Id PK
+        bigint CampaignId FK
+    }
+    discovery_Campaigns {
+        bigint Id PK
+        bigint DefaultOwnerUserId FK
+    }
+    discovery_ImportBatches {
+        bigint Id PK
+        bigint CampaignId FK
+        bigint RunId FK
+    }
+    discovery_Results {
+        bigint Id PK
+        bigint CampaignId FK
+        bigint RunId FK
+        bigint LeadId FK
+    }
+    discovery_SourceRequestLogs {
+        bigint Id PK
+        bigint CampaignId FK
+        bigint RunId FK
+    }
+    discovery_Sources {
+        bigint Id PK
+    }
+    discovery_Campaigns ||--o{ discovery_CampaignRuns : "CampaignId"
+    sec_Users |o--o{ discovery_Campaigns : "DefaultOwnerUserId"
+    discovery_Campaigns ||--o{ discovery_ImportBatches : "CampaignId"
+    discovery_CampaignRuns |o--o{ discovery_ImportBatches : "RunId"
+    discovery_Campaigns ||--o{ discovery_Results : "CampaignId"
+    crm_Leads |o--o{ discovery_Results : "LeadId"
+    discovery_CampaignRuns |o--o{ discovery_Results : "RunId"
+    discovery_Campaigns |o--o{ discovery_SourceRequestLogs : "CampaignId"
+    discovery_CampaignRuns |o--o{ discovery_SourceRequestLogs : "RunId"
+```
 
 ### discovery.CampaignRuns
 
@@ -1001,6 +1419,44 @@ Index: `UQ_DiscoverySources_Code` (Code) UNIQUE
 
 Tích hợp website: ứng dụng tích hợp (API key/HMAC), nhật ký request, webhook, đồng bộ hai chiều.
 
+```mermaid
+erDiagram
+    intg_IntegrationApiKeys {
+        bigint Id PK
+        bigint ApplicationId FK
+    }
+    intg_IntegrationApplications {
+        bigint Id PK
+        bigint DefaultOwnerUserId FK
+    }
+    intg_IntegrationRequests {
+        bigint Id PK
+        bigint ApplicationId FK
+    }
+    intg_IntegrationSyncLogs {
+        bigint Id PK
+        bigint ApplicationId FK
+        bigint SubscriptionId FK
+        bigint RedeliveryOfId FK
+    }
+    intg_WebhookEvents {
+        bigint Id PK
+        bigint ApplicationId FK
+    }
+    intg_WebhookSubscriptions {
+        bigint Id PK
+        bigint ApplicationId FK
+    }
+    intg_IntegrationApplications ||--o{ intg_IntegrationApiKeys : "ApplicationId"
+    sec_Users |o--o{ intg_IntegrationApplications : "DefaultOwnerUserId"
+    intg_IntegrationApplications ||--o{ intg_IntegrationRequests : "ApplicationId"
+    intg_IntegrationApplications ||--o{ intg_IntegrationSyncLogs : "ApplicationId"
+    intg_IntegrationSyncLogs |o--o{ intg_IntegrationSyncLogs : "RedeliveryOfId"
+    intg_WebhookSubscriptions |o--o{ intg_IntegrationSyncLogs : "SubscriptionId"
+    intg_IntegrationApplications ||--o{ intg_WebhookEvents : "ApplicationId"
+    intg_IntegrationApplications ||--o{ intg_WebhookSubscriptions : "ApplicationId"
+```
+
 ### intg.IntegrationApiKeys
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -1149,6 +1605,177 @@ Index: `IX_WebhookSubs_App` (ApplicationId, IsActive)
 ## Schema `mkt`
 
 Marketing: mẫu tin, nhật ký gửi, huỷ đăng ký, phân khúc, chiến dịch, người nhận, tracking, tag.
+
+```mermaid
+erDiagram
+    mkt_CampaignEvents {
+        bigint Id PK
+        bigint CampaignId FK
+        bigint RecipientId FK
+        bigint LinkId FK
+    }
+    mkt_CampaignLinks {
+        bigint Id PK
+        bigint CampaignId FK
+    }
+    mkt_CampaignRecipients {
+        bigint Id PK
+        bigint CampaignId FK
+    }
+    mkt_Campaigns {
+        bigint Id PK
+        bigint TemplateId FK
+        bigint SegmentId FK
+        bigint OwnerUserId FK
+        bigint ApprovedBy FK
+    }
+    mkt_CampaignVariants {
+        bigint Id PK
+        bigint CampaignId FK
+    }
+    mkt_ContactReminderPreferences {
+        bigint ContactId PK
+    }
+    mkt_EmailDomainDnsRecords {
+        bigint Id PK
+        bigint DomainId FK
+    }
+    mkt_EmailProviderEvents {
+        bigint Id PK
+    }
+    mkt_EmailSendingDomains {
+        bigint Id PK
+    }
+    mkt_EmailSoftBounces {
+        nvarchar Email PK
+    }
+    mkt_EmailSuppressions {
+        bigint Id PK
+    }
+    mkt_EntityTags {
+        bigint Id PK
+    }
+    mkt_InboundMessages {
+        bigint Id PK
+        bigint RelatedDeliveryLogId FK
+        bigint ActivityId FK
+    }
+    mkt_MessageDeliveryLogs {
+        bigint Id PK
+    }
+    mkt_MessageReplies {
+        bigint Id PK
+        bigint LeadId FK
+        bigint ContactId FK
+        bigint CustomerId FK
+        bigint InReplyToDeliveryLogId FK
+        bigint CampaignId FK
+        bigint SourceApplicationId FK
+        bigint RecordedBy FK
+    }
+    mkt_MessageTemplates {
+        bigint Id PK
+    }
+    mkt_NurtureEnrollments {
+        bigint Id PK
+        bigint SequenceId FK
+        bigint LeadId FK
+        bigint SegmentId FK
+        bigint NextStepId FK
+    }
+    mkt_NurtureEvents {
+        bigint Id PK
+        bigint EnrollmentId FK
+    }
+    mkt_NurtureLinks {
+        bigint Id PK
+        bigint StepRunId FK
+    }
+    mkt_NurtureSequences {
+        bigint Id PK
+        bigint OwnerUserId FK
+    }
+    mkt_NurtureStepRuns {
+        bigint Id PK
+        bigint EnrollmentId FK
+        bigint StepId FK
+    }
+    mkt_NurtureSteps {
+        bigint Id PK
+        bigint SequenceId FK
+        bigint TemplateId FK
+    }
+    mkt_OtpChallenges {
+        bigint Id PK
+        bigint UserId FK
+    }
+    mkt_PhoneVerifications {
+        bigint UserId PK
+    }
+    mkt_ProviderCallbacks {
+        bigint Id PK
+        bigint DeliveryLogId FK
+    }
+    mkt_Segments {
+        bigint Id PK
+        bigint OwnerUserId FK
+    }
+    mkt_UnsubscribeRecords {
+        bigint Id PK
+    }
+    mkt_ZaloOaConnections {
+        int Id PK
+        bigint ConnectedBy FK
+    }
+    mkt_ZaloOauthStates {
+        varchar State PK
+        bigint UserId FK
+    }
+    mkt_ZaloUsers {
+        varchar ZaloUserId PK
+    }
+    mkt_ZnsTemplates {
+        bigint Id PK
+    }
+    mkt_Campaigns ||--o{ mkt_CampaignEvents : "CampaignId"
+    mkt_CampaignLinks |o--o{ mkt_CampaignEvents : "LinkId"
+    mkt_CampaignRecipients ||--o{ mkt_CampaignEvents : "RecipientId"
+    mkt_Campaigns ||--o{ mkt_CampaignLinks : "CampaignId"
+    mkt_Campaigns ||--o{ mkt_CampaignRecipients : "CampaignId"
+    sec_Users |o--o{ mkt_Campaigns : "ApprovedBy"
+    sec_Users |o--o{ mkt_Campaigns : "OwnerUserId"
+    mkt_Segments |o--o{ mkt_Campaigns : "SegmentId"
+    mkt_MessageTemplates ||--o{ mkt_Campaigns : "TemplateId"
+    mkt_Campaigns ||--o{ mkt_CampaignVariants : "CampaignId"
+    crm_Contacts ||--o{ mkt_ContactReminderPreferences : "ContactId"
+    mkt_EmailSendingDomains ||--o{ mkt_EmailDomainDnsRecords : "DomainId"
+    crm_Activities |o--o{ mkt_InboundMessages : "ActivityId"
+    mkt_MessageDeliveryLogs |o--o{ mkt_InboundMessages : "RelatedDeliveryLogId"
+    mkt_Campaigns |o--o{ mkt_MessageReplies : "CampaignId"
+    crm_Contacts |o--o{ mkt_MessageReplies : "ContactId"
+    crm_Customers |o--o{ mkt_MessageReplies : "CustomerId"
+    mkt_MessageDeliveryLogs |o--o{ mkt_MessageReplies : "InReplyToDeliveryLogId"
+    crm_Leads |o--o{ mkt_MessageReplies : "LeadId"
+    sec_Users |o--o{ mkt_MessageReplies : "RecordedBy"
+    intg_IntegrationApplications |o--o{ mkt_MessageReplies : "SourceApplicationId"
+    crm_Leads ||--o{ mkt_NurtureEnrollments : "LeadId"
+    mkt_NurtureSteps |o--o{ mkt_NurtureEnrollments : "NextStepId"
+    mkt_Segments |o--o{ mkt_NurtureEnrollments : "SegmentId"
+    mkt_NurtureSequences ||--o{ mkt_NurtureEnrollments : "SequenceId"
+    mkt_NurtureEnrollments ||--o{ mkt_NurtureEvents : "EnrollmentId"
+    mkt_NurtureStepRuns ||--o{ mkt_NurtureLinks : "StepRunId"
+    sec_Users |o--o{ mkt_NurtureSequences : "OwnerUserId"
+    mkt_NurtureEnrollments ||--o{ mkt_NurtureStepRuns : "EnrollmentId"
+    mkt_NurtureSteps ||--o{ mkt_NurtureStepRuns : "StepId"
+    mkt_NurtureSequences ||--o{ mkt_NurtureSteps : "SequenceId"
+    mkt_MessageTemplates ||--o{ mkt_NurtureSteps : "TemplateId"
+    sec_Users |o--o{ mkt_OtpChallenges : "UserId"
+    sec_Users ||--o{ mkt_PhoneVerifications : "UserId"
+    mkt_MessageDeliveryLogs |o--o{ mkt_ProviderCallbacks : "DeliveryLogId"
+    sec_Users |o--o{ mkt_Segments : "OwnerUserId"
+    sec_Users |o--o{ mkt_ZaloOaConnections : "ConnectedBy"
+    sec_Users ||--o{ mkt_ZaloOauthStates : "UserId"
+```
 
 ### mkt.CampaignEvents
 
@@ -1763,6 +2390,157 @@ Index: `UQ_ZnsTemplates` (ZaloTemplateId) UNIQUE
 
 Dự án triển khai: checklist mẫu, dự án, thành viên, giai đoạn, công việc (WBS), phụ thuộc, bình luận, phê duyệt, dữ liệu khách gửi.
 
+```mermaid
+erDiagram
+    prj_ChecklistTemplateItems {
+        bigint Id PK
+        bigint TemplateId FK
+    }
+    prj_ChecklistTemplates {
+        bigint Id PK
+    }
+    prj_DataSubmissionHistory {
+        bigint Id PK
+        bigint SubmissionId FK
+        bigint RootSubmissionId FK
+        bigint FileId FK
+        bigint ActorUserId FK
+    }
+    prj_DataSubmissions {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint FileId FK
+        bigint ReviewedBy FK
+        bigint SubmittedBy FK
+        bigint RootSubmissionId FK
+        bigint PreviousSubmissionId FK
+        bigint SupersededById FK
+    }
+    prj_ProjectApprovals {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint TaskId FK
+        bigint FileId FK
+        bigint RequestedBy FK
+        bigint RespondedBy FK
+    }
+    prj_ProjectComments {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint TaskId FK
+        bigint ParentId FK
+        bigint AuthorUserId FK
+    }
+    prj_ProjectCostEntries {
+        bigint Id PK
+        bigint ProjectId FK
+    }
+    prj_ProjectDocuments {
+        bigint FileId PK
+        bigint ProjectId FK
+        bigint RootFileId FK
+        bigint PhaseId FK
+    }
+    prj_ProjectMeetingAttendees {
+        bigint Id PK
+        bigint MeetingId FK
+        bigint UserId FK
+        bigint ContactId FK
+    }
+    prj_ProjectMeetings {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint MinutesFileId FK
+        bigint CompletedBy FK
+        bigint CancelledBy FK
+    }
+    prj_ProjectMembers {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint UserId FK
+    }
+    prj_ProjectPhases {
+        bigint Id PK
+        bigint ProjectId FK
+    }
+    prj_Projects {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint ContractId FK
+        bigint ProductId FK
+        bigint ProjectManagerId FK
+    }
+    prj_ProjectTaskDependencies {
+        bigint Id PK
+        bigint PredecessorId FK
+        bigint SuccessorId FK
+    }
+    prj_ProjectTaskHistory {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint TaskId FK
+    }
+    prj_ProjectTasks {
+        bigint Id PK
+        bigint ProjectId FK
+        bigint PhaseId FK
+        bigint ParentTaskId FK
+        bigint AssigneeUserId FK
+        bigint ReviewerUserId FK
+        bigint ApproverUserId FK
+    }
+    prj_ChecklistTemplates ||--o{ prj_ChecklistTemplateItems : "TemplateId"
+    sec_Users ||--o{ prj_DataSubmissionHistory : "ActorUserId"
+    core_Files |o--o{ prj_DataSubmissionHistory : "FileId"
+    prj_DataSubmissions ||--o{ prj_DataSubmissionHistory : "RootSubmissionId"
+    prj_DataSubmissions ||--o{ prj_DataSubmissionHistory : "SubmissionId"
+    core_Files ||--o{ prj_DataSubmissions : "FileId"
+    prj_DataSubmissions |o--o{ prj_DataSubmissions : "PreviousSubmissionId"
+    prj_Projects ||--o{ prj_DataSubmissions : "ProjectId"
+    sec_Users |o--o{ prj_DataSubmissions : "ReviewedBy"
+    prj_DataSubmissions |o--o{ prj_DataSubmissions : "RootSubmissionId"
+    sec_Users ||--o{ prj_DataSubmissions : "SubmittedBy"
+    prj_DataSubmissions |o--o{ prj_DataSubmissions : "SupersededById"
+    core_Files |o--o{ prj_ProjectApprovals : "FileId"
+    prj_Projects ||--o{ prj_ProjectApprovals : "ProjectId"
+    sec_Users ||--o{ prj_ProjectApprovals : "RequestedBy"
+    sec_Users |o--o{ prj_ProjectApprovals : "RespondedBy"
+    prj_ProjectTasks |o--o{ prj_ProjectApprovals : "TaskId"
+    sec_Users ||--o{ prj_ProjectComments : "AuthorUserId"
+    prj_ProjectComments |o--o{ prj_ProjectComments : "ParentId"
+    prj_Projects ||--o{ prj_ProjectComments : "ProjectId"
+    prj_ProjectTasks |o--o{ prj_ProjectComments : "TaskId"
+    prj_Projects ||--o{ prj_ProjectCostEntries : "ProjectId"
+    core_Files ||--o{ prj_ProjectDocuments : "FileId"
+    prj_ProjectPhases |o--o{ prj_ProjectDocuments : "PhaseId"
+    prj_Projects ||--o{ prj_ProjectDocuments : "ProjectId"
+    core_Files ||--o{ prj_ProjectDocuments : "RootFileId"
+    crm_Contacts |o--o{ prj_ProjectMeetingAttendees : "ContactId"
+    prj_ProjectMeetings ||--o{ prj_ProjectMeetingAttendees : "MeetingId"
+    sec_Users |o--o{ prj_ProjectMeetingAttendees : "UserId"
+    sec_Users |o--o{ prj_ProjectMeetings : "CancelledBy"
+    sec_Users |o--o{ prj_ProjectMeetings : "CompletedBy"
+    core_Files |o--o{ prj_ProjectMeetings : "MinutesFileId"
+    prj_Projects ||--o{ prj_ProjectMeetings : "ProjectId"
+    prj_Projects ||--o{ prj_ProjectMembers : "ProjectId"
+    sec_Users ||--o{ prj_ProjectMembers : "UserId"
+    prj_Projects ||--o{ prj_ProjectPhases : "ProjectId"
+    sales_Contracts |o--o{ prj_Projects : "ContractId"
+    crm_Customers ||--o{ prj_Projects : "CustomerId"
+    crm_Products |o--o{ prj_Projects : "ProductId"
+    sec_Users |o--o{ prj_Projects : "ProjectManagerId"
+    prj_ProjectTasks ||--o{ prj_ProjectTaskDependencies : "PredecessorId"
+    prj_ProjectTasks ||--o{ prj_ProjectTaskDependencies : "SuccessorId"
+    prj_Projects ||--o{ prj_ProjectTaskHistory : "ProjectId"
+    prj_ProjectTasks ||--o{ prj_ProjectTaskHistory : "TaskId"
+    sec_Users |o--o{ prj_ProjectTasks : "ApproverUserId"
+    sec_Users |o--o{ prj_ProjectTasks : "AssigneeUserId"
+    prj_ProjectTasks |o--o{ prj_ProjectTasks : "ParentTaskId"
+    prj_ProjectPhases |o--o{ prj_ProjectTasks : "PhaseId"
+    prj_Projects ||--o{ prj_ProjectTasks : "ProjectId"
+    sec_Users |o--o{ prj_ProjectTasks : "ReviewerUserId"
+```
+
 ### prj.ChecklistTemplateItems
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -2091,6 +2869,225 @@ Index: `IX_ProjectTasks_Assignee` (AssigneeUserId, Status) WHERE ([IsDeleted]=(0
 ## Schema `sales`
 
 Bán hàng: báo giá (phiên bản), hợp đồng, lịch thanh toán, thanh toán, đối soát ngân hàng; view công nợ.
+
+```mermaid
+erDiagram
+    sales_BankStatementImports {
+        bigint Id PK
+        bigint CreatedBy FK
+    }
+    sales_BankTransactions {
+        bigint Id PK
+        bigint ContractId FK
+        bigint PaymentId FK
+        bigint ResolvedBy FK
+        bigint ImportId FK
+    }
+    sales_ContractAppendices {
+        bigint Id PK
+        bigint ContractId FK
+        bigint SubmittedBy FK
+        bigint DecidedBy FK
+        bigint CreatedBy FK
+    }
+    sales_ContractAppendixItems {
+        bigint Id PK
+        bigint AppendixId FK
+    }
+    sales_ContractESignRequests {
+        bigint Id PK
+        bigint ContractId FK
+        bigint FileId FK
+        bigint RequestedBy FK
+    }
+    sales_ContractItems {
+        bigint Id PK
+        bigint ContractId FK
+        bigint ProductId FK
+        bigint ModuleId FK
+        bigint PackageVersionId FK
+        bigint ParentItemId FK
+    }
+    sales_Contracts {
+        bigint Id PK
+        bigint ParentContractId FK
+        bigint CustomerId FK
+        bigint OpportunityId FK
+        bigint QuotationId FK
+        bigint OwnerUserId FK
+    }
+    sales_LicenseActivations {
+        bigint Id PK
+        bigint ContractId FK
+        bigint ContractItemId FK
+        bigint CustomerId FK
+        bigint ProductId FK
+        bigint ApplicationId FK
+    }
+    sales_PaymentAllocations {
+        bigint Id PK
+        bigint PaymentId FK
+        bigint PaymentScheduleId FK
+    }
+    sales_PaymentProofs {
+        bigint Id PK
+        bigint ContractId FK
+        bigint PaymentScheduleId FK
+        bigint CustomerId FK
+        bigint PaymentId FK
+        bigint SubmittedBy FK
+        bigint ProcessedBy FK
+    }
+    sales_PaymentRefunds {
+        bigint Id PK
+        bigint PaymentId FK
+        bigint ContractId FK
+        bigint RequestedBy FK
+        bigint DecidedBy FK
+    }
+    sales_Payments {
+        bigint Id PK
+        bigint ContractId FK
+        bigint PaymentScheduleId FK
+        bigint CustomerId FK
+        bigint ConfirmedBy FK
+    }
+    sales_PaymentSchedules {
+        bigint Id PK
+        bigint ContractId FK
+    }
+    sales_QuotationEmails {
+        bigint Id PK
+        bigint QuotationId FK
+        bigint ContactId FK
+        bigint LinkId FK
+        bigint DeliveryLogId FK
+        bigint SentBy FK
+    }
+    sales_QuotationItems {
+        bigint Id PK
+        bigint QuotationId FK
+        bigint ProductId FK
+        bigint ModuleId FK
+        bigint PackageVersionId FK
+    }
+    sales_Quotations {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint ContactId FK
+        bigint OpportunityId FK
+        bigint OwnerUserId FK
+        bigint SourceContractId FK
+    }
+    sales_QuotationShareLinks {
+        bigint Id PK
+        bigint QuotationId FK
+        bigint ContactId FK
+        bigint RevokedBy FK
+        bigint CreatedBy FK
+    }
+    sales_QuotationViews {
+        bigint Id PK
+        bigint QuotationId FK
+        bigint LinkId FK
+    }
+    sales_RenewalCaseLogs {
+        bigint Id PK
+        bigint CaseId FK
+        bigint CreatedBy FK
+    }
+    sales_RenewalCases {
+        bigint Id PK
+        bigint ServiceTermId FK
+        bigint ContractId FK
+        bigint CustomerId FK
+        bigint OwnerUserId FK
+        bigint QuotationId FK
+        bigint RenewalContractId FK
+    }
+    sales_ServiceTerms {
+        bigint Id PK
+        bigint ContractId FK
+        bigint ProductId FK
+        bigint CancelledBy FK
+    }
+    sec_Users |o--o{ sales_BankStatementImports : "CreatedBy"
+    sales_Contracts |o--o{ sales_BankTransactions : "ContractId"
+    sales_BankStatementImports |o--o{ sales_BankTransactions : "ImportId"
+    sales_Payments |o--o{ sales_BankTransactions : "PaymentId"
+    sec_Users |o--o{ sales_BankTransactions : "ResolvedBy"
+    sales_Contracts ||--o{ sales_ContractAppendices : "ContractId"
+    sec_Users |o--o{ sales_ContractAppendices : "CreatedBy"
+    sec_Users |o--o{ sales_ContractAppendices : "DecidedBy"
+    sec_Users |o--o{ sales_ContractAppendices : "SubmittedBy"
+    sales_ContractAppendices ||--o{ sales_ContractAppendixItems : "AppendixId"
+    sales_Contracts ||--o{ sales_ContractESignRequests : "ContractId"
+    core_Files |o--o{ sales_ContractESignRequests : "FileId"
+    sec_Users |o--o{ sales_ContractESignRequests : "RequestedBy"
+    sales_Contracts ||--o{ sales_ContractItems : "ContractId"
+    crm_ProductModules |o--o{ sales_ContractItems : "ModuleId"
+    crm_ProductPackageVersions |o--o{ sales_ContractItems : "PackageVersionId"
+    sales_ContractItems |o--o{ sales_ContractItems : "ParentItemId"
+    crm_Products |o--o{ sales_ContractItems : "ProductId"
+    crm_Customers ||--o{ sales_Contracts : "CustomerId"
+    crm_Opportunities |o--o{ sales_Contracts : "OpportunityId"
+    sec_Users |o--o{ sales_Contracts : "OwnerUserId"
+    sales_Contracts |o--o{ sales_Contracts : "ParentContractId"
+    sales_Quotations |o--o{ sales_Contracts : "QuotationId"
+    intg_IntegrationApplications |o--o{ sales_LicenseActivations : "ApplicationId"
+    sales_Contracts ||--o{ sales_LicenseActivations : "ContractId"
+    sales_ContractItems |o--o{ sales_LicenseActivations : "ContractItemId"
+    crm_Customers ||--o{ sales_LicenseActivations : "CustomerId"
+    crm_Products ||--o{ sales_LicenseActivations : "ProductId"
+    sales_Payments ||--o{ sales_PaymentAllocations : "PaymentId"
+    sales_PaymentSchedules ||--o{ sales_PaymentAllocations : "PaymentScheduleId"
+    sales_Contracts ||--o{ sales_PaymentProofs : "ContractId"
+    crm_Customers ||--o{ sales_PaymentProofs : "CustomerId"
+    sales_Payments |o--o{ sales_PaymentProofs : "PaymentId"
+    sales_PaymentSchedules ||--o{ sales_PaymentProofs : "PaymentScheduleId"
+    sec_Users |o--o{ sales_PaymentProofs : "ProcessedBy"
+    sec_Users |o--o{ sales_PaymentProofs : "SubmittedBy"
+    sales_Contracts ||--o{ sales_PaymentRefunds : "ContractId"
+    sec_Users |o--o{ sales_PaymentRefunds : "DecidedBy"
+    sales_Payments ||--o{ sales_PaymentRefunds : "PaymentId"
+    sec_Users ||--o{ sales_PaymentRefunds : "RequestedBy"
+    sec_Users |o--o{ sales_Payments : "ConfirmedBy"
+    sales_Contracts ||--o{ sales_Payments : "ContractId"
+    crm_Customers ||--o{ sales_Payments : "CustomerId"
+    sales_PaymentSchedules |o--o{ sales_Payments : "PaymentScheduleId"
+    sales_Contracts ||--o{ sales_PaymentSchedules : "ContractId"
+    crm_Contacts |o--o{ sales_QuotationEmails : "ContactId"
+    mkt_MessageDeliveryLogs |o--o{ sales_QuotationEmails : "DeliveryLogId"
+    sales_QuotationShareLinks |o--o{ sales_QuotationEmails : "LinkId"
+    sales_Quotations ||--o{ sales_QuotationEmails : "QuotationId"
+    sec_Users |o--o{ sales_QuotationEmails : "SentBy"
+    crm_ProductModules |o--o{ sales_QuotationItems : "ModuleId"
+    crm_ProductPackageVersions |o--o{ sales_QuotationItems : "PackageVersionId"
+    crm_Products |o--o{ sales_QuotationItems : "ProductId"
+    sales_Quotations ||--o{ sales_QuotationItems : "QuotationId"
+    crm_Contacts |o--o{ sales_Quotations : "ContactId"
+    crm_Customers ||--o{ sales_Quotations : "CustomerId"
+    crm_Opportunities |o--o{ sales_Quotations : "OpportunityId"
+    sec_Users |o--o{ sales_Quotations : "OwnerUserId"
+    sales_Contracts |o--o{ sales_Quotations : "SourceContractId"
+    crm_Contacts |o--o{ sales_QuotationShareLinks : "ContactId"
+    sec_Users |o--o{ sales_QuotationShareLinks : "CreatedBy"
+    sales_Quotations ||--o{ sales_QuotationShareLinks : "QuotationId"
+    sec_Users |o--o{ sales_QuotationShareLinks : "RevokedBy"
+    sales_QuotationShareLinks ||--o{ sales_QuotationViews : "LinkId"
+    sales_Quotations ||--o{ sales_QuotationViews : "QuotationId"
+    sales_RenewalCases ||--o{ sales_RenewalCaseLogs : "CaseId"
+    sec_Users |o--o{ sales_RenewalCaseLogs : "CreatedBy"
+    sales_Contracts ||--o{ sales_RenewalCases : "ContractId"
+    crm_Customers ||--o{ sales_RenewalCases : "CustomerId"
+    sec_Users |o--o{ sales_RenewalCases : "OwnerUserId"
+    sales_Quotations |o--o{ sales_RenewalCases : "QuotationId"
+    sales_Contracts |o--o{ sales_RenewalCases : "RenewalContractId"
+    sales_ServiceTerms ||--o{ sales_RenewalCases : "ServiceTermId"
+    sec_Users |o--o{ sales_ServiceTerms : "CancelledBy"
+    sales_Contracts ||--o{ sales_ServiceTerms : "ContractId"
+    crm_Products |o--o{ sales_ServiceTerms : "ProductId"
+```
 
 ### sales.BankStatementImports
 
@@ -2623,6 +3620,50 @@ Index: `IX_ServiceTerms_Contract` (ContractId); `IX_ServiceTerms_Expiry` (Status
 
 Bảo mật & tổ chức: người dùng, phòng ban, vai trò, quyền, refresh token, kỹ năng nhân sự.
 
+```mermaid
+erDiagram
+    sec_Departments {
+        bigint Id PK
+        bigint ParentId FK
+    }
+    sec_EmployeeSkills {
+        bigint Id PK
+        bigint UserId FK
+    }
+    sec_Permissions {
+        bigint Id PK
+    }
+    sec_RefreshTokens {
+        bigint Id PK
+        bigint UserId FK
+    }
+    sec_RolePermissions {
+        bigint RoleId PK
+        bigint PermissionId PK
+    }
+    sec_Roles {
+        bigint Id PK
+    }
+    sec_UserRoles {
+        bigint UserId PK
+        bigint RoleId PK
+    }
+    sec_Users {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint DepartmentId FK
+    }
+    sec_Departments |o--o{ sec_Departments : "ParentId"
+    sec_Users ||--o{ sec_EmployeeSkills : "UserId"
+    sec_Users ||--o{ sec_RefreshTokens : "UserId"
+    sec_Permissions ||--o{ sec_RolePermissions : "PermissionId"
+    sec_Roles ||--o{ sec_RolePermissions : "RoleId"
+    sec_Roles ||--o{ sec_UserRoles : "RoleId"
+    sec_Users ||--o{ sec_UserRoles : "UserId"
+    crm_Customers |o--o{ sec_Users : "CustomerId"
+    sec_Departments |o--o{ sec_Users : "DepartmentId"
+```
+
 ### sec.Departments
 
 | Cột | Kiểu | Null | Khoá | Tham chiếu | Ghi chú |
@@ -2749,6 +3790,85 @@ Index: `UX_Users_NormalizedEmail` (NormalizedEmail) UNIQUE WHERE ([IsDeleted]=(0
 ## Schema `sup`
 
 Hỗ trợ: chính sách SLA, ticket, bình luận, lịch sử, yêu cầu thay đổi, kho tri thức.
+
+```mermaid
+erDiagram
+    sup_ChangeRequests {
+        bigint Id PK
+        bigint TicketId FK
+        bigint CustomerId FK
+        bigint ProjectId FK
+        bigint QuotationId FK
+    }
+    sup_KnowledgeArticles {
+        bigint Id PK
+    }
+    sup_SlaHolidayRecalculations {
+        bigint HolidayChangeId PK
+    }
+    sup_SlaPolicies {
+        bigint Id PK
+        bigint ContractId FK
+    }
+    sup_TicketComments {
+        bigint Id PK
+        bigint TicketId FK
+        bigint AuthorUserId FK
+    }
+    sup_TicketConversions {
+        bigint Id PK
+        bigint TicketId FK
+    }
+    sup_TicketDueDateProposals {
+        bigint Id PK
+        bigint TicketId FK
+        bigint ProposedBy FK
+        bigint RespondedBy FK
+    }
+    sup_TicketHistory {
+        bigint Id PK
+        bigint TicketId FK
+    }
+    sup_Tickets {
+        bigint Id PK
+        bigint CustomerId FK
+        bigint ContractId FK
+        bigint ProjectId FK
+        bigint ProductId FK
+        bigint RequesterUserId FK
+        bigint AssigneeUserId FK
+        bigint SlaPolicyId FK
+        bigint LinkedProjectTaskId FK
+        bigint AgreedDueProposalId FK
+    }
+    sup_TicketSlaAlerts {
+        bigint Id PK
+        bigint TicketId FK
+    }
+    crm_Customers ||--o{ sup_ChangeRequests : "CustomerId"
+    prj_Projects |o--o{ sup_ChangeRequests : "ProjectId"
+    sales_Quotations |o--o{ sup_ChangeRequests : "QuotationId"
+    sup_Tickets |o--o{ sup_ChangeRequests : "TicketId"
+    core_HolidayChanges ||--o{ sup_SlaHolidayRecalculations : "HolidayChangeId"
+    sales_Contracts |o--o{ sup_SlaPolicies : "ContractId"
+    sec_Users ||--o{ sup_TicketComments : "AuthorUserId"
+    sup_Tickets ||--o{ sup_TicketComments : "TicketId"
+    sup_Tickets ||--o{ sup_TicketConversions : "TicketId"
+    sec_Users ||--o{ sup_TicketDueDateProposals : "ProposedBy"
+    sec_Users |o--o{ sup_TicketDueDateProposals : "RespondedBy"
+    sup_Tickets ||--o{ sup_TicketDueDateProposals : "TicketId"
+    sup_Tickets ||--o{ sup_TicketHistory : "TicketId"
+    sup_TicketDueDateProposals |o--o{ sup_Tickets : "AgreedDueProposalId"
+    sec_Users |o--o{ sup_Tickets : "AssigneeUserId"
+    sales_Contracts |o--o{ sup_Tickets : "ContractId"
+    crm_Customers ||--o{ sup_Tickets : "CustomerId"
+    prj_ProjectTasks |o--o{ sup_Tickets : "LinkedProjectTaskId"
+    crm_Products |o--o{ sup_Tickets : "ProductId"
+    prj_Projects |o--o{ sup_Tickets : "ProjectId"
+    sec_Users |o--o{ sup_Tickets : "RequesterUserId"
+    sup_SlaPolicies |o--o{ sup_Tickets : "SlaPolicyId"
+    sup_Tickets ||--o{ sup_TicketSlaAlerts : "TicketId"
+```
 
 ### sup.ChangeRequests
 
@@ -2963,6 +4083,72 @@ Index: `UX_TicketSlaAlerts_Key` (TicketId, Kind, Level, DueAt) UNIQUE
 ## Schema `wf`
 
 Automation: outbox sự kiện miền, workflow + phiên bản, thực thi, nhật ký thực thi.
+
+```mermaid
+erDiagram
+    wf_AssignmentCursors {
+        varchar Scope PK
+    }
+    wf_CampaignNodeOutcomes {
+        bigint Id PK
+        bigint ExecutionId FK
+        bigint ReplyWaitId FK
+    }
+    wf_DomainEventHandlerRuns {
+        bigint DomainEventId PK
+        varchar HandlerName PK
+    }
+    wf_DomainEvents {
+        bigint Id PK
+    }
+    wf_ReplyWaits {
+        bigint Id PK
+        bigint ExecutionId FK
+        bigint ReplyId FK
+    }
+    wf_ScheduledEventMarks {
+        bigint Id PK
+    }
+    wf_WorkflowActionResults {
+        bigint Id PK
+        bigint ExecutionId FK
+    }
+    wf_WorkflowExecutionLogs {
+        bigint Id PK
+        bigint ExecutionId FK
+    }
+    wf_WorkflowExecutions {
+        bigint Id PK
+        bigint WorkflowId FK
+        bigint DomainEventId FK
+        bigint RerunOfExecutionId FK
+    }
+    wf_WorkflowReminders {
+        bigint Id PK
+        bigint ExecutionId FK
+        bigint UserId FK
+    }
+    wf_Workflows {
+        bigint Id PK
+    }
+    wf_WorkflowVersions {
+        bigint Id PK
+        bigint WorkflowId FK
+    }
+    wf_WorkflowExecutions ||--o{ wf_CampaignNodeOutcomes : "ExecutionId"
+    wf_ReplyWaits |o--o{ wf_CampaignNodeOutcomes : "ReplyWaitId"
+    wf_DomainEvents ||--o{ wf_DomainEventHandlerRuns : "DomainEventId"
+    wf_WorkflowExecutions ||--o{ wf_ReplyWaits : "ExecutionId"
+    mkt_MessageReplies |o--o{ wf_ReplyWaits : "ReplyId"
+    wf_WorkflowExecutions ||--o{ wf_WorkflowActionResults : "ExecutionId"
+    wf_WorkflowExecutions ||--o{ wf_WorkflowExecutionLogs : "ExecutionId"
+    wf_DomainEvents |o--o{ wf_WorkflowExecutions : "DomainEventId"
+    wf_WorkflowExecutions |o--o{ wf_WorkflowExecutions : "RerunOfExecutionId"
+    wf_Workflows ||--o{ wf_WorkflowExecutions : "WorkflowId"
+    wf_WorkflowExecutions ||--o{ wf_WorkflowReminders : "ExecutionId"
+    sec_Users ||--o{ wf_WorkflowReminders : "UserId"
+    wf_Workflows ||--o{ wf_WorkflowVersions : "WorkflowId"
+```
 
 ### wf.AssignmentCursors
 
