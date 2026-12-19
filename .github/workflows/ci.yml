@@ -132,6 +132,8 @@ jobs:
           ConnectionStrings__Crm: "Server=localhost,1433;Database=XFlowCrmE2E;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=true;Encrypt=false"
           Database__CreateIfMissing: "true"
           Workers__Enabled: "true"
+          # no clamd in this throwaway stack: opt out of the Production scan requirement explicitly (/health reports Degraded)
+          Storage__AllowUnscannedUploads: "true"
           Jwt__SigningKey: ci-e2e-signing-key-0123456789-abcdefghijklmn
           Security__DataEncryptionKey: ci-e2e-data-key-0123456789-abcdefghijklmnop
           Bootstrap__AdminEmail: ${{ env.E2E_EMAIL }}
@@ -197,7 +199,7 @@ jobs:
           for i in $(seq 1 30); do docker exec sql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Ci_Passw0rd!2026' -Q 'SELECT 1' -b >/dev/null 2>&1 && break; sleep 3; done
           docker run -d --name api --network crm-smoke -p 8080:8080 \
             -e 'ConnectionStrings__Crm=Server=sql,1433;Database=XFlowCrm;User Id=sa;Password=Ci_Passw0rd!2026;TrustServerCertificate=true' \
-            -e Database__CreateIfMissing=true -e Workers__Enabled=false \
+            -e Database__CreateIfMissing=true -e Workers__Enabled=false -e Storage__AllowUnscannedUploads=true \
             -e Jwt__SigningKey=ci-signing-key-0123456789-abcdefghijklmnop -e Security__DataEncryptionKey=ci-data-key-0123456789-abcdefghijklmnopq \
             xflow/crm-api:${{ github.sha }}
           for i in $(seq 1 40); do curl -fsS http://localhost:8080/health && exit 0; sleep 3; done
