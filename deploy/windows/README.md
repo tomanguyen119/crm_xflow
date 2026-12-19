@@ -1,14 +1,21 @@
-# Cài xFlow AI CRM lên Windows Server 2016 (IIS) – crm.xflow.vn
+# Cài xFlow AI CRM lên Windows Server 2016 (IIS) và SQL Server 2014 – crm.xflow.vn
 
-Gói cài đặt gồm:
+> Làm nhanh: đọc **`DOC-TRUOC.txt`** trong gói và chạy **`cai-dat.ps1`**. Tài liệu này là bản chi tiết (tham số, sao lưu, khôi phục, xử lý sự cố).
 
+Gói cài đặt `xflow-crm-iis-<ngày>-<commit>.zip` gồm:
+
+- `cai-dat.ps1`, `DOC-TRUOC.txt` – cài đặt / cập nhật có hướng dẫn: script tự dò SQL Server, ClamAV và hỏi các thông tin còn thiếu.
 - `api\` – API (ASP.NET Core 8).
 - `web\` – giao diện web.
-- `install.ps1`, `backup.ps1`, `restore.ps1` – các script cài đặt, sao lưu và khôi phục.
+- `install.ps1`, `backup.ps1`, `restore.ps1` – các script cài đặt (đủ tham số), sao lưu và khôi phục.
+- `version.txt` – phiên bản của gói.
 
-Mỗi phiên bản của gói được GitHub Actions cài thử trên Windows Server với IIS và SQL Server Express (workflow *Windows Server package*). Bản cài thử chạy qua đủ các bước:
+Mỗi phiên bản của gói được GitHub Actions cài thử trên Windows Server với IIS, **cả SQL Server 2014 và SQL Server 2022** (workflow *Windows Server package*):
 
-1. Cài bằng `install.ps1`.
+- Toàn bộ kiểm thử backend chạy trên SQL Server 2014 thật (mọi migration và câu truy vấn).
+- Cài thử bằng `cai-dat.ps1` trên từng phiên bản SQL Server, chạy qua đủ các bước:
+
+1. Cài bằng `cai-dat.ps1`.
 2. Kiểm tra HTTPS và đăng nhập.
 3. Chạy E2E qua IIS.
 4. Chạy sao lưu theo lịch.
@@ -21,9 +28,17 @@ Mỗi phiên bản của gói được GitHub Actions cài thử trên Windows S
 |---|---|
 | Hệ điều hành | Windows Server 2016 trở lên, đã cập nhật Windows Update. Cần quyền Administrator. |
 | Cấu hình | Tối thiểu 4 vCPU, 8 GB RAM, 100 GB ổ đĩa. Nếu chạy cả SQL Server và ClamAV trên cùng máy, nên dùng 16 GB RAM. |
-| SQL Server | SQL Server 2022: bản Standard cho môi trường chính thức, Express dùng được nếu dữ liệu dưới 10 GB. Cài trên chính máy này, bật *Windows Authentication*. Tài khoản Windows dùng để chạy script phải là **sysadmin**. |
+| SQL Server | **SQL Server 2014 trở lên** (2014, 2016, 2017, 2019, 2022), cài trên chính máy này, bật *Windows Authentication*. Tài khoản Windows dùng để chạy script phải là **sysadmin**. CRM dùng database riêng `XFlowCrm`, không đụng database khác (ví dụ ERP) trên cùng SQL Server. Bản Standard cho môi trường chính thức; Express chỉ dùng được nếu dữ liệu dưới 10 GB. |
 | Tên miền | Bản ghi DNS `A` của `crm.xflow.vn` trỏ về IP công khai của máy chủ. |
 | Mạng | Mở cổng **80** và **443** từ Internet (Let's Encrypt cần cổng 80). Máy chủ cần ra được Internet khi cài đặt. |
+
+### Lưu ý khi dùng SQL Server 2014
+
+- Microsoft đã **ngừng hỗ trợ SQL Server 2014 từ 09/07/2024** (không còn bản vá bảo mật), Windows Server 2016 ngừng hỗ trợ ngày 12/01/2027. CRM chạy được, nhưng nên lên kế hoạch chuyển sang SQL Server 2019/2022 (sao lưu → khôi phục sang bản mới, sửa `-SqlInstance`).
+- Cài **Service Pack 3** (bản cuối của 2014). Kiểm tra: `SELECT @@VERSION` phải có `SP3`. Script cảnh báo nếu chưa có.
+- SQL Server 2014 không có các hàm JSON, `STRING_AGG`, `CREATE OR ALTER`… CRM đã được viết lại để không dùng chúng, và được kiểm thử tự động trên SQL Server 2014.
+- Kết nối từ CRM đến SQL Server 2014 trên cùng máy dùng `Encrypt=false`: dữ liệu không rời khỏi máy chủ, và SQL Server 2014 chưa vá TLS 1.2 không bắt tay mã hoá được với .NET 8. Từ SQL Server 2016 trở lên, script dùng `Encrypt=true`.
+- Bản Express 2014: tối đa 10 GB mỗi database và 1 GB RAM, không có SQL Server Agent. Lịch sao lưu của CRM chạy bằng Task Scheduler nên không cần Agent.
 
 > Windows Server 2016 không chạy được container Linux, nên bản cài này không dùng Docker. IIS phục vụ giao diện và chuyển `/api` sang API, SQL Server chạy trực tiếp trên máy, còn sao lưu chạy bằng Task Scheduler.
 
@@ -45,21 +60,37 @@ Mỗi phiên bản của gói được GitHub Actions cài thử trên Windows S
 
 Vào GitHub, mở repo `crm_xflow`, chọn **Actions** → **Windows Server package**.
 
-- Mở lần chạy mới nhất có dấu ✓ và tải artifact `xflow-crm-windows`.
+- Mở lần chạy mới nhất có dấu ✓ và tải artifact `xflow-crm-iis-package` (bên trong là file `xflow-crm-iis-<ngày>-<commit>.zip`).
 - Nếu chưa có lần chạy nào, bấm **Run workflow**.
+- Tự build trên máy Linux/macOS có .NET 8 SDK và Node.js 22: `tools/build-windows-package.sh` → `dist/xflow-crm-iis-*.zip`.
 
-Giải nén vào máy chủ, ví dụ `C:\setup\xflow-crm-windows`.
+Giải nén vào máy chủ, ví dụ `C:\cai-dat\xflow-crm-iis`.
 
 ## 3. Cài đặt lần đầu
 
-Mở **Windows PowerShell** bằng *Run as administrator*:
+Cách đơn giản (như `DOC-TRUOC.txt`): mở **Windows PowerShell** bằng *Run as administrator*:
+
+```powershell
+cd C:\cai-dat\xflow-crm-iis
+powershell -ExecutionPolicy Bypass -File .\cai-dat.ps1
+```
+
+`cai-dat.ps1`:
+
+- tự chọn SQL Server nếu máy chỉ có một instance; có nhiều thì hỏi, hoặc truyền `-SqlInstance "."` / `-SqlInstance ".\TEN"`;
+- tự dùng ClamAV nếu đang chạy ở `127.0.0.1:3310`; không có thì hỏi có cho tải file lên mà không quét không;
+- hỏi email, mật khẩu quản trị và email nhận cảnh báo chứng chỉ Let's Encrypt (để trống = tạm chạy HTTP, bật HTTPS sau bằng `-LetsEncryptEmail`);
+- ghi nhật ký vào `C:\xflow-crm\logs\install-<ngày giờ>.log` (đã xoá mật khẩu, chỉ Administrators đọc được) và in `DONE` khi xong;
+- máy chủ không có Internet: cài tay URL Rewrite 2.1, ARR 3.0, Hosting Bundle 8 rồi thêm `-NoDownload`.
+
+Cách đầy đủ tham số: gọi thẳng `install.ps1`, ví dụ:
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-cd C:\setup\xflow-crm-windows
+cd C:\cai-dat\xflow-crm-iis
 .\install.ps1 -InstallPrerequisites `
     -Domain crm.xflow.vn `
-    -SqlInstance localhost `
+    -SqlInstance . `
     -AdminEmail admin@xflow.vn `
     -LetsEncryptEmail it@xflow.vn `
     -ClamAvHost 127.0.0.1
@@ -69,7 +100,8 @@ Script sẽ hỏi mật khẩu cho tài khoản quản trị đầu tiên. Mật
 
 Các bước script tự làm:
 
-1. Cài IIS, ASP.NET Core 8 Hosting Bundle, URL Rewrite và ARR (tham số `-InstallPrerequisites`). Nếu Windows yêu cầu khởi động lại, khởi động lại máy rồi chạy lại đúng lệnh trên.
+1. Cài IIS, ASP.NET Core 8 Hosting Bundle, URL Rewrite và ARR (tham số `-InstallPrerequisites`). Thành phần đã có thì bỏ qua; IIS chỉ khởi động lại khi vừa cài thêm thành phần (các site khác trên máy dừng vài giây). Nếu Windows yêu cầu khởi động lại, khởi động lại máy rồi chạy lại đúng lệnh trên.
+   Script kiểm tra phiên bản SQL Server (cần 2014 trở lên) và cảnh báo nếu SQL Server 2014 chưa có SP3 hoặc là bản Express.
 2. Tạo database `XFlowCrm` (recovery FULL) và cấp quyền:
    - API kết nối bằng tài khoản app pool `IIS APPPOOL\xflow-crm-api` (Windows Authentication), không cần mật khẩu SQL.
    - Tác vụ sao lưu chạy bằng `NT AUTHORITY\SYSTEM` với quyền `db_backupoperator`.
@@ -93,7 +125,7 @@ Kiểm tra lại:
 | Tham số | Ý nghĩa |
 |---|---|
 | `-CertificateThumbprint <thumbprint>` | Dùng chứng chỉ có sẵn trong `LocalMachine\My` thay cho Let's Encrypt. |
-| `-SqlInstance .\SQLEXPRESS` | SQL Server instance có tên. |
+| `-SqlInstance .\SQLEXPRESS` | SQL Server instance có tên (`.` là instance mặc định MSSQLSERVER; xem tên bằng `Get-Service MSSQL*`). |
 | `-SqlConnectionString "Server=...;Database=XFlowCrm;User Id=...;Password=...;Encrypt=true"` | Dùng SQL Server ở máy khác. Script bỏ qua bước tạo database; nếu login có quyền `dbcreator`, thêm `-CreateDatabaseIfMissing`. Lịch sao lưu phải đặt trên máy SQL (SQL Server Agent). |
 | `-InstallRoot D:\xflow-crm` | Thư mục cài đặt. Mặc định `C:\xflow-crm`. |
 | `-BackupDirectory E:\xflow-backups` | Nơi lưu bản sao lưu. Nên đặt trên ổ khác ổ chứa dữ liệu. |
@@ -102,9 +134,9 @@ Kiểm tra lại:
 ## 4. Nâng cấp phiên bản mới
 
 1. Giải nén gói mới.
-2. Chạy:
+2. Chạy lại `cai-dat.ps1` (không hỏi gì), hoặc `.\install.ps1 -Domain crm.xflow.vn`:
    ```powershell
-   .\install.ps1 -Domain crm.xflow.vn
+   powershell -ExecutionPolicy Bypass -File .\cai-dat.ps1
    ```
 
 Khi nâng cấp, script giữ nguyên cấu hình, khoá bí mật, database, file tải lên và chứng chỉ. Trong lúc thay file, API tạm dừng khoảng 1 phút. Migration mới tự chạy khi API khởi động lại. Nên chạy sao lưu đầy đủ trước khi nâng cấp:

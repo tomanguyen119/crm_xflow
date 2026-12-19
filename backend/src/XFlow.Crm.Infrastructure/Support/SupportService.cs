@@ -130,12 +130,15 @@ LEFT JOIN sup.SlaPolicies sp ON sp.Id=t.SlaPolicyId WHERE t.Id=@id", new { id })
         ticket["rowVersion"] = Convert.ToBase64String(Convert.FromHexString((string)ticket["RowVersionHex"]!));
         ticket.Remove("RowVersionHex");
         if (IsCustomer) { ticket.Remove("ScopeNote"); ticket.Remove("SlaPolicyName"); }
-        var comments = await c.QueryAsync(@"SELECT cm.Id, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt,
-  cm.MentionUserIdsCsv,
-  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
-    WHERE f.EntityType='TICKET_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1) ORDER BY f.Id FOR JSON PATH) AS AttachmentsJson
+        var commentRows = await c.QueryAsync(@"SELECT cm.Id, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt,
+  cm.MentionUserIdsCsv
 FROM sup.TicketComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId WHERE cm.TicketId=@id AND cm.IsDeleted=0 AND (@cust=0 OR cm.IsInternal=0) ORDER BY cm.CreatedAt",
             new { id, cust = IsCustomer ? 1 : 0 });
+        var commentFiles = await c.QueryAsync(@"SELECT f.EntityId AS CommentId, f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
+WHERE f.EntityType='TICKET_COMMENT' AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1)
+  AND f.EntityId IN (SELECT cm.Id FROM sup.TicketComments cm WHERE cm.TicketId=@id AND cm.IsDeleted=0 AND (@cust=0 OR cm.IsInternal=0)) ORDER BY f.Id",
+            new { id, cust = IsCustomer ? 1 : 0 });
+        var comments = ChildRowsJson.Attach(commentRows, commentFiles, "Id", "CommentId", "AttachmentsJson");
         var history = IsCustomer
             ? await c.QueryAsync("SELECT h.Field, h.OldValue, h.NewValue, h.ChangedAt FROM sup.TicketHistory h WHERE h.TicketId=@id AND h.Field='Status' ORDER BY h.ChangedAt", new { id })
             : await c.QueryAsync("SELECT h.Id, h.Field, h.OldValue, h.NewValue, h.Note, u.FullName AS ChangedByName, h.ChangedAt FROM sup.TicketHistory h LEFT JOIN sec.Users u ON u.Id=h.ChangedBy WHERE h.TicketId=@id ORDER BY h.ChangedAt", new { id });

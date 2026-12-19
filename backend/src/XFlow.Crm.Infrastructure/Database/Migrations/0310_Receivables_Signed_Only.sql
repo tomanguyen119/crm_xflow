@@ -4,7 +4,9 @@
 -- * LIQUIDATED contracts stay in the view (history of what was billed and paid) but are never overdue.
 -- * IsOverdue compares the due date with the Vietnamese calendar day (UTC+7), not the UTC day.
 -- * ContractStatus is exposed so callers (scheduler, reports) can tell payable contracts from liquidated ones.
-CREATE OR ALTER VIEW sales.vReceivables AS
+IF OBJECT_ID(N'sales.vReceivables', N'V') IS NOT NULL DROP VIEW sales.vReceivables;  -- no CREATE OR ALTER on SQL Server 2014
+GO
+CREATE VIEW sales.vReceivables AS
 SELECT  ps.Id                AS PaymentScheduleId,
         c.Id                 AS ContractId,
         c.Code               AS ContractCode,

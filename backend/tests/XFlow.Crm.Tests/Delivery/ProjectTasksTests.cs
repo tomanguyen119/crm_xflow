@@ -292,8 +292,10 @@ public class ProjectTasksTests : IClassFixture<CrmApiFactory>
         {
             await using var c = await _f.OpenAsync();
             return (await c.QueryAsync<(string, long, string)>(
-                "SELECT EntityType, EntityId, PayloadJson FROM wf.DomainEvents WHERE EventType='project.task_overdue' AND JSON_VALUE(PayloadJson,'$.taskId')=@taskId",
-                new { taskId = taskId.ToString() })).ToList();
+                "SELECT EntityType, EntityId, PayloadJson FROM wf.DomainEvents WHERE EventType='project.task_overdue'"))
+                .Where(e => System.Text.Json.JsonDocument.Parse(e.Item3).RootElement.TryGetProperty("taskId", out var id)
+                    && (id.ValueKind == System.Text.Json.JsonValueKind.Number ? id.GetInt64() : long.Parse(id.GetString()!)) == taskId)
+                .ToList();
         }
 
         (await Scan(now)).ProjectTaskOverdue.Should().BeGreaterThan(0);

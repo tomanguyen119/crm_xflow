@@ -30,7 +30,9 @@ WHERE v.Name IS NULL;
 GO
 
 -- A saved version never changes: only the publish metadata (PublishedAt / PublishedBy) may be filled in later.
-CREATE OR ALTER TRIGGER wf.TR_WorkflowVersions_Immutable ON wf.WorkflowVersions AFTER UPDATE, DELETE AS
+IF OBJECT_ID(N'wf.TR_WorkflowVersions_Immutable', N'TR') IS NOT NULL DROP TRIGGER wf.TR_WorkflowVersions_Immutable;  -- no CREATE OR ALTER on SQL Server 2014
+GO
+CREATE TRIGGER wf.TR_WorkflowVersions_Immutable ON wf.WorkflowVersions AFTER UPDATE, DELETE AS
 BEGIN
     SET NOCOUNT ON;
     IF NOT EXISTS (SELECT 1 FROM deleted) RETURN;

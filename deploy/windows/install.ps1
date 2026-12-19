@@ -186,7 +186,7 @@ foreach ($p in @('api\XFlow.Crm.Api.dll', 'web\index.html')) {
     if (-not (Test-Path (Join-Path $PackageRoot $p))) { throw "Package incomplete: $p not found next to install.ps1 ($PackageRoot)." }
 }
 $version = ''
-if (Test-Path (Join-Path $PackageRoot 'VERSION.txt')) { $version = (Get-Content (Join-Path $PackageRoot 'VERSION.txt') -Raw).Trim() }
+if (Test-Path (Join-Path $PackageRoot 'version.txt')) { $version = (Get-Content (Join-Path $PackageRoot 'version.txt') -TotalCount 1).Trim() }
 Write-Host "xFlow AI CRM installer - package $version - domain $Domain - target $InstallRoot"
 
 $tlsModes = @(@($LetsEncryptEmail, $CertificateThumbprint) | Where-Object { $_ }).Count + [int][bool]$SelfSignedCertificate
@@ -200,11 +200,16 @@ if ($InstallPrerequisites) {
                 'Web-Filtering', 'Web-AppInit', 'Web-WebSockets', 'Web-Mgmt-Console', 'Web-Scripting-Tools'
     $r = Install-WindowsFeature -Name $features
     if (-not $r.Success) { throw 'Install-WindowsFeature failed.' }
+    $newModules = @($r.FeatureResult).Count -gt 0
     if ($r.RestartNeeded -eq 'Yes') { Write-Note 'Windows asks for a restart after the IIS installation; restart, then run this script again.' }
 
     $tmp = Join-Path $env:TEMP 'xflow-crm-prereq'
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
+    $dotnetExe = Join-Path $env:ProgramFiles 'dotnet\dotnet.exe'
+    $haveHosting = (Test-Path "$env:ProgramFiles\IIS\Asp.Net Core Module\V2\aspnetcorev2.dll") -and (Test-Path $dotnetExe) -and
+        [bool]((& $dotnetExe --list-runtimes) -match '^Microsoft\.AspNetCore\.App 8\.')
+    if ($haveHosting) { Write-Step 'ASP.NET Core 8 Hosting Bundle already installed (security updates come with Microsoft Update)' } else {
     Write-Step 'Installing the ASP.NET Core 8 Hosting Bundle'
     $meta = Invoke-RestMethod -UseBasicParsing 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/8.0/releases.json'
     $latest = $meta.releases | Where-Object { $_.'release-version' -eq $meta.'latest-release' } | Select-Object -First 1
@@ -214,6 +219,8 @@ if ($InstallPrerequisites) {
     Invoke-Download $hb.url $hbFile
     $p = Start-Process -FilePath $hbFile -ArgumentList '/install', '/quiet', '/norestart' -Wait -PassThru
     if ($p.ExitCode -notin 0, 3010) { throw "Hosting Bundle setup failed (exit code $($p.ExitCode))." }
+    $newModules = $true
+    }
 
     Write-Step 'Installing IIS URL Rewrite and Application Request Routing'
     $msis = @(
@@ -226,10 +233,14 @@ if ($InstallPrerequisites) {
         Invoke-Download $m.Url $file
         $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$file`"", '/qn', '/norestart' -Wait -PassThru
         if ($p.ExitCode -notin 0, 3010) { throw "$($m.Name) setup failed (exit code $($p.ExitCode))." }
+        $newModules = $true
     }
-    Write-Step 'Restarting IIS to load the new modules'
-    & net.exe stop was /y | Out-Null
-    & net.exe start w3svc | Out-Null
+    if ($newModules) {
+        # only when something was installed: this restarts every IIS site on the server for a few seconds
+        Write-Step 'Restarting IIS to load the new modules'
+        & net.exe stop was /y | Out-Null
+        & net.exe start w3svc | Out-Null
+    } else { Write-Ok 'all prerequisites were already installed' }
 }
 
 Write-Step 'Checking prerequisites'
@@ -299,9 +310,16 @@ if (-not $configureSql) {
 } elseif ($UseLocalSql) {
     Write-Step "Preparing SQL Server database $DatabaseName on $SqlInstance (Windows authentication)"
     $master = "Server=$SqlInstance;Database=master;Integrated Security=SSPI;Connect Timeout=30"
-    try { $ver = Invoke-Sql $master 'SELECT CAST(SERVERPROPERTY(''ProductVersion'') AS NVARCHAR(50)) + N'' '' + CAST(SERVERPROPERTY(''Edition'') AS NVARCHAR(100))' -Scalar }
+    try { $ver = [string](Invoke-Sql $master 'SELECT CAST(SERVERPROPERTY(''ProductVersion'') AS NVARCHAR(50)) + N'' '' + CAST(SERVERPROPERTY(''ProductLevel'') AS NVARCHAR(50)) + N'' '' + CAST(SERVERPROPERTY(''Edition'') AS NVARCHAR(100))' -Scalar) }
     catch { throw "Cannot connect to SQL Server '$SqlInstance' with Windows authentication: $($_.Exception.Message)" }
     Write-Ok "SQL Server $ver"
+    $sqlMajor = [int]($ver.Split('.')[0])
+    if ($sqlMajor -lt 12) { throw "SQL Server 2014 or newer is required ($SqlInstance is version $ver)." }
+    if ($sqlMajor -eq 12) {
+        Write-Note 'SQL Server 2014: Microsoft support ended on 9 July 2024 (no more security updates). Plan a move to SQL Server 2019/2022.'
+        if ($ver -notmatch ' SP3 ') { Write-Note 'Install SQL Server 2014 Service Pack 3 (the last one; adds TLS 1.2 and fixes) before going live.' }
+    }
+    if ($ver -match 'Express') { Write-Note 'Express edition: at most 10 GB per database (2014-2016 SP1: also 1 GB RAM); watch the database size.' }
     $isAdmin = Invoke-Sql $master 'SELECT IS_SRVROLEMEMBER(''sysadmin'')' -Scalar
     if ($isAdmin -ne 1) { throw "The current Windows user must be sysadmin on $SqlInstance to create the database and logins." }
     $dbq = $DatabaseName.Replace(']', ']]')
@@ -321,7 +339,10 @@ if (-not $configureSql) {
         Invoke-Sql $master $sql
         Write-Ok "login $($l.Login): $($l.Roles -join ', ') on $DatabaseName"
     }
-    $connectionString = "Server=$SqlInstance;Database=$DatabaseName;Integrated Security=true;Encrypt=true;TrustServerCertificate=true"
+    # Same machine: SQL Server 2014 without TLS 1.2 updates cannot negotiate an encrypted session with .NET 8 on a hardened Windows,
+    # so the local connection to 2014 is not encrypted (it never leaves the server). Newer versions keep Encrypt=true.
+    $encrypt = if ($sqlMajor -le 12) { 'false' } else { 'true' }
+    $connectionString = "Server=$SqlInstance;Database=$DatabaseName;Integrated Security=true;Encrypt=$encrypt;TrustServerCertificate=true"
 } else {
     Write-Step 'Using the SQL Server connection string given with -SqlConnectionString (database setup skipped)'
     $connectionString = $SqlConnectionString

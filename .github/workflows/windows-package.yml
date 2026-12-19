@@ -1,8 +1,10 @@
 name: Windows Server package
 
-# Builds the IIS release package (artifact "xflow-crm-windows") and proves it on a real Windows Server:
-# install with install.ps1 (IIS + Hosting Bundle + URL Rewrite + ARR + SQL Server Express), HTTPS, login,
-# Playwright E2E through IIS, scheduled backups as SYSTEM, a restore test and an in-place upgrade.
+# Builds the ready-to-copy IIS package (artifact "xflow-crm-iis-package": cai-dat.ps1 + DOC-TRUOC.txt + api + web) and proves it
+# on Windows Server with BOTH SQL Server 2022 and SQL Server 2014 (the production server runs SQL Server 2014):
+#   * the full backend test suite against a real SQL Server 2014 instance;
+#   * install with cai-dat.ps1 exactly as DOC-TRUOC.txt says (IIS + Hosting Bundle + URL Rewrite + ARR), HTTPS, login,
+#     Playwright E2E through IIS, scheduled backups as SYSTEM, a restore test and an in-place update.
 on:
   workflow_dispatch:
   push:
@@ -20,7 +22,7 @@ jobs:
     name: Build package
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.build.outputs.version }}
+      name: ${{ steps.build.outputs.name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -34,20 +36,54 @@ jobs:
       - name: Build
         id: build
         run: |
-          VERSION="${GITHUB_REF_NAME//\//-}-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
-          tools/build-windows-package.sh "$VERSION"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          tools/build-windows-package.sh
+          echo "name=$(basename dist/xflow-crm-iis-*.zip .zip)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: xflow-crm-windows
-          path: dist/xflow-crm-windows-*.zip
+          name: xflow-crm-iis-package
+          path: dist/xflow-crm-iis-*.zip
+          compression-level: 0
           retention-days: 30
 
+  backend-sql2014:
+    name: Backend tests on SQL Server 2014
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CRM_TEST_SQL: "Server=.\\SQLEXPRESS;Integrated Security=true;TrustServerCertificate=true;Encrypt=false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Install SQL Server 2014 Express
+        shell: powershell
+        run: |
+          choco install mssqlserver2014express -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "choco failed: $LASTEXITCODE" }
+          $v = sqlcmd -S .\SQLEXPRESS -E -h -1 -Q "SET NOCOUNT ON; SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(50)) + ' ' + CAST(SERVERPROPERTY('ProductLevel') AS nvarchar(50))"
+          Write-Host "SQL Server $v"
+          if ("$v" -notmatch '^\s*12\.') { throw "expected SQL Server 2014 (12.x), got $v" }
+      - name: Build
+        run: dotnet build backend/XFlow.Crm.sln -c Release
+      - name: Test (every migration and query on SQL Server 2014)
+        run: dotnet test backend/XFlow.Crm.sln -c Release --no-build --blame-hang-timeout 15m --logger "trx;LogFileName=results.trx" --results-directory TestResults
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: backend-sql2014-results
+          path: TestResults
+          retention-days: 14
+
   install-test:
-    name: Install on Windows Server (IIS + SQL Express)
+    name: Install on Windows Server (IIS + SQL Server ${{ matrix.sql }})
     runs-on: windows-2022
     needs: package
-    timeout-minutes: 60
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        sql: ['2014', '2022']
     env:
       DOMAIN: crm.xflow.test
       ADMIN_EMAIL: admin@xflow.test
@@ -60,27 +96,44 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: xflow-crm-windows
+          name: xflow-crm-iis-package
           path: pkg
-      - name: Extract package
+      - name: Extract package (DOC-TRUOC.txt step 2)
         run: |
           $zip = Get-ChildItem pkg -Filter *.zip | Select-Object -First 1
-          Expand-Archive $zip.FullName -DestinationPath C:\pkg -Force
-          Get-ChildItem C:\pkg\xflow-crm-windows
-      - name: Install SQL Server Express
+          Expand-Archive $zip.FullName -DestinationPath C:\cai-dat -Force
+          $dir = (Get-ChildItem C:\cai-dat -Directory)[0].FullName
+          "PKG=$dir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Get-ChildItem $dir
+      - name: Install SQL Server ${{ matrix.sql }} Express (DOC-TRUOC.txt step 1c)
         run: |
-          choco install sql-server-express -y --no-progress
+          if ('${{ matrix.sql }}' -eq '2014') { choco install mssqlserver2014express -y --no-progress } else { choco install sql-server-express -y --no-progress }
           if ($LASTEXITCODE -ne 0) { throw "choco failed: $LASTEXITCODE" }
-          Get-Service 'MSSQL$SQLEXPRESS'
-      - name: Point the test domain at this machine
-        run: Add-Content -Path "$env:windir\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 $env:DOMAIN"
-      - name: install.ps1 (first install, prerequisites from the Internet)
+          Get-Service 'MSSQL*' | Format-Table Name, Status -AutoSize
+      - name: Point the test domain at this machine, test certificate (DOC-TRUOC.txt steps 3 and 5)
         run: |
-          C:\pkg\xflow-crm-windows\install.ps1 -InstallPrerequisites -Domain $env:DOMAIN -SqlInstance '.\SQLEXPRESS' `
-            -AdminEmail $env:ADMIN_EMAIL -AdminPassword $env:ADMIN_PASSWORD -SelfSignedCertificate -AllowUnscannedUploads
+          Add-Content -Path "$env:windir\System32\drivers\etc\hosts" -Value "`r`n127.0.0.1 $env:DOMAIN"
+          # the real server gets a Let's Encrypt certificate; here a self-signed one goes through the -CertificateThumbprint path
+          $cert = New-SelfSignedCertificate -DnsName $env:DOMAIN -CertStoreLocation Cert:\LocalMachine\My
+          "THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: cai-dat.ps1 (first install, prerequisites from the Internet)
+        run: |
+          powershell -ExecutionPolicy Bypass -File "$env:PKG\cai-dat.ps1" -Domain $env:DOMAIN -SqlInstance '.\SQLEXPRESS' `
+            -AdminEmail $env:ADMIN_EMAIL -AdminPassword $env:ADMIN_PASSWORD -CertificateThumbprint $env:THUMBPRINT -AllowUnscannedUploads
+          if ($LASTEXITCODE -ne 0) { Get-Content C:\xflow-crm\logs\install-*.log -Tail 60; throw "cai-dat.ps1 failed ($LASTEXITCODE)" }
+          $log = Get-ChildItem C:\xflow-crm\logs\install-*.log | Select-Object -First 1
+          $t = Get-Content $log.FullName -Raw
+          if ($t -notmatch 'DONE') { throw 'no DONE in the install log' }
+          if ($t.Contains($env:ADMIN_PASSWORD)) { throw 'the admin password is in the install log' }
+          $v = Select-String -Path $log.FullName -Pattern 'SQL Server \d+\.' | Select-Object -First 1
+          Write-Host "$v"
+          $major = @{ '2014' = '12'; '2022' = '16' }['${{ matrix.sql }}']
+          if ("$v" -notmatch "SQL Server $major\.") { throw 'unexpected SQL Server version' }
+          $cs = (Get-Content C:\xflow-crm\api\appsettings.Production.json -Raw | ConvertFrom-Json).ConnectionStrings.Crm
+          Write-Host "connection: $cs"
       - name: Trust the self-signed certificate (test machine only)
         run: |
-          $cert = Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq "CN=$env:DOMAIN" } | Select-Object -First 1
+          $cert = Get-Item "Cert:\LocalMachine\My\$env:THUMBPRINT"
           $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($cert); $store.Close()
           # Node.js (Playwright's API client in global-setup) does not read the Windows store: give it the certificate as PEM
           $pem = "-----BEGIN CERTIFICATE-----`n" + [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks') + "`n-----END CERTIFICATE-----`n"
@@ -136,9 +189,10 @@ jobs:
           Get-Content C:\xflow-crm\logs\backup.log
           Get-ChildItem C:\xflow-crm\backups -Recurse -File | Select-Object FullName, Length
           C:\xflow-crm\scripts\restore.ps1 -DropAfterCheck
-      - name: Upgrade in place (run install.ps1 again)
+      - name: Update in place (run cai-dat.ps1 again, no questions)
         run: |
-          C:\pkg\xflow-crm-windows\install.ps1 -Domain $env:DOMAIN
+          powershell -ExecutionPolicy Bypass -File "$env:PKG\cai-dat.ps1" -Domain $env:DOMAIN
+          if ($LASTEXITCODE -ne 0) { throw "cai-dat.ps1 update failed ($LASTEXITCODE)" }
           $h = curl.exe -s "https://$env:DOMAIN/health"; Write-Host $h
           if ($h -notmatch '"status":"(Healthy|Degraded)"') { throw 'not healthy after upgrade' }
           $login = curl.exe -s -H 'Content-Type: application/json' --data-binary '@login.json' "https://$env:DOMAIN/api/v1/auth/login"
@@ -157,6 +211,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: windows-install-diagnostics
+          name: windows-install-diagnostics-sql${{ matrix.sql }}
           path: diag
           retention-days: 14

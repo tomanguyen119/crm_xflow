@@ -1,0 +1,165 @@
+﻿GÓI CÀI ĐẶT xFLOW AI CRM CHO IIS (Windows Server 2016 trở lên, SQL Server 2014 trở lên)
+======================================================================================
+
+Gói này đã build sẵn API và giao diện web.
+Máy chủ KHÔNG cần cài Node.js, .NET SDK hay Git.
+
+CRM chạy tách riêng khỏi các phần mềm khác trên máy:
+  - site IIS riêng (xflow-crm-web, xflow-crm-api);
+  - cơ sở dữ liệu riêng (XFlowCrm).
+Script không sửa các site IIS khác và không đụng cơ sở dữ liệu khác.
+
+LƯU Ý:
+  - Windows Server 2016 hết hỗ trợ bảo mật ngày 12/01/2027.
+  - SQL Server 2014 đã hết hỗ trợ bảo mật từ 09/07/2024.
+  Nên lên kế hoạch chuyển sang Windows Server 2022/2025 và SQL Server 2019/2022 (các bước cài giống hệt).
+
+
+BƯỚC 1. Chuẩn bị máy chủ (chỉ làm một lần)
+------------------------------------------
+  a) Cấu hình tối thiểu: 4 vCPU, 8 GB RAM, 100 GB ổ trống.
+     Nếu SQL Server và ClamAV chạy chung máy, nên có 16 GB RAM.
+
+  b) Cập nhật Windows Update đầy đủ.
+
+  c) SQL Server - chọn MỘT trong hai cách:
+
+     Cách 1: dùng luôn SQL Server 2014 đang có.
+       - CRM tạo cơ sở dữ liệu RIÊNG tên XFlowCrm, không đụng CSDL khác;
+       - nên cập nhật SQL Server 2014 lên Service Pack 3 (bản cuối).
+         Kiểm tra: chạy SELECT @@VERSION, kết quả phải có chữ "SP3";
+       - tài khoản Windows chạy cài đặt phải là quản trị SQL (sysadmin);
+       - bản Express giới hạn 10 GB mỗi cơ sở dữ liệu và 1 GB RAM:
+         chỉ dùng khi dữ liệu nhỏ. Chính thức nên dùng bản Standard.
+
+     Cách 2: cài thêm SQL Server 2022 (Standard, hoặc Express miễn phí nếu dữ liệu dưới 10 GB).
+       - chạy song song, KHÔNG ảnh hưởng SQL Server 2014 đang có;
+       - tài khoản Windows đang cài sẽ là quản trị SQL.
+
+  d) Máy chủ có Internet trong lúc cài: script tự tải và cài
+       - IIS URL Rewrite 2.1,
+       - Application Request Routing 3.0,
+       - ASP.NET Core 8.0 Runtime - Windows Hosting Bundle.
+     Máy chủ KHÔNG có Internet: tải 3 bộ cài trên ở trang chính thức của Microsoft,
+     cài bằng tay, khởi động lại máy, rồi ở bước 4 thêm -NoDownload vào cuối lệnh.
+
+  e) Quét virus file tải lên (ClamAV, miễn phí). Bắt buộc khi chạy chính thức.
+     1. Tải bản clamav-*.win.x64.msi tại https://www.clamav.net/downloads,
+        cài vào C:\Program Files\ClamAV.
+     2. Trong thư mục đó, chép conf_examples\freshclam.conf.sample thành freshclam.conf,
+        mở bằng Notepad, xoá dòng "Example".
+     3. Chép conf_examples\clamd.conf.sample thành clamd.conf, xoá dòng "Example",
+        thêm 2 dòng:
+          TCPSocket 3310
+          TCPAddr 127.0.0.1
+     4. Mở PowerShell (Run as administrator) tại C:\Program Files\ClamAV, chạy lần lượt:
+          .\freshclam.exe
+          .\clamd.exe --install-service
+          Start-Service clamd
+     Script cài đặt tự nhận ClamAV ở 127.0.0.1:3310.
+     Chưa cài ClamAV: script hỏi có cho tải file lên mà không quét không.
+     Khi đó trang /health báo "Degraded" và file tải lên không được chia sẻ cho khách hàng.
+
+
+BƯỚC 2. Chép gói lên máy chủ
+----------------------------
+Giải nén file zip vào một thư mục bất kỳ, ví dụ C:\cai-dat\xflow-crm-iis
+
+
+BƯỚC 3. Trỏ tên miền và mở cổng
+--------------------------------
+Tại nơi quản lý DNS của xflow.vn, thêm bản ghi A:
+  crm -> IP công khai của máy chủ
+KHÔNG sửa các bản ghi khác (email, website...).
+
+Mở cổng 80 và 443 từ Internet vào máy chủ (tường lửa / router của công ty).
+Tường lửa Windows: script tự mở.
+Kiểm tra DNS, gõ trong PowerShell:
+    Resolve-DnsName crm.xflow.vn
+Kết quả phải là IP của máy chủ.
+
+
+BƯỚC 4. Chạy cài đặt
+--------------------
+Mở PowerShell bằng "Run as administrator", rồi gõ:
+
+    cd C:\cai-dat\xflow-crm-iis
+    powershell -ExecutionPolicy Bypass -File .\cai-dat.ps1
+
+Script hỏi:
+  - SQL Server dùng cho CRM (chỉ hỏi khi máy có nhiều SQL Server;
+    có một thì tự chọn). Muốn chỉ định thì thêm vào cuối lệnh:
+        -SqlInstance "."            (SQL Server mặc định, dịch vụ MSSQLSERVER)
+        -SqlInstance ".\TENKHAC"   (dịch vụ MSSQL$TENKHAC)
+    Xem tên dịch vụ: Get-Service MSSQL*
+  - email và mật khẩu người quản trị CRM
+    (ít nhất 10 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt);
+  - email nhận cảnh báo hết hạn chứng chỉ HTTPS (Let's Encrypt, miễn phí, tự gia hạn).
+    Để trống nếu bước 3 chưa xong: CRM tạm chạy HTTP, bật HTTPS sau (xem bước 5).
+
+Script tự làm các việc sau:
+  - bật IIS, cài URL Rewrite, ARR, Hosting Bundle nếu thiếu
+    (chỉ khởi động lại IIS khi vừa cài thêm thành phần);
+  - chép API vào C:\xflow-crm\api, giao diện vào C:\xflow-crm\web;
+  - tạo cơ sở dữ liệu XFlowCrm và quyền đăng nhập Windows cho CRM (không dùng mật khẩu SQL);
+  - tạo file cấu hình C:\xflow-crm\api\appsettings.Production.json với khoá bí mật ngẫu nhiên;
+  - tạo site "xflow-crm-api" (chỉ nội bộ 127.0.0.1:5080)
+    và site "xflow-crm-web" (crm.xflow.vn, cổng 80/443);
+  - khởi động API: lần đầu API tạo toàn bộ bảng, mất vài phút;
+  - lấy chứng chỉ HTTPS;
+  - đặt lịch sao lưu và chạy ngay bản sao lưu đầy đủ đầu tiên.
+Thấy dòng "DONE" là xong. Nhật ký cài đặt nằm ở C:\xflow-crm\logs\install-<ngày giờ>.log
+
+Kiểm tra: mở https://crm.xflow.vn/health
+Kết quả đúng: Healthy (hoặc Degraded nếu chưa có ClamAV).
+Mở https://crm.xflow.vn và đăng nhập bằng email quản trị vừa nhập. Đổi mật khẩu sau lần đăng nhập đầu.
+
+QUAN TRỌNG: cất ngay một bản file C:\xflow-crm\api\appsettings.Production.json vào nơi an toàn
+(kho mật khẩu của công ty), nhất là giá trị Security:DataEncryptionKey.
+Mất khoá này thì dữ liệu khôi phục từ bản sao lưu không giải mã được mật khẩu
+các nhà cung cấp (email, SMS, Zalo...) đã lưu, phải nhập lại.
+
+
+BƯỚC 5. Bật HTTPS sau (chỉ khi ở bước 4 đã để trống email chứng chỉ)
+-------------------------------------------------------------------
+Sau khi bước 3 xong, chạy lại:
+
+    powershell -ExecutionPolicy Bypass -File .\cai-dat.ps1 -LetsEncryptEmail <email quản trị>
+
+Công ty đã có chứng chỉ riêng (đã nhập vào LocalMachine\My): dùng -CertificateThumbprint <mã> thay cho -LetsEncryptEmail.
+Phải truy cập CRM bằng https://crm.xflow.vn (không dùng IP hay http): phiên đăng nhập chỉ được gửi qua HTTPS.
+
+
+CẬP NHẬT PHIÊN BẢN MỚI
+----------------------
+Nên chạy sao lưu đầy đủ trước:
+    C:\xflow-crm\scripts\backup.ps1 -Type full
+Giải nén gói mới, chạy lại cai-dat.ps1 như bước 4. Script:
+  - không hỏi lại gì;
+  - giữ nguyên cấu hình, khoá bí mật, dữ liệu, file tải lên, chứng chỉ và lịch sao lưu;
+  - API tạm dừng khoảng 1 phút trong lúc thay file, rồi tự cập nhật cơ sở dữ liệu.
+
+
+SAO LƯU
+-------
+Task Scheduler -> thư mục "xFlow CRM" (chạy bằng tài khoản SYSTEM, không cần SQL Server Agent):
+  - sao lưu đầy đủ 01:00 hằng ngày (giữ 14 ngày);
+  - sao lưu khác biệt 6 giờ một lần (giữ 7 ngày);
+  - sao lưu log giao dịch 15 phút một lần (giữ 7 ngày);
+  - nén thư mục file tải lên 01:30 hằng ngày (giữ 14 ngày);
+  - dọn bản cũ 02:30.
+Bản sao lưu ghi vào C:\xflow-crm\backups. Nhật ký: C:\xflow-crm\logs\backup.log
+Nên chép thư mục backups sang máy khác hoặc ổ lưu trữ của công ty hằng ngày.
+
+Khôi phục thử (ra cơ sở dữ liệu mới, kiểm tra rồi xoá; nên làm mỗi tháng một lần):
+    C:\xflow-crm\scripts\restore.ps1 -DropAfterCheck
+Khôi phục về một thời điểm, ghi đè dữ liệu đang chạy: xem README.md, mục 5.
+
+
+GẶP LỖI
+-------
+  - Xem C:\xflow-crm\logs\install-<ngày giờ>.log
+  - Xem Event Viewer -> Windows Logs -> Application (nguồn "IIS AspNetCore Module V2")
+  - Báo thiếu thành phần: cài đủ các phần mềm ở bước 1, khởi động lại máy, chạy lại cai-dat.ps1.
+  - Không lấy được chứng chỉ HTTPS: kiểm tra bước 3 (DNS đúng IP, cổng 80 mở từ Internet), rồi làm bước 5.
+  - Hướng dẫn chi tiết và các tham số khác: README.md trong gói này.

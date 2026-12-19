@@ -111,8 +111,10 @@ SELECT f.Id AS FileId, f.EntityId AS ProjectId, COALESCE(d.RootFileId, f.Id) AS 
        CASE WHEN f.IsCustomerVisible = 1 THEN 'CUSTOMER' ELSE 'INTERNAL' END AS Visibility,
        CAST(CASE WHEN cu.UserType = 'CUSTOMER' THEN 1 ELSE 0 END AS BIT) AS UploadedByCustomer,
        d.SharedAt, su.FullName AS SharedByName, f.CreatedAt, cu.FullName AS CreatedByName, d.FolderId, fo.Name AS FolderName,
-       (SELECT STRING_AGG(a.ProjectRole, ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.ProjectRole IS NOT NULL) AS AccessRolesCsv,
-       (SELECT STRING_AGG(CAST(a.UserId AS VARCHAR(20)), ',') FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.UserId IS NOT NULL) AS AccessUserIdsCsv,
+       STUFF((SELECT ',' + a.ProjectRole FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.ProjectRole IS NOT NULL
+               FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 1, '') AS AccessRolesCsv,
+       STUFF((SELECT ',' + CAST(a.UserId AS VARCHAR(20)) FROM prj.ProjectDocumentAccess a WHERE a.RootFileId = d.RootFileId AND a.UserId IS NOT NULL
+               FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 1, '') AS AccessUserIdsCsv,
        d.RowVersion
 FROM core.Files f
 LEFT JOIN prj.ProjectDocuments d ON d.FileId = f.Id

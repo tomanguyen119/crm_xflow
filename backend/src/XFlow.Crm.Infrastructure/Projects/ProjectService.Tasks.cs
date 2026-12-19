@@ -181,8 +181,9 @@ SELECT COUNT(*) FROM sec.Users u WHERE u.Id=@uid AND u.UserType='STAFF' AND u.Is
         var r = await c.QuerySingleOrDefaultAsync<TaskSnapRow>(@"
 SELECT t.ProjectId, t.AssigneeUserId, t.ApproverUserId, t.CollaboratorIdsCsv, t.Title, t.Description, ph.Name AS Phase, pt.Title AS ParentTask, t.SkillCode,
        a.FullName AS Assignee, rv.FullName AS Reviewer, ap.FullName AS Approver,
-       (SELECT STRING_AGG(u.FullName, ', ') WITHIN GROUP (ORDER BY u.FullName) FROM sec.Users u
-         WHERE u.Id IN (SELECT TRY_CAST(s.value AS BIGINT) FROM STRING_SPLIT(ISNULL(t.CollaboratorIdsCsv, ''), ',') s)) AS Collaborators,
+       STUFF((SELECT ', ' + u.FullName FROM sec.Users u
+         WHERE ',' + REPLACE(ISNULL(t.CollaboratorIdsCsv, ''), ' ', '') + ',' LIKE '%,' + CAST(u.Id AS VARCHAR(20)) + ',%'
+         ORDER BY u.FullName FOR XML PATH(''), TYPE).value('.', 'NVARCHAR(MAX)'), 1, 2, '') AS Collaborators,
        CONVERT(VARCHAR(10), t.StartDate, 23) AS StartDate, CONVERT(VARCHAR(10), t.DueDate, 23) AS DueDate, t.Priority, t.Status, t.ProgressPercent,
        t.IsMilestone, t.IsCustomerVisible, t.RequiresCustomerApproval, t.ApprovalType, t.ChecklistJson, t.InternalNote
 FROM prj.ProjectTasks t

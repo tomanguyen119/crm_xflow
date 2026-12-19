@@ -67,9 +67,13 @@ public sealed class CustomerAddressService
             .Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x!.Trim()));
 
     /// <summary>SQL expression (alias <paramref name="a"/>) of the one-line address, matching <see cref="Format"/>.</summary>
-    public static string FormatSql(string a) =>
-        $"CONCAT_WS(', ', NULLIF(LTRIM(RTRIM({a}.Line1)), ''), NULLIF(LTRIM(RTRIM({a}.Line2)), ''), NULLIF(LTRIM(RTRIM({a}.Ward)), ''), NULLIF(LTRIM(RTRIM({a}.District)), ''), " +
-        $"NULLIF(LTRIM(RTRIM({a}.Province)), ''), CASE WHEN {a}.Country IS NULL OR LTRIM(RTRIM({a}.Country)) IN (N'Việt Nam', N'Vietnam', N'VN') THEN NULL ELSE LTRIM(RTRIM({a}.Country)) END)";
+    /// <remarks>Each non-empty part is prefixed with ", " and the leading separator removed (no CONCAT_WS: SQL Server 2014 has none); empty when all parts are, as CONCAT_WS.</remarks>
+    public static string FormatSql(string a)
+    {
+        string Part(string col) => $"ISNULL(N', ' + NULLIF(LTRIM(RTRIM({a}.{col})), N''), N'')";
+        var country = $"ISNULL(N', ' + CASE WHEN {a}.Country IS NULL OR LTRIM(RTRIM({a}.Country)) IN (N'Việt Nam', N'Vietnam', N'VN') THEN NULL ELSE NULLIF(LTRIM(RTRIM({a}.Country)), N'') END, N'')";
+        return $"ISNULL(STUFF({Part("Line1")} + {Part("Line2")} + {Part("Ward")} + {Part("District")} + {Part("Province")} + {country}, 1, 2, N''), N'')";
+    }
 
     private async Task EnsureCustomerAsync(IDbConnection c, IDbTransaction? tx, long customerId, CancellationToken ct)
     {

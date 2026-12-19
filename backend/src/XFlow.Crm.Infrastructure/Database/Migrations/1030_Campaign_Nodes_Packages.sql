@@ -126,13 +126,17 @@ CREATE TABLE crm.ProductPackageVersionModules (
 GO
 
 -- a package version is what quotations and contracts were priced with: it never changes once saved
-CREATE OR ALTER TRIGGER crm.TR_ProductPackageVersions_Immutable ON crm.ProductPackageVersions AFTER UPDATE, DELETE AS
+IF OBJECT_ID(N'crm.TR_ProductPackageVersions_Immutable', N'TR') IS NOT NULL DROP TRIGGER crm.TR_ProductPackageVersions_Immutable;  -- no CREATE OR ALTER on SQL Server 2014
+GO
+CREATE TRIGGER crm.TR_ProductPackageVersions_Immutable ON crm.ProductPackageVersions AFTER UPDATE, DELETE AS
 BEGIN
     SET NOCOUNT ON;
     IF EXISTS (SELECT 1 FROM deleted) THROW 51080, 'Product package versions are immutable.', 1;
 END
 GO
-CREATE OR ALTER TRIGGER crm.TR_ProductPackageVersionModules_Immutable ON crm.ProductPackageVersionModules AFTER UPDATE, DELETE AS
+IF OBJECT_ID(N'crm.TR_ProductPackageVersionModules_Immutable', N'TR') IS NOT NULL DROP TRIGGER crm.TR_ProductPackageVersionModules_Immutable;
+GO
+CREATE TRIGGER crm.TR_ProductPackageVersionModules_Immutable ON crm.ProductPackageVersionModules AFTER UPDATE, DELETE AS
 BEGIN
     SET NOCOUNT ON;
     IF EXISTS (SELECT 1 FROM deleted) THROW 51081, 'Product package versions are immutable.', 1;

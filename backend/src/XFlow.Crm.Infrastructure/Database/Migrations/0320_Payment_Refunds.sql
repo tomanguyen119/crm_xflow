@@ -22,20 +22,23 @@ CREATE TABLE sales.PaymentAllocations (
 CREATE INDEX IX_PaymentAllocations_Schedule ON sales.PaymentAllocations(PaymentScheduleId);
 GO
 
--- backfill 1: allocations recorded in the audit trail when the payment was confirmed
-;WITH lastConfirm AS (
+-- backfill 1: allocations recorded in the audit trail when the payment was confirmed.
+-- Only databases created before this migration have such rows; those ran on SQL Server 2016+ (OPENJSON). The statement is
+-- compiled only when needed, so a new database on SQL Server 2014 (no JSON functions) skips it.
+IF EXISTS (SELECT 1 FROM core.AuditLogs WHERE Action = 'PAYMENT_CONFIRMED' AND EntityType = 'PAYMENT')
+EXEC(N';WITH lastConfirm AS (
     SELECT a.EntityId AS PaymentId, a.NewValues, ROW_NUMBER() OVER (PARTITION BY a.EntityId ORDER BY a.Id DESC) AS rn
     FROM core.AuditLogs a
-    WHERE a.Action = 'PAYMENT_CONFIRMED' AND a.EntityType = 'PAYMENT' AND ISJSON(a.NewValues) = 1
+    WHERE a.Action = ''PAYMENT_CONFIRMED'' AND a.EntityType = ''PAYMENT'' AND ISJSON(a.NewValues) = 1
 )
 INSERT INTO sales.PaymentAllocations (PaymentId, PaymentScheduleId, Amount)
 SELECT p.Id, j.ScheduleId, SUM(j.Applied)
 FROM lastConfirm l
-JOIN sales.Payments p ON p.Id = l.PaymentId AND p.Status = 'CONFIRMED' AND p.IsDeleted = 0
-CROSS APPLY OPENJSON(l.NewValues, '$.allocations') WITH (ScheduleId BIGINT '$.scheduleId', Applied DECIMAL(18,2) '$.applied') j
+JOIN sales.Payments p ON p.Id = l.PaymentId AND p.Status = ''CONFIRMED'' AND p.IsDeleted = 0
+CROSS APPLY OPENJSON(l.NewValues, ''$.allocations'') WITH (ScheduleId BIGINT ''$.scheduleId'', Applied DECIMAL(18,2) ''$.applied'') j
 JOIN sales.PaymentSchedules ps ON ps.Id = j.ScheduleId AND ps.ContractId = p.ContractId
 WHERE l.rn = 1 AND j.Applied > 0
-GROUP BY p.Id, j.ScheduleId;
+GROUP BY p.Id, j.ScheduleId;');
 
 -- backfill 2: confirmed payments without audit allocations that name their installment
 INSERT INTO sales.PaymentAllocations (PaymentId, PaymentScheduleId, Amount)
@@ -81,7 +84,9 @@ CREATE INDEX IX_PaymentRefunds_Status ON sales.PaymentRefunds(Status, RequestedA
 GO
 
 -- Same rows and columns as 0310; RefundedAmount = confirmed refunds reversed from the installment. PaidAmount is net of them.
-CREATE OR ALTER VIEW sales.vReceivables AS
+IF OBJECT_ID(N'sales.vReceivables', N'V') IS NOT NULL DROP VIEW sales.vReceivables;
+GO
+CREATE VIEW sales.vReceivables AS
 SELECT  ps.Id                AS PaymentScheduleId,
         c.Id                 AS ContractId,
         c.Code               AS ContractCode,

@@ -128,7 +128,8 @@ VALUES (@cid, 1, N'Tạm ứng 50%', 50, 50000000, CASE WHEN @triggerStatus='PAI
         await using var c = await _f.OpenAsync();
         (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM core.AuditLogs WHERE Action='MADE_FREE' AND EntityType='CHANGE_REQUEST' AND EntityId=@crId", new { crId })).Should().Be(1);
         (await c.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM wf.DomainEvents WHERE EventType='change_request.billing_changed' AND EntityId=@crId", new { crId })).Should().Be(1);
-        (await c.QueryAsync<string>("SELECT JSON_VALUE(PayloadJson,'$.to') FROM wf.DomainEvents WHERE EventType='change_request.status_changed' AND EntityId=@crId ORDER BY Id", new { crId }))
+        (await c.QueryAsync<string>("SELECT PayloadJson FROM wf.DomainEvents WHERE EventType='change_request.status_changed' AND EntityId=@crId ORDER BY Id", new { crId }))
+            .Select(p => System.Text.Json.JsonDocument.Parse(p).RootElement.GetProperty("to").GetString())
             .Should().Equal("APPROVED", "IN_PROGRESS");
         (await c.ExecuteScalarAsync<long?>("SELECT ApprovedBy FROM sup.ChangeRequests WHERE Id=@crId", new { crId })).Should().NotBeNull();
     }

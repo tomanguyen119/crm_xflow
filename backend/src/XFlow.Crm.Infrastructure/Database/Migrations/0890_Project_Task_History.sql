@@ -21,16 +21,19 @@ CREATE TABLE prj.ProjectTaskHistory (
 CREATE INDEX IX_ProjectTaskHistory_Task ON prj.ProjectTaskHistory(TaskId, ChangedAt DESC);
 GO
 
-INSERT INTO prj.ProjectTaskHistory (ProjectId, TaskId, Action, Field, OldValue, NewValue, ChangedBy, ChangedAt)
+-- Backfill from the audit trail. Only databases created before this migration have task audit rows; those ran on SQL Server 2016+
+-- (JSON_VALUE). The statement is compiled only when needed, so a new database on SQL Server 2014 (no JSON functions) skips it.
+IF EXISTS (SELECT 1 FROM core.AuditLogs WHERE EntityType = 'PROJECT_TASK')
+EXEC(N'INSERT INTO prj.ProjectTaskHistory (ProjectId, TaskId, Action, Field, OldValue, NewValue, ChangedBy, ChangedAt)
 SELECT t.ProjectId, t.Id, a.Action,
-       CASE WHEN a.Action = 'PROGRESS' AND j.NewStatus IS NOT NULL THEN 'status' END,
-       CASE WHEN a.Action = 'PROGRESS' AND j.NewStatus IS NOT NULL THEN j.OldStatus END,
-       CASE WHEN a.Action = 'PROGRESS' THEN j.NewStatus WHEN a.Action = 'CREATE' THEN LEFT(j.Title, 1000) END,
+       CASE WHEN a.Action = ''PROGRESS'' AND j.NewStatus IS NOT NULL THEN ''status'' END,
+       CASE WHEN a.Action = ''PROGRESS'' AND j.NewStatus IS NOT NULL THEN j.OldStatus END,
+       CASE WHEN a.Action = ''PROGRESS'' THEN j.NewStatus WHEN a.Action = ''CREATE'' THEN LEFT(j.Title, 1000) END,
        a.UserId, a.CreatedAt
 FROM core.AuditLogs a JOIN prj.ProjectTasks t ON t.Id = a.EntityId
 CROSS APPLY (SELECT
-    CASE WHEN ISJSON(a.OldValues) = 1 THEN JSON_VALUE(a.OldValues, '$.status') END AS OldStatus,
-    CASE WHEN ISJSON(a.NewValues) = 1 THEN JSON_VALUE(a.NewValues, '$.status') END AS NewStatus,
-    CASE WHEN ISJSON(a.NewValues) = 1 THEN JSON_VALUE(a.NewValues, '$.title') END AS Title) j
-WHERE a.EntityType = 'PROJECT_TASK' AND a.Action IN ('CREATE','UPDATE','PROGRESS','DELETE');
+    CASE WHEN ISJSON(a.OldValues) = 1 THEN JSON_VALUE(a.OldValues, ''$.status'') END AS OldStatus,
+    CASE WHEN ISJSON(a.NewValues) = 1 THEN JSON_VALUE(a.NewValues, ''$.status'') END AS NewStatus,
+    CASE WHEN ISJSON(a.NewValues) = 1 THEN JSON_VALUE(a.NewValues, ''$.title'') END AS Title) j
+WHERE a.EntityType = ''PROJECT_TASK'' AND a.Action IN (''CREATE'',''UPDATE'',''PROGRESS'',''DELETE'');');
 GO

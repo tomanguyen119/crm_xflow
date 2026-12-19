@@ -33,6 +33,7 @@ public static class DatabaseMigrator
         var upgrader = DeployChanges.To
             .SqlDatabase(connectionString)
             .WithScriptsEmbeddedInAssembly(typeof(DatabaseMigrator).Assembly, s => s.Contains(".Database.Migrations.") && s.EndsWith(".sql"))
+            .WithScript(MessagingWorkflowNodesScript.Name, new MessagingWorkflowNodesScript())
             .WithTransactionPerScript()
             .JournalToSqlTable("dbo", "SchemaVersions")
             .LogToNowhere()

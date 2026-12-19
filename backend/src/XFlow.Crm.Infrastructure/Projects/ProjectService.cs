@@ -800,16 +800,20 @@ WHERE s.SkillCode=@skillCode AND s.Level >= @minLevel AND u.IsActive=1 AND u.IsD
     {
         await using var c = await _db.OpenAsync(ct);
         await LoadAccessibleAsync(c, projectId);
-        return await c.QueryAsync(@"
-SELECT cm.Id, cm.TaskId, cm.ParentId, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt, cm.EditedAt,
-  cm.MentionUserIdsCsv,
-  (SELECT f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
-    WHERE f.EntityType='PROJECT_COMMENT' AND f.EntityId=cm.Id AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1) ORDER BY f.Id FOR JSON PATH) AS AttachmentsJson
+        const string visible = @"
 FROM prj.ProjectComments cm JOIN sec.Users u ON u.Id=cm.AuthorUserId
 LEFT JOIN prj.ProjectTasks t ON t.Id=cm.TaskId
 WHERE cm.ProjectId=@projectId AND cm.IsDeleted=0 AND (@taskId IS NULL OR cm.TaskId=@taskId)
-  AND (@cust=0 OR (cm.IsInternal=0 AND (cm.TaskId IS NULL OR t.IsCustomerVisible=1)))
-ORDER BY cm.CreatedAt", new { projectId, taskId, cust = IsCustomer ? 1 : 0 });
+  AND (@cust=0 OR (cm.IsInternal=0 AND (cm.TaskId IS NULL OR t.IsCustomerVisible=1)))";
+        var args = new { projectId, taskId, cust = IsCustomer ? 1 : 0 };
+        var comments = await c.QueryAsync(@"
+SELECT cm.Id, cm.TaskId, cm.ParentId, cm.AuthorUserId, u.FullName AS AuthorName, u.UserType AS AuthorType, cm.Body, cm.IsInternal, cm.CreatedAt, cm.EditedAt,
+  cm.MentionUserIdsCsv" + visible + " ORDER BY cm.CreatedAt", args);
+        var files = await c.QueryAsync(@"
+SELECT f.EntityId AS CommentId, f.Id, f.FileName, f.ContentType, f.SizeBytes, f.ScanStatus FROM core.Files f
+WHERE f.EntityType='PROJECT_COMMENT' AND f.IsDeleted=0 AND (@cust=0 OR f.IsCustomerVisible=1)
+  AND f.EntityId IN (SELECT cm.Id" + visible + ") ORDER BY f.Id", args);
+        return ChildRowsJson.Attach(comments, files, "Id", "CommentId", "AttachmentsJson");
     }
 
     /// <summary>
@@ -1000,10 +1004,12 @@ WHERE u.CustomerId=@cid AND u.IsActive=1 AND u.IsDeleted=0 AND ro.Code='CUSTOMER
     public async Task<IEnumerable<dynamic>> ListTemplatesAsync(bool activeOnly = false, CancellationToken ct = default)
     {
         await using var c = await _db.OpenAsync(ct);
-        return await c.QueryAsync(@"SELECT t.Id, t.Code, t.Name, t.ProductLine, t.IsActive,
- (SELECT i.Id, i.SortOrder, i.PhaseCode, i.Title, i.SkillCode, i.DurationDays, i.IsMilestone, i.RequiresCustomerApproval, i.ApprovalType, i.IsCustomerVisible
-  FROM prj.ChecklistTemplateItems i WHERE i.TemplateId=t.Id ORDER BY i.SortOrder FOR JSON PATH) AS ItemsJson
+        var templates = await c.QueryAsync(@"SELECT t.Id, t.Code, t.Name, t.ProductLine, t.IsActive
 FROM prj.ChecklistTemplates t WHERE @activeOnly=0 OR t.IsActive=1 ORDER BY t.ProductLine, t.Code", new { activeOnly });
+        var items = await c.QueryAsync(@"SELECT i.TemplateId, i.Id, i.SortOrder, i.PhaseCode, i.Title, i.SkillCode, i.DurationDays, i.IsMilestone, i.RequiresCustomerApproval,
+ i.ApprovalType, i.IsCustomerVisible
+FROM prj.ChecklistTemplateItems i JOIN prj.ChecklistTemplates t ON t.Id=i.TemplateId WHERE @activeOnly=0 OR t.IsActive=1 ORDER BY i.TemplateId, i.SortOrder", new { activeOnly });
+        return ChildRowsJson.Attach(templates, items, "Id", "TemplateId", "ItemsJson");
     }
 
     public sealed record TemplateItemInput(string PhaseCode, string Title, string? SkillCode, int DurationDays, bool IsMilestone, bool RequiresCustomerApproval, string? ApprovalType, bool IsCustomerVisible = true);

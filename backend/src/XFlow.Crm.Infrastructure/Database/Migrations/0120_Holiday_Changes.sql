@@ -8,7 +8,7 @@ CREATE TABLE core.HolidayChanges (
     ChangeType        VARCHAR(10) NOT NULL CONSTRAINT CK_HolidayChanges_Type CHECK (ChangeType IN ('CREATED','UPDATED','DELETED')),
     AddedDate         DATE NULL,
     RemovedDate       DATE NULL,
-    HolidaysAfterJson NVARCHAR(MAX) NOT NULL CONSTRAINT CK_HolidayChanges_Json CHECK (ISJSON(HolidaysAfterJson) = 1),
+    HolidaysAfterJson NVARCHAR(MAX) NOT NULL CONSTRAINT CK_HolidayChanges_Json CHECK (HolidaysAfterJson LIKE N'[[]%]'),  -- a JSON array (no ISJSON on SQL Server 2014)
     CreatedAt         DATETIME2(3) NOT NULL CONSTRAINT DF_HolidayChanges_CreatedAt DEFAULT SYSUTCDATETIME(),
     CreatedBy         BIGINT NULL,
     CONSTRAINT CK_HolidayChanges_Dates CHECK (AddedDate IS NOT NULL OR RemovedDate IS NOT NULL)

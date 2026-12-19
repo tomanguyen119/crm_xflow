@@ -90,38 +90,5 @@ BEGIN
 END
 GO
 
--- PAYMENT_CONFIRMED_FLOW: prepend pz_c1 (continues with the current start node)
-DECLARE @def NVARCHAR(MAX), @start NVARCHAR(50), @id BIGINT, @version INT;
-SELECT @id = Id, @def = DefinitionJson, @version = VersionNo FROM wf.Workflows WHERE Code='PAYMENT_CONFIRMED_FLOW' AND IsDeleted=0;
-IF @id IS NOT NULL AND ISJSON(@def) = 1 AND @def NOT LIKE N'%"pz_c1"%'
-BEGIN
-    SET @start = JSON_VALUE(@def, '$.start');
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "pz_c1", "type": "condition", "config": {"field": "optIn.payment.zalo", "op": "eq", "value": true}, "next": "pz_z", "else": "'+@start+'"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "pz_z", "type": "send_zalo", "config": {"to": "optIn.payment.phone", "template": "PAYMENT_CONFIRMED", "purpose": "TRANSACTIONAL", "requireMapping": false}, "next": "'+@start+'"}'));
-    SET @def = JSON_MODIFY(@def, '$.start', 'pz_c1');
-    UPDATE wf.Workflows SET DefinitionJson = @def, VersionNo = @version + 1, UpdatedAt = SYSUTCDATETIME() WHERE Id = @id;
-    INSERT INTO wf.WorkflowVersions (WorkflowId, VersionNo, TriggerEvent, TriggerConfigJson, DefinitionJson, Name, MaxRunsPerEntityPerDay, PublishedAt, PublishedBy)
-    SELECT Id, VersionNo, TriggerEvent, TriggerConfigJson, DefinitionJson, Name, MaxRunsPerEntityPerDay,
-        CASE WHEN Status = 'ACTIVE' THEN SYSUTCDATETIME() END, CASE WHEN Status = 'ACTIVE' THEN ApprovedBy END FROM wf.Workflows WHERE Id = @id;
-END
-GO
-
--- CONTRACT_MAINTENANCE_RENEWAL: prepend rn_c1 (continues with the current start node)
-DECLARE @def NVARCHAR(MAX), @start NVARCHAR(50), @id BIGINT, @version INT;
-SELECT @id = Id, @def = DefinitionJson, @version = VersionNo FROM wf.Workflows WHERE Code='CONTRACT_MAINTENANCE_RENEWAL' AND IsDeleted=0;
-IF @id IS NOT NULL AND ISJSON(@def) = 1 AND @def NOT LIKE N'%"rn_c1"%'
-BEGIN
-    SET @start = JSON_VALUE(@def, '$.start');
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_c1", "type": "condition", "config": {"field": "optIn.service.phone", "op": "exists"}, "next": "rn_c2", "else": "'+@start+'"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_c2", "type": "condition", "config": {"field": "optIn.service.zalo", "op": "eq", "value": true}, "next": "rn_z", "else": "rn_s"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_z", "type": "send_zalo", "config": {"to": "optIn.service.phone", "template": "RENEWAL_REMINDER", "purpose": "TRANSACTIONAL", "requireMapping": false}, "next": "rn_c3"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_c3", "type": "condition", "config": {"field": "vars.rn_z_status", "op": "eq", "value": "SENT"}, "next": "'+@start+'", "else": "rn_c4"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_c4", "type": "condition", "config": {"field": "optIn.service.sms", "op": "eq", "value": true}, "next": "rn_s", "else": "'+@start+'"}'));
-    SET @def = JSON_MODIFY(@def, 'append $.nodes', JSON_QUERY(N'{"id": "rn_s", "type": "send_sms", "config": {"to": "optIn.service.phone", "template": "RENEWAL_REMINDER", "purpose": "TRANSACTIONAL"}, "next": "'+@start+'"}'));
-    SET @def = JSON_MODIFY(@def, '$.start', 'rn_c1');
-    UPDATE wf.Workflows SET DefinitionJson = @def, VersionNo = @version + 1, UpdatedAt = SYSUTCDATETIME() WHERE Id = @id;
-    INSERT INTO wf.WorkflowVersions (WorkflowId, VersionNo, TriggerEvent, TriggerConfigJson, DefinitionJson, Name, MaxRunsPerEntityPerDay, PublishedAt, PublishedBy)
-    SELECT Id, VersionNo, TriggerEvent, TriggerConfigJson, DefinitionJson, Name, MaxRunsPerEntityPerDay,
-        CASE WHEN Status = 'ACTIVE' THEN SYSUTCDATETIME() END, CASE WHEN Status = 'ACTIVE' THEN ApprovedBy END FROM wf.Workflows WHERE Id = @id;
-END
-GO
+-- PAYMENT_CONFIRMED_FLOW and CONTRACT_MAINTENANCE_RENEWAL get their opted-in Zalo / SMS steps in migration 1121b
+-- (Data/MessagingWorkflowNodesScript.cs): it edits the definitions in code because SQL Server 2014 has no JSON_MODIFY.
