@@ -4,7 +4,7 @@
 
 ## Nguyên tắc thiết kế
 
-- SQL Server 2022; migration DbUp nhúng (journal `dbo.SchemaVersions`), chạy khi khởi động (`Database:MigrateOnStartup`). Dải số migration theo module: 0001–0099 nền tảng, 01xx identity, 02xx CRM, 03xx sales, 04xx integration, 05xx automation, 06xx marketing, 07xx reporting/discovery, 08xx delivery (dự án/hỗ trợ), 0900–0920 AI; sau đó số tăng dần theo gói mở rộng (09xx–10xx renewals, customer success, SLA, email/Zalo/SMS, integration hub…, 11xx vận hành/AI knowledge sources). Sơ đồ ER (Mermaid) mỗi schema sinh từ khoá ngoại thật.
+- SQL Server 2014 trở lên (chạy chính thức trên SQL Server 2014, phát triển/CI trên 2022): không dùng hàm JSON, `STRING_AGG`, `STRING_SPLIT`, `CONCAT_WS`, `CREATE OR ALTER`… (kiểm tra bởi `SqlServer2014CompatibilityTests`, migration 1121b viết bằng C#); migration DbUp nhúng (journal `dbo.SchemaVersions`), chạy khi khởi động (`Database:MigrateOnStartup`). Dải số migration theo module: 0001–0099 nền tảng, 01xx identity, 02xx CRM, 03xx sales, 04xx integration, 05xx automation, 06xx marketing, 07xx reporting/discovery, 08xx delivery (dự án/hỗ trợ), 0900–0920 AI; sau đó số tăng dần theo gói mở rộng (09xx–10xx renewals, customer success, SLA, email/Zalo/SMS, integration hub…, 11xx vận hành/AI knowledge sources). Sơ đồ ER (Mermaid) mỗi schema sinh từ khoá ngoại thật.
 - Khoá chính `BIGINT IDENTITY`; mã nghiệp vụ là cột tính toán PERSISTED (KH000001, LD0000001, DA000001, TK0000001…).
 - Soft delete bằng `IsDeleted`; index lọc `WHERE IsDeleted = 0` cho truy vấn nóng.
 - Kiểm soát đồng thời bằng `ROWVERSION` (API trả/nhận `rowVersion` base64).

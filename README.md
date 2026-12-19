@@ -2,7 +2,7 @@
 
 CRM doanh nghiệp cho xFlow AI: tích hợp 4 website (xflow.vn, hronline.vn, conbase.vn, landcore.vn), tìm kiếm và chấm điểm khách hàng tiềm năng, marketing automation (Email/Zalo/SMS), bán hàng (báo giá → hợp đồng → thanh toán), triển khai dự án (WBS/Gantt), cổng khách hàng, hỗ trợ có SLA, nhắc gia hạn và trung tâm AI Agent.
 
-**Stack:** ASP.NET Core 8 · C# · Dapper · SQL Server 2022 · React + TypeScript + Tailwind.
+**Stack:** ASP.NET Core 8 · C# · Dapper · SQL Server 2014+ (dev/CI 2022) · React + TypeScript + Tailwind.
 
 ## Chạy nhanh (Docker)
 

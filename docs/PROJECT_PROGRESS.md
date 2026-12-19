@@ -34,7 +34,7 @@ Cập nhật: 18/12/2026. Mã nguồn: nhánh `claude/stoic-thompson-27tntv`.
 ## Số liệu
 
 - Backend có 65 migration, 157 bảng và 625 endpoint API.
-- 1.006 test backend, 491 test frontend và 6 test E2E (tự tạo dữ liệu qua API, chạy trong CI) trên hệ thống thật, tất cả đều pass.
+- 1.013 test backend (chạy cả trên SQL Server 2014 thật), 491 test frontend và 6 test E2E (tự tạo dữ liệu qua API, chạy trong CI) trên hệ thống thật, tất cả đều pass.
 - Rà soát độc lập (bảo mật, nghiệp vụ, giao diện) tìm 29 lỗi có test chứng minh; tất cả đã sửa.
 - Phát triển song song bởi 11 nhóm công việc (agent):
   - nền tảng/identity, CRM, sales, integration, automation, frontend;

@@ -1,6 +1,6 @@
 # xFlow AI CRM – Deployment guide
 
-Components: **SQL Server 2022** (schemas `sec, core, crm, sales, intg, wf, mkt, discovery`), the **API** (ASP.NET Core 8,
+Components: **SQL Server 2014 or newer** (2022 recommended; schemas `sec, core, crm, sales, intg, wf, mkt, discovery`), the **API** (ASP.NET Core 8,
 `backend/`), and the **web** front end (React SPA served by nginx, which also proxies `/api`). Database migrations
 (`backend/src/XFlow.Crm.Infrastructure/Database/Migrations/*.sql`) run automatically on API start-up
 (`Database:MigrateOnStartup=true`, journal table `dbo.SchemaVersions`).
@@ -159,13 +159,18 @@ Rollback: re-deploy the previous image tag (`TAG=...`) – migrations are forwar
 ## 3. IIS deployment (Windows Server)
 
 **Automated (recommended): `deploy/windows/`.** `tools/build-windows-package.sh` (or the GitHub workflow *Windows Server package*,
-artifact `xflow-crm-windows`) builds a zip with the API, the web app and `install.ps1` / `backup.ps1` / `restore.ps1`.
+artifact `xflow-crm-iis-package`) builds `xflow-crm-iis-<date>-<commit>.zip` with the API, the web app, the guided installer
+`cai-dat.ps1` + `DOC-TRUOC.txt` (steps in Vietnamese, same layout as the ConBase website package) and `install.ps1` / `backup.ps1` / `restore.ps1`.
+`cai-dat.ps1` detects the SQL Server instance and a local ClamAV, asks for the admin account and the Let's Encrypt e-mail, logs to
+`C:\xflow-crm\logs\install-*.log` (password removed) and runs `install.ps1`.
 `install.ps1` (Windows PowerShell 5.1, Windows Server 2016+) installs IIS + Hosting Bundle + URL Rewrite + ARR (`-InstallPrerequisites`),
 creates the database and Windows logins, writes `appsettings.Production.json` with generated secrets, sets up the two IIS sites
 (API on `127.0.0.1:5080`, web site with the ARR proxy and the nginx security headers), HTTPS (Let's Encrypt via win-acme, an existing
 certificate or self-signed for tests) and the backup schedule in Task Scheduler (full daily, differential 6 h, log 15 min, storage zip,
-cleanup). Re-running it with a newer package upgrades in place. Every package is installed on a fresh Windows Server by the workflow
-(HTTPS checks, Playwright E2E through IIS, backups as SYSTEM, restore test, upgrade). Step-by-step guide (Vietnamese):
+cleanup). Re-running it with a newer package upgrades in place. SQL Server 2014 is supported (the production server runs it): the backend uses
+no T-SQL newer than 2014 (guarded by `SqlServer2014CompatibilityTests`), the workflow runs the whole backend suite on a real SQL Server
+2014, and the local connection to a 2014 instance uses `Encrypt=false` (2014 without TLS 1.2 updates cannot negotiate TLS with .NET 8).
+Every package is installed on a fresh Windows Server with SQL Server 2014 and with 2022 by the workflow (HTTPS checks, Playwright E2E through IIS, backups as SYSTEM, restore test, upgrade). Step-by-step guide (Vietnamese):
 `deploy/windows/README.md`. The manual steps below describe the same setup.
 
 1. Install **IIS** (Web Server role, incl. *WebSocket Protocol*), the **ASP.NET Core 8 Hosting Bundle** (then `iisreset`) and, for the SPA, the **URL Rewrite** and **Application Request Routing (ARR)** modules.
@@ -207,7 +212,7 @@ cleanup). Re-running it with a newer package upgrades in place. Every package is
 ## 4. SQL Server setup, backup and restore
 
 **Setup**
-* SQL Server 2022 (Standard or higher for production), collation `SQL_Latin1_General_CP1_CI_AS` or `Vietnamese_CI_AS` (all text columns are `NVARCHAR` where Vietnamese text is stored).
+* SQL Server 2014 SP3 or newer (2022 recommended; Standard or higher for production; 2014 is out of Microsoft support since 9 July 2024), collation `SQL_Latin1_General_CP1_CI_AS` or `Vietnamese_CI_AS` (all text columns are `NVARCHAR` where Vietnamese text is stored).
 * Create the database and a dedicated login instead of `sa`:
 
 ```sql

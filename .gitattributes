@@ -1,0 +1,3 @@
+# Migrations hold multi-line string literals (seeded templates, workflow definitions): keep them byte-identical on every OS,
+# also when the repository is checked out on Windows with core.autocrlf=true.
+*.sql text eol=lf
