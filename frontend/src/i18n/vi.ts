@@ -2107,6 +2107,21 @@ const vi = {
       reminders: 'Nhận nhắc lịch qua Zalo/SMS', consent: 'Bạn có thể tắt nhắc lịch bất cứ lúc nào tại đây.',
     },
   },
+  opsX: {
+    knowledge: {
+      title: 'Nguồn tri thức cho AI', add: 'Thêm nguồn', edit: 'Sửa nguồn tri thức', type: 'Loại nguồn', scope: 'Phạm vi', agents: 'Trợ lý được dùng',
+      enabled: 'Đang bật', description: 'Mô tả', productLine: 'Dòng sản phẩm', allProductLines: 'Mọi dòng sản phẩm', allAgents: 'Mọi trợ lý có công cụ tra cứu',
+      hint: 'Công cụ search_kb của các trợ lý AI chỉ tra cứu trong các nguồn đang bật dưới đây. Tài liệu dự án chỉ trả về cho người có quyền xem dự án đó.',
+      kbTag: 'Chủ đề (thẻ bài viết)', kbTagHint: 'Để trống = mọi chủ đề; ví dụ: chamcong', publishedOnly: 'Chỉ dùng bài đã xuất bản',
+      publishedOnlyShort: 'đã xuất bản', includesDrafts: 'gồm cả bản nháp', docType: 'Loại tài liệu dự án', docTypeHint: 'Ví dụ: Hướng dẫn sử dụng',
+      keywords: 'Từ khóa', keywordsHint: 'Các chủ đề nguồn này trả lời, cách nhau bằng dấu phẩy (bắt buộc với URL nếu không có mô tả)',
+      keywordsRequired: 'Nhập từ khóa hoặc mô tả để AI tìm được trang này', urlInvalid: 'Nhập URL công khai bắt đầu bằng http:// hoặc https://',
+      agentsHint: 'Không chọn = mọi trợ lý có công cụ tra cứu tri thức', empty: 'Chưa có nguồn tri thức nào',
+      testTitle: 'Thử tra cứu như trợ lý', testPlaceholder: 'Nội dung cần tìm', test: 'Thử tra cứu',
+      testResult: 'Tìm thấy {{articles}} bài viết, {{documents}} tài liệu dự án, {{links}} liên kết', noSourceForAgent: 'Không có nguồn nào đang bật cho trợ lý này',
+      types: { KB_ARTICLES: 'Bài viết kho tri thức', PROJECT_DOCUMENTS: 'Tài liệu dự án', URL: 'Trang tài liệu (URL)' },
+    },
+  },
   comingSoon: { title: 'Sắp ra mắt', text: 'Chức năng này sẽ có trong phiên bản tiếp theo.' },
 };
 

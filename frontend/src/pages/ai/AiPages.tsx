@@ -11,6 +11,7 @@ import { useApiMutation, useApiQuery, useListParams, usePaged } from '@/lib/hook
 import { P } from '@/lib/permissions';
 import type { AgentAction, AgentPolicy, AiSettings, GroundingMode, Insight } from '@/types/ai';
 import { ActionCard } from '@/components/ai/AiParts';
+import { KnowledgeSourcesCard } from '@/components/ai/KnowledgeSourcesCard';
 import { Button } from '@/components/ui/Button';
 import { Card, InfoGrid, PageHeader } from '@/components/ui/Card';
 import { Pagination } from '@/components/ui/DataTable';
@@ -149,6 +150,7 @@ export function AiSettingsPage() {
           ) : <EmptyState message={t('common.notConfigured')} />}
         </Card>
       </div>
+      <div className="mt-4"><KnowledgeSourcesCard /></div>
     </div>
   );
 }
