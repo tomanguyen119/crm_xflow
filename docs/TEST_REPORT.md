@@ -6,7 +6,7 @@ Ngày chạy: 18/12/2026 · Nhánh `claude/stoic-thompson-27tntv` · Môi trư�
 
 | Bộ kiểm thử | Công cụ | Kết quả |
 |---|---|---|
-| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **1005 / 1005 pass**, 0 skip, ~3.5 phút trên máy dùng chung (19/12/2026). HttpClient của test chờ tối đa 5 phút vì request đầu của mỗi lớp test phải chạy toàn bộ migration trên database mới |
+| Backend unit + integration (SQL Server thật, mỗi lớp test một database mới, chạy toàn bộ migration) | xUnit + FluentAssertions + WebApplicationFactory | **1006 / 1006 pass**, 0 skip, ~3.5 phút trên máy dùng chung (19/12/2026). HttpClient của test chờ tối đa 5 phút vì request đầu của mỗi lớp test phải chạy toàn bộ migration trên database mới |
 | Build backend (`dotnet build --no-incremental`) | .NET 8 | **0 lỗi, 0 cảnh báo** |
 | Frontend unit | Vitest | **491 / 491 pass** (71 file) |
 | Frontend lint / type-check / build | ESLint (`--max-warnings=0`), `tsc -b`, Vite | **pass** |

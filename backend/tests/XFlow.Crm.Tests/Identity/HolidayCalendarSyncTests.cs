@@ -17,6 +17,32 @@ public class HolidayCalendarSyncTests : IClassFixture<CrmApiFactory>
     private readonly CrmApiFactory _f;
     public HolidayCalendarSyncTests(CrmApiFactory f) => _f = f;
 
+    /// <summary>
+    /// Regression: the first (synchronous) load used to block on an async call that resumed on the caller's SynchronizationContext.
+    /// On a context with one worker (or xUnit's, one per CPU, on a 2-CPU CI runner) that deadlocked forever.
+    /// </summary>
+    [Fact]
+    public void First_use_on_a_single_threaded_context_does_not_deadlock()
+    {
+        var calendar = new HolidayCalendar(_f.Services.GetRequiredService<IDbConnectionFactory>(), NullLogger<HolidayCalendar>.Instance);
+        bool? result = null;
+        var thread = new Thread(() =>
+        {
+            SynchronizationContext.SetSynchronizationContext(new SingleThreadContext());
+            result = calendar.IsHoliday(new DateOnly(2031, 1, 1));
+        }) { IsBackground = true };
+        thread.Start();
+        thread.Join(TimeSpan.FromSeconds(60)).Should().BeTrue("the first load must not need the blocked caller's context to finish");
+        result.Should().NotBeNull();
+    }
+
+    /// <summary>Posts are queued for the owning thread only, which never drains them while it is blocked (like a UI thread).</summary>
+    private sealed class SingleThreadContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) { /* only the owning thread could run it, and it is blocked */ }
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+    }
+
     [Fact]
     public async Task Another_instance_picks_up_created_and_deleted_holidays_on_its_next_check()
     {

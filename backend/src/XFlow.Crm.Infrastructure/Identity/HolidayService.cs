@@ -53,8 +53,10 @@ public sealed class HolidayCalendar : IHolidayCalendar
     public bool IsHoliday(DateOnly date)
     {
         var s = _snapshot;
-        // first use: load synchronously (callers are synchronous calculators); later: serve the snapshot, refresh in the background
-        if (s is null) s = LoadAsync(CancellationToken.None).GetAwaiter().GetResult();
+        // first use: load synchronously (callers are synchronous calculators); later: serve the snapshot, refresh in the background.
+        // The load runs on the thread pool, not on the caller's SynchronizationContext: blocking a context that has a fixed
+        // number of workers (e.g. xUnit's, one per CPU) while the load's continuation waits for that same context deadlocks.
+        if (s is null) s = Task.Run(() => LoadAsync(CancellationToken.None)).GetAwaiter().GetResult();
         else if (Environment.TickCount64 - s.CheckedAtMs >= CheckIntervalMs && Interlocked.CompareExchange(ref _refreshing, 1, 0) == 0)
             _ = Task.Run(async () =>
             {
