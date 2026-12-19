@@ -12,8 +12,9 @@ set -eu
 : "${BACKUP_OFFSITE_RETENTION_DAYS:=90}"
 while true; do
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) [offsite] copy $BACKUP_DIR -> $BACKUP_RCLONE_REMOTE"
+  # --min-age: never upload a backup file SQL Server may still be writing
   if rclone copy "$BACKUP_DIR" "$BACKUP_RCLONE_REMOTE" --exclude ".status/**" --exclude ".backup.lock" --exclude "README" --exclude ".gitignore" \
-       --exclude "scripts/**" --checksum --immutable --transfers 2 --stats-one-line --stats 0; then
+       --exclude "scripts/**" --min-age 2m --checksum --immutable --transfers 2 --stats-one-line --stats 0; then
     rclone delete "$BACKUP_RCLONE_REMOTE" --min-age "${BACKUP_OFFSITE_RETENTION_DAYS}d" || echo "[offsite] WARNING: remote retention cleanup failed"
     date -u +%s > /tmp/offsite_last_ok
   else

@@ -18,7 +18,7 @@ log "DBCC CHECKDB [$scratch]"
 sql -Q "DBCC CHECKDB ([$scratch]) WITH NO_INFOMSGS, ALL_ERRORMSGS" || die "CHECKDB of the restored database failed"
 
 fail=0
-for t in dbo.SchemaVersions sec.Users crm.Customers crm.Leads sales.Opportunities core.AuditLogs; do
+for t in dbo.SchemaVersions sec.Users crm.Customers crm.Leads crm.Opportunities sales.Contracts sales.Payments prj.Projects sup.Tickets core.AuditLogs; do
   restored="$(sql_scalar "IF OBJECT_ID(N'[$scratch].$t') IS NULL SELECT -1 ELSE SELECT COUNT_BIG(*) FROM [$scratch].$t")"
   live="$(sql_scalar "IF OBJECT_ID(N'[$BACKUP_DB].$t') IS NULL SELECT -1 ELSE SELECT COUNT_BIG(*) FROM [$BACKUP_DB].$t")"
   log "  $t: restored=$restored live=$live"

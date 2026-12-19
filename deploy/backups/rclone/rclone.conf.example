@@ -1,0 +1,11 @@
+# rclone remote used by the backup-offsite service (BACKUP_RCLONE_REMOTE=offsite:<bucket>/<path>).
+# Copy to rclone.conf (git-ignored), fill in, chmod 600. Other backends: https://rclone.org/docs/
+# Prefer a bucket with versioning / object lock and a key that may only write (no delete before the retention ends).
+[offsite]
+type = s3
+provider = AWS
+region = ap-southeast-1
+access_key_id =
+secret_access_key =
+# endpoint = https://s3.example-compatible.com   # MinIO / Wasabi / Viettel / FPT S3-compatible storage
+server_side_encryption = AES256

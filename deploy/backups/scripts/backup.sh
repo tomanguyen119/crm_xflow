@@ -17,7 +17,7 @@ flock -w 3600 9 || die "another backup is still running"
 backup_db() { # $1 = full|diff
   local k="$1" dir="$DB_DIR/$1" file stmt
   mkdir -p "$dir"
-  file="$dir/${BACKUP_DB}_${k}_$(ts_now).bak"
+  file="$(new_file "$dir" "$k" bak)"
   stmt="BACKUP DATABASE [$BACKUP_DB] TO DISK = N'$file' WITH $(with_options), INIT, NAME = N'$BACKUP_DB $k'"
   [[ "$k" == diff ]] && stmt="$stmt, DIFFERENTIAL"
   if [[ "$k" == diff && -z "$(latest_file full bak)" ]]; then
@@ -41,17 +41,18 @@ backup_log() {
   fi
   [[ -n "$(latest_file full bak)" ]] || { log "no full backup yet - taking a full backup first"; backup_db full; }
   dir="$DB_DIR/log"; mkdir -p "$dir"
-  file="$dir/${BACKUP_DB}_log_$(ts_now).trn"
+  file="$(new_file "$dir" log trn)"
   if ! sql -Q "BACKUP LOG [$BACKUP_DB] TO DISK = N'$file' WITH $(with_options), INIT" >/dev/null; then mark log error "$file"; rm -f "$file"; die "log backup failed"; fi
   sha256sum "$file" > "$file.sha256"
   mark log ok "$file"
+  log "log backup -> $file"
 }
 
 backup_storage() {
   [[ -n "$BACKUP_STORAGE_DIR" ]] || return 0
   [[ -d "$BACKUP_STORAGE_DIR" ]] || { log "WARNING: BACKUP_STORAGE_DIR $BACKUP_STORAGE_DIR does not exist - storage not archived"; mark storage error missing; return 0; }
   mkdir -p "$BACKUP_DIR/storage"
-  local file="$BACKUP_DIR/storage/storage_$(ts_now).tar.gz"
+  local file; while file="$BACKUP_DIR/storage/storage_$(ts_now).tar.gz"; [[ -e "$file" ]]; do sleep 1; done
   log "storage archive -> $file"
   tar -czf "$file" -C "$BACKUP_STORAGE_DIR" . || { mark storage error "$file"; rm -f "$file"; die "storage archive failed"; }
   sha256sum "$file" > "$file.sha256"
@@ -79,6 +80,9 @@ prune() {
   prune_dir "$DB_DIR/log" "$BACKUP_RETENTION_LOG_DAYS" '*.trn'
   prune_dir "$BACKUP_DIR/storage" "$BACKUP_RETENTION_STORAGE_DAYS" '*.tar.gz' true
 }
+
+# file names carry second-resolution timestamps that restore.sh uses to order the chain: keep the lock one more second
+trap 'sleep 1' EXIT
 
 case "$kind" in
   full) backup_db full; backup_storage; prune ;;

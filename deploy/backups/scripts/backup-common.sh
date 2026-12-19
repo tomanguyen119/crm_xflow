@@ -33,6 +33,8 @@ sql() { SQLCMDPASSWORD="$SQL_PASSWORD" "$SQLCMD" -C -b -S "$SQL_HOST" -U "$SQL_U
 sql_scalar() { sql -Q "SET NOCOUNT ON; $1" | head -n1 | tr -d '\r[:space:]'; }
 
 ts_now() { date -u +%Y%m%dT%H%M%SZ; }
+# "<dir>/<db>_<kind>_<timestamp>.<ext>" that does not exist yet (never overwrite a backup taken in the same second)
+new_file() { local f; while f="$1/${BACKUP_DB}_$2_$(ts_now).$3"; [[ -e "$f" ]]; do sleep 1; done; printf '%s' "$f"; }
 
 # writes .status/<kind> = "<epoch> <ok|error> <file or message>"
 mark() { mkdir -p "$STATUS_DIR"; printf '%s %s %s\n' "$(date -u +%s)" "$2" "${3:-}" > "$STATUS_DIR/$1"; }
