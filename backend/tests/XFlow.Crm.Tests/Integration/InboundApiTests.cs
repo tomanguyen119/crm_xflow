@@ -92,6 +92,33 @@ public class InboundApiTests : IClassFixture<IntegrationApiFactory>, IAsyncLifet
     }
 
     [Fact]
+    public async Task Tags_from_the_website_are_put_on_the_lead_normalized_and_deduplicated()
+    {
+        var res = await _f.CreateClient().PostSignedAsync(_app, "/api/integration/v1/leads", new
+        {
+            fullName = "Lê Văn Cường", email = $"cuong.{Guid.NewGuid():N}@example.vn", tags = new[] { "Web-Doi-Tac", "web-doi-tac", "  dang ky   doi tac " }
+        });
+        res.StatusCode.Should().Be(HttpStatusCode.Created);
+        var code = (await res.JsonAsync()).GetProperty("leadCode").GetString();
+        var tags = (await (await _f.OpenAsync()).QueryAsync<string>(@"
+SELECT t.Tag FROM mkt.EntityTags t JOIN crm.Leads l ON l.Id = t.EntityId AND t.EntityType = 'LEAD' WHERE l.Code = @code ORDER BY t.Tag", new { code })).ToList();
+        tags.Should().Equal("dang ky doi tac", "web-doi-tac");
+    }
+
+    [Fact]
+    public async Task Invalid_or_too_many_tags_are_rejected_with_400()
+    {
+        var client = _f.CreateClient();
+        var bad = await client.PostSignedAsync(_app, "/api/integration/v1/leads", new { email = $"t.{Guid.NewGuid():N}@example.vn", tags = new[] { "ok", "<script>" } });
+        bad.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await bad.Content.ReadAsStringAsync()).Should().Contain("tags");
+
+        var many = await client.PostSignedAsync(_app, "/api/integration/v1/leads",
+            new { email = $"t.{Guid.NewGuid():N}@example.vn", tags = Enumerable.Range(1, 11).Select(i => $"tag-{i}").ToArray() });
+        many.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Same_idempotency_key_and_body_replays_original_response()
     {
         var client = _f.CreateClient();

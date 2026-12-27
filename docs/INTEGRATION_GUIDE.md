@@ -192,6 +192,7 @@ Tất cả trường đều tùy chọn **trừ**: phải có **ít nhất `phon
 | `consentText` | string | ≤ 1000; **bắt buộc khi `marketingConsent=true`**: nguyên văn câu đồng ý hiển thị cho khách |
 | `registeredAt` | string ISO-8601 | Thời điểm khách bấm gửi (có múi giờ), không ở tương lai quá 10 phút |
 | `externalRef` | string | ≤ 200; ID của bạn cho lượt đăng ký/tài khoản – dùng để nhận callback và liên kết sự kiện |
+| `tags` | string[] | ≤ 10 thẻ; mỗi thẻ 1–50 ký tự chữ, số, khoảng trắng, `-`, `_`, `.` (lưu chữ thường, bỏ trùng). CRM gắn thẻ vào lead – dùng để ghi **loại form** (ví dụ `web-bao-gia`, `web-doi-tac`, `web-certify`), lọc phân khúc và hiển thị trên trang lead. Lượt gửi bị gộp vào lead trùng thì thẻ được gắn vào lead đó |
 
 Ví dụ theo loại yêu cầu:
 

@@ -404,7 +404,7 @@ const en: Dict<typeof vi> = {
     notConvertible: 'This lead is "{{status}}" and can no longer be converted.',
     companyName: 'Company', taxCode: 'Tax code', industry: 'Industry', companySize: 'Company size', employeeCount: 'Employees', province: 'Province',
     website: 'Website', productLine: 'Product line', product: 'Product', needs: 'Needs', message: 'Message', budget: 'Budget',
-    hasDecisionMaker: 'Decision maker engaged', requestType: 'Request type', sourceChannel: 'Source channel', sourceWebsite: 'Source website',
+    hasDecisionMaker: 'Decision maker engaged', requestType: 'Request type', sourceChannel: 'Source channel', tags: 'Tags', sourceWebsite: 'Source website',
     landingPage: 'Landing page', referrer: 'Referrer', marketingConsent: 'Marketing consent', status: 'Status', score: 'Score', grade: 'Grade',
     priority: 'Priority', owner: 'Owner', registeredAt: 'Registered', lastActivityAt: 'Last activity', scoreReasons: 'Score reasons',
     noScore: 'Not scored yet', scoredAt: 'Scored at {{date}}', utm: 'Source & UTM', info: 'Lead information', company: 'Company',

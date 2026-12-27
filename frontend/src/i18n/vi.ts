@@ -400,7 +400,7 @@ const vi = {
     notConvertible: 'Lead đang ở trạng thái "{{status}}" nên không thể chuyển đổi.',
     companyName: 'Công ty', taxCode: 'Mã số thuế', industry: 'Ngành nghề', companySize: 'Quy mô', employeeCount: 'Số nhân viên', province: 'Tỉnh/thành',
     website: 'Website', productLine: 'Dòng sản phẩm', product: 'Sản phẩm', needs: 'Nhu cầu', message: 'Lời nhắn', budget: 'Ngân sách',
-    hasDecisionMaker: 'Đã gặp người quyết định', requestType: 'Loại yêu cầu', sourceChannel: 'Kênh nguồn', sourceWebsite: 'Website nguồn',
+    hasDecisionMaker: 'Đã gặp người quyết định', requestType: 'Loại yêu cầu', sourceChannel: 'Kênh nguồn', tags: 'Thẻ', sourceWebsite: 'Website nguồn',
     landingPage: 'Trang đích', referrer: 'Referrer', marketingConsent: 'Đồng ý nhận marketing', status: 'Trạng thái', score: 'Điểm', grade: 'Phân loại',
     priority: 'Độ ưu tiên', owner: 'Phụ trách', registeredAt: 'Ngày đăng ký', lastActivityAt: 'Hoạt động gần nhất', scoreReasons: 'Lý do chấm điểm',
     noScore: 'Chưa chấm điểm', scoredAt: 'Chấm lúc {{date}}', utm: 'Nguồn & UTM', info: 'Thông tin lead', company: 'Doanh nghiệp',

@@ -98,6 +98,8 @@ public sealed partial class IntegrationInboundService
             var intake = _sp.GetRequiredService<ILeadIntakeService>();
             var cmd = InboundLeadValidator.ToCommand(payload, requestType, caller.ApplicationId, caller.Code, caller.ProductLine, caller.DefaultOwnerUserId);
             var result = await intake.IntakeAsync(cmd, ct);
+            var tags = InboundLeadValidator.NormalizedTags(payload);
+            if (tags.Count > 0) await TagLeadAsync(result.LeadId, tags, ct);
             var response = new JsonObject
             {
                 ["requestId"] = requestId,
@@ -122,6 +124,17 @@ public sealed partial class IntegrationInboundService
             if (httpStatus == 500) _log.LogError(ex, "Integration {App} {Endpoint}: lead intake failed for request {RequestId}", caller.Code, endpoint, requestId);
             throw;
         }
+    }
+
+    /// <summary>Puts the website's tags on the lead (idempotent; a duplicate submission tags the lead it was matched to).</summary>
+    private async Task TagLeadAsync(long leadId, IReadOnlyList<string> tags, CancellationToken ct)
+    {
+        await using var c = await _db.OpenAsync(ct);
+        foreach (var tag in tags)
+            await c.ExecuteAsync(new CommandDefinition(@"
+INSERT INTO mkt.EntityTags (EntityType, EntityId, Tag)
+SELECT 'LEAD', @leadId, @tag WHERE NOT EXISTS (SELECT 1 FROM mkt.EntityTags WITH (UPDLOCK, HOLDLOCK) WHERE EntityType='LEAD' AND EntityId=@leadId AND Tag=@tag)",
+                new { leadId, tag }, cancellationToken: ct));
     }
 
     // ------------------------------------------------------------------ webhook events

@@ -48,6 +48,7 @@ export interface LeadPayload {
   consentText?: string;       // required when marketingConsent = true: the exact text shown to the visitor
   registeredAt?: string;      // ISO-8601
   externalRef?: string;       // your own id for this registration / account (used for callbacks)
+  tags?: string[];            // ≤ 10 lead tags, e.g. the form type ("web-bao-gia")
 }
 
 export interface SubmitResult {

@@ -23,6 +23,7 @@ import { TrialsPanel } from '@/components/integrationX/TrialsPanel';
 import { useUserName } from '@/components/shared/pickers';
 import { LeadFormDialog } from './LeadFormDialog';
 import { QualificationBadge } from './LeadQualification';
+import { CurrentTags } from '../marketing/TagsPage';
 import { AssignDialog, ConvertDialog, DuplicatesDialog, StatusDialog } from './LeadActions';
 import { LeadEnrichmentCard, LeadMergeDialog, LeadNurturePanel } from '@/pages/nurture/LeadNurturePanels';
 import { LeadNurturePerms } from '@/lib/permissions';
@@ -158,6 +159,7 @@ export default function LeadDetailPage() {
                 <InfoGrid cols={1} items={[
                   { label: t('leads.sourceChannel'), value: label('sourceChannel', lead.sourceChannel) },
                   { label: t('leads.sourceWebsite'), value: lead.sourceWebsite },
+                  ...(can(P.CampaignsView) ? [{ label: t('leads.tags'), value: <CurrentTags entityType="LEAD" id={lead.id} /> }] : []),
                   { label: t('leads.landingPage'), value: lead.landingPage },
                   { label: t('leads.referrer'), value: lead.referrer },
                   { label: 'utm_source', value: lead.utmSource },

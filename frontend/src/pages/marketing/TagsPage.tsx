@@ -22,7 +22,7 @@ type Picked = { id: number; label: string };
 
 const PATHS: Record<string, string> = { LEAD: 'leads', CONTACT: 'contacts', CUSTOMER: 'customers' };
 
-function CurrentTags({ entityType, id }: { entityType: string; id: number }) {
+export function CurrentTags({ entityType, id }: { entityType: string; id: number }) {
   const q = useQuery({ queryKey: ['marketing', 'tags', entityType, id], queryFn: () => api.get<string[] | { tag: string }[]>(`marketing/tags/${entityType}/${id}`) });
   const tags = (q.data ?? []).map((x) => (typeof x === 'string' ? x : x.tag));
   return <span className="flex flex-wrap gap-1">{tags.map((t) => <Badge key={t}>{t}</Badge>)}</span>;

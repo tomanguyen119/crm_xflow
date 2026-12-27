@@ -55,6 +55,9 @@ public sealed class InboundLeadPayload
     public int? TrialDays { get; set; }
     /// <summary>trial-requests only: plan / edition name on the website (≤ 50).</summary>
     public string? TrialPlan { get; set; }
+    /// <summary>Optional tags put on the lead (≤ 10; 1-50 letters, digits, space, '-', '_' or '.'; stored lower-case),
+    /// e.g. the website form type ("web-bao-gia"). Usable in segment rules and shown on the lead.</summary>
+    public List<string>? Tags { get; set; }
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -132,11 +135,24 @@ public static class InboundLeadValidator
             Add("registeredAt", "Thời điểm đăng ký không hợp lệ / registeredAt is out of range.");
         if (p.TrialDays is < 1 or > TrialStatuses.MaxWebsiteDays)
             Add("trialDays", $"Số ngày dùng thử 1..{TrialStatuses.MaxWebsiteDays} / trialDays must be 1..{TrialStatuses.MaxWebsiteDays}.");
+        if (p.Tags is { } tags)
+        {
+            if (tags.Count > MaxTags) Add("tags", $"Tối đa {MaxTags} thẻ / at most {MaxTags} tags.");
+            foreach (var tag in tags)
+                if (Marketing.SegmentRuleCompiler.NormalizeTag(tag) is null)
+                    Add("tags", $"Thẻ không hợp lệ '{(tag ?? "").Trim()}' (1-50 chữ, số, khoảng trắng, '-', '_', '.') / invalid tag.");
+        }
         if (p.MarketingConsent == true && string.IsNullOrWhiteSpace(p.ConsentText))
             Add("consentText", "Cần nội dung đồng ý khi marketingConsent=true / consentText is required when marketingConsent is true.");
 
         return errors.ToDictionary(k => k.Key, v => v.Value.ToArray());
     }
+
+    public const int MaxTags = 10;
+
+    /// <summary>Normalized, distinct tags of a validated payload.</summary>
+    public static IReadOnlyList<string> NormalizedTags(InboundLeadPayload p) =>
+        (p.Tags ?? new List<string>()).Select(Marketing.SegmentRuleCompiler.NormalizeTag).OfType<string>().Distinct().Take(MaxTags).ToList();
 
     private static string? T(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
